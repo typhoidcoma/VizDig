@@ -26,3 +26,6 @@ agx.lfx
 
 # Raw captures
 Captures/
+
+# Original downloads, kept locally
+SourceAssets/*.zip
