@@ -2,6 +2,15 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25: Cylinder lengths drive the excavator
+
+Levers set cylinder speed, and each joint angle is worked out from the cylinder's length and pin positions. Rods can't come off their pins, and joints speed up and slow down through their travel as the pin geometry dictates.
+
+- The bucket rod pins straight to the bucket's orange plates, as modeled. Real Cat machines use a four-bar linkage here, which gives more bucket travel than our 102 degrees.
+- Speeds and ramp times are estimates for a machine this size, not taken from a spec sheet.
+- Keyboard and gamepad follow the ISO lever layout, except that Up on the keyboard raises the boom.
+- Until the bucket digs real soil, the arm simply stops at ground level.
+
 ## 2026-12-25: Excavator is the free "Excavator (CAT)" model from Sketchfab
 
 The Cat 336 class is common on earthwork sites, so a Cat-style machine fits the story. We keep the model at its original size and add no sensor kit. This replaces the 3dassets.dev 22t model, whose stick is fused to the boom and whose cylinders don't move.

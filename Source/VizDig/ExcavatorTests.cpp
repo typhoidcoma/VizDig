@@ -1,0 +1,71 @@
+#include "Excavator.h"
+
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigLinkageTest, "VizDig.Machine.CylindersFitFullTravel", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigLinkageTest::RunTest(const FString& Parameters)
+{
+	const FHydraulicLinkage* Linkages[] = { &AExcavator::BoomLinkage, &AExcavator::StickLinkage, &AExcavator::BucketLinkage };
+	const TCHAR* Names[] = { TEXT("boom"), TEXT("stick"), TEXT("bucket") };
+	// The resting bucket hangs 35 cm up, and lowering the boom must bring it down.
+	const double Rest = AExcavator::LowestPoint(AExcavator::BoomLinkage.RestLength(), AExcavator::StickLinkage.RestLength(), AExcavator::BucketLinkage.RestLength());
+	TestNearlyEqual(TEXT("Resting bucket height"), Rest, 35.3, 1.0);
+	TestTrue(TEXT("Lowering the boom lowers the bucket"), AExcavator::LowestPoint(AExcavator::BoomLinkage.RestLength() - 5.0, AExcavator::StickLinkage.RestLength(), AExcavator::BucketLinkage.RestLength()) < Rest);
+	for (int32 I = 0; I < 3; ++I)
+	{
+		const FHydraulicLinkage& L = *Linkages[I];
+		TestNearlyEqual(FString::Printf(TEXT("%s rests at zero"), Names[I]), L.AngleAt(L.RestLength()), 0.0, 1.0e-6);
+		TestTrue(FString::Printf(TEXT("%s rest is inside its travel"), Names[I]), L.RestLength() > L.MinLength && L.RestLength() < L.MaxLength);
+		// Fully out, the rod must still be in the barrel. Fully in, it must not come out of the base.
+		TestTrue(FString::Printf(TEXT("%s rod stays in the barrel"), Names[I]), AExcavator::BarrelReach[I] + AExcavator::RodReach[I] - L.MaxLength >= 10.0);
+		TestTrue(FString::Printf(TEXT("%s rod clears the base"), Names[I]), L.MinLength > AExcavator::RodReach[I] && L.MinLength > AExcavator::BarrelReach[I]);
+
+		double Previous = 0.0, Largest = 0.0, PinError = 0.0;
+		const double Direction = FMath::Sign(L.AngleAt(L.MaxLength) - L.AngleAt(L.MinLength));
+		for (int32 S = 0; S <= 1000; ++S)
+		{
+			const double Length = FMath::Lerp(L.MinLength, L.MaxLength, S / 1000.0);
+			const double Angle = L.AngleAt(Length);
+			const FVector2D Rod = L.Joint + (L.RodPin - L.Joint).GetRotated(FMath::RadiansToDegrees(Angle));
+			PinError = FMath::Max(PinError, FMath::Abs((Rod - L.BasePin).Size() - Length));
+			if (S > 0)
+			{
+				TestTrue(TEXT("Joint always turns the same way"), (Angle - Previous) * Direction > 0.0);
+				Largest = FMath::Max(Largest, FMath::Abs(Angle - Previous) / ((L.MaxLength - L.MinLength) / 1000.0));
+			}
+			Previous = Angle;
+		}
+		TestTrue(TEXT("Pins stay the cylinder's length apart"), PinError < 1.0e-6);
+		AddInfo(FString::Printf(TEXT("MACHINE %s min_deg=%.1f max_deg=%.1f peak_deg_per_cm=%.2f pin_error_cm=%.1e"), Names[I],
+			FMath::RadiansToDegrees(L.AngleAt(L.MinLength)), FMath::RadiansToDegrees(L.AngleAt(L.MaxLength)), FMath::RadiansToDegrees(Largest), PinError));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigAxisTest, "VizDig.Machine.CylindersStopSoftly", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigAxisTest::RunTest(const FString& Parameters)
+{
+	constexpr double Max = 100.0, Speed = 40.0, Accel = 100.0, Decel = 160.0;
+	for (const double Dt : { 1.0 / 144.0, 1.0 / 60.0, 1.0 / 20.0 })
+	{
+		FMachineAxis Axis;
+		double Position = 0.0, LastSpeed = 0.0, Hardest = 0.0;
+		for (double T = 0.0; T < 5.0; T += Dt)
+		{
+			Position = Axis.Step(Position, 1.0, Speed, Accel, Decel, 0.0, Max, Dt);
+			Hardest = FMath::Max(Hardest, FMath::Abs(Axis.Speed - LastSpeed) / Dt);
+			LastSpeed = Axis.Speed;
+		}
+		TestNearlyEqual(TEXT("Reaches the end"), Position, Max, 0.5);
+		TestTrue(TEXT("Stops"), FMath::Abs(Axis.Speed) < 1.0);
+		TestTrue(TEXT("Never jolts at the end"), Hardest <= Decel * 1.5);
+		AddInfo(FString::Printf(TEXT("MACHINE stop dt=%.4f end=%.3f speed=%.4f hardest=%.1f"), Dt, Position, Axis.Speed, Hardest));
+	}
+	return true;
+}
+
+#endif
