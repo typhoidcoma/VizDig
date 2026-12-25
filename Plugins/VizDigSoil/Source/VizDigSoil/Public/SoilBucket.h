@@ -70,6 +70,12 @@ struct FSoilBucketShape
 		return FromProfile({ FVector2f(Half.X, -Half.Z), FVector2f(-Half.X, -Half.Z), FVector2f(-Half.X, Half.Z), FVector2f(Half.X, Half.Z) }, Half.Y);
 	}
 
+	/** An open-topped box centered on its frame, for a truck bed. X is lengthwise. */
+	static FSoilBucketShape Bed(const FVector3f& Half)
+	{
+		return FromProfile({ FVector2f(Half.X, Half.Z), FVector2f(Half.X, -Half.Z), FVector2f(-Half.X, -Half.Z), FVector2f(-Half.X, Half.Z) }, Half.Y);
+	}
+
 	/** The excavator model's bucket as it hangs at rest, measured from its mesh. The origin is ExcavatorOrigin in the model's side view. */
 	static FVector2f ExcavatorOriginCm() { return FVector2f(510.f, -165.f); }
 	static FSoilBucketShape Excavator()

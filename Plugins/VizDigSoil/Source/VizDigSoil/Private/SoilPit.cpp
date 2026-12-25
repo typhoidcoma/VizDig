@@ -138,7 +138,7 @@ public:
 			GraphBuilder.Execute();
 		}
 		Initial.Empty();
-		Update(RHICmdList, 0, 0.f, nullptr);
+		Update(RHICmdList, 0, 0.f, {});
 	}
 
 	void Release()
@@ -153,7 +153,7 @@ public:
 		Indices.ReleaseResource();
 	}
 
-	void Update(FRHICommandListImmediate& RHICmdList, int32 NumSteps, float StepSeconds, const FSoilBucketMotion* Bucket)
+	void Update(FRHICommandListImmediate& RHICmdList, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells)
 	{
 		constexpr ERHIAccess Drawn = ERHIAccess::VertexOrIndexBuffer | ERHIAccess::SRVMask;
 		const auto Move = [&](ERHIAccess From, ERHIAccess To)
@@ -169,7 +169,7 @@ public:
 			FRDGBuilder GraphBuilder(RHICmdList);
 			if (NumSteps > 0)
 			{
-				Solver.AddSteps(GraphBuilder, NumSteps, StepSeconds, Bucket);
+				Solver.AddSteps(GraphBuilder, NumSteps, StepSeconds, Shells);
 				RequestTotals(GraphBuilder, NumSteps, double(NumSteps) * StepSeconds);
 			}
 			auto* Parameters = GraphBuilder.AllocParameters<FSoilBuildClodsCS::FParameters>();
@@ -228,16 +228,17 @@ private:
 		{
 			if (Slot.NumSteps > 0 && Slot.Readback->IsReady())
 			{
-				FSoilBucketTotals Totals;
-				FMemory::Memcpy(&Totals, Slot.Readback->Lock(sizeof(Totals)), sizeof(Totals));
+				FSoilBucketTotals Totals[FSoilMpmSolver::MaxShells];
+				FMemory::Memcpy(Totals, Slot.Readback->Lock(sizeof(Totals)), sizeof(Totals));
 				Slot.Readback->Unlock();
 				if (Slot.Order > NewestRead)
 				{
 					NewestRead = Slot.Order;
 					FScopeLock Lock(&LoadLock);
-					Load.Force = Totals.Force(Settings, Slot.Seconds);
-					Load.Torque = Totals.Torque(Settings, Slot.Seconds);
-					Load.PayloadKg = Totals.CavityParticles(Slot.NumSteps) * Settings.ParticleMassKg();
+					Load.Force = Totals[0].Force(Settings, Slot.Seconds);
+					Load.Torque = Totals[0].Torque(Settings, Slot.Seconds);
+					Load.PayloadKg = Totals[0].CavityParticles(Slot.NumSteps) * Settings.ParticleMassKg();
+					Load.ContainerKg = Totals[1].CavityParticles(Slot.NumSteps) * Settings.ParticleMassKg();
 				}
 				Slot.NumSteps = 0;
 			}
@@ -254,7 +255,7 @@ private:
 				{
 					Slot.Readback = MakeUnique<FRHIGPUBufferReadback>(TEXT("VizDig.SoilTotals"));
 				}
-				AddEnqueueCopyPass(GraphBuilder, Slot.Readback.Get(), GraphBuilder.RegisterExternalBuffer(Solver.GetBucketTotals()), sizeof(FSoilBucketTotals));
+				AddEnqueueCopyPass(GraphBuilder, Slot.Readback.Get(), GraphBuilder.RegisterExternalBuffer(Solver.GetBucketTotals()), FSoilMpmSolver::MaxShells * sizeof(FSoilBucketTotals));
 				Slot.NumSteps = NumSteps;
 				Slot.Seconds = Seconds;
 				Slot.Order = NextOrder++;
@@ -422,17 +423,35 @@ void USoilComponent::Advance(double Seconds, const FTransform& BucketStart, cons
 		const FTransform Local = World.GetRelativeTransform(GetComponentTransform());
 		return FTransform(Local.GetRotation(), (Local.GetLocation() - SolverOrigin()) / 100.0);
 	};
-	FSoilBucketMotion Motion;
-	Motion.Start = ToSolver(BucketStart);
-	Motion.End = ToSolver(BucketEnd);
-	Motion.Shape = Shape;
-	// Thicker than a cell, so soil on one side can't feel the other side through the grid.
-	Motion.WallM = 1.25f * CellSize / 100.f;
-	const int32 Steps = FMath::CeilToInt(Seconds / State->Settings.MaxTimeStep());
-	ENQUEUE_RENDER_COMMAND(VizDigSoilUpdate)([State = State, Motion, Steps, Seconds](FRHICommandListImmediate& RHICmdList)
+	TArray<FSoilBucketMotion, TInlineAllocator<FSoilMpmSolver::MaxShells>> Shells;
+	const auto AddShell = [&](const FTransform& Start, const FTransform& End, const FSoilBucketShape& InShape)
 	{
-		State->Update(RHICmdList, Steps, float(Seconds / Steps), &Motion);
+		FSoilBucketMotion& Motion = Shells.AddDefaulted_GetRef();
+		Motion.Start = ToSolver(Start);
+		Motion.End = ToSolver(End);
+		Motion.Shape = InShape;
+		// Thicker than a cell, so soil on one side can't feel the other side through the grid.
+		Motion.WallM = 1.25f * CellSize / 100.f;
+	};
+	AddShell(BucketStart, BucketEnd, Shape);
+	if (bHasContainer)
+	{
+		AddShell(ContainerStart, ContainerEnd, ContainerShape);
+		ContainerStart = ContainerEnd;
+	}
+	const int32 Steps = FMath::CeilToInt(Seconds / State->Settings.MaxTimeStep());
+	ENQUEUE_RENDER_COMMAND(VizDigSoilUpdate)([State = State, Shells, Steps, Seconds](FRHICommandListImmediate& RHICmdList)
+	{
+		State->Update(RHICmdList, Steps, float(Seconds / Steps), Shells);
 	});
+}
+
+void USoilComponent::SetContainer(const FSoilBucketShape& InShape, const FTransform& Frame)
+{
+	ContainerShape = InShape;
+	ContainerStart = bHasContainer ? ContainerEnd : Frame;
+	ContainerEnd = Frame;
+	bHasContainer = true;
 }
 
 void USoilComponent::ResetSoil()
@@ -547,8 +566,8 @@ void ASoilPit::MoveBucket(double Seconds, const FTransform& Start, const FTransf
 	ReportGpuMs += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
 	if (++ReportFrames && ReportTime >= 5.0)
 	{
-		UE_LOG(LogVizDigSoil, Display, TEXT("SOIL live fps=%.1f frame_ms=%.2f gpu_ms=%.2f particles=%d payload_kg=%.0f simulate=%d draw=%d"),
-			ReportFrames / ReportTime, 1000.0 * ReportTime / ReportFrames, ReportGpuMs / ReportFrames, Soil->GetNumParticles(), Soil->GetLoad().PayloadKg,
+		UE_LOG(LogVizDigSoil, Display, TEXT("SOIL live fps=%.1f frame_ms=%.2f gpu_ms=%.2f particles=%d payload_kg=%.0f container_kg=%.0f simulate=%d draw=%d"),
+			ReportFrames / ReportTime, 1000.0 * ReportTime / ReportFrames, ReportGpuMs / ReportFrames, Soil->GetNumParticles(), Soil->GetLoad().PayloadKg, Soil->GetLoad().ContainerKg,
 			CVarSoilSimulate.GetValueOnGameThread(), CVarSoilDraw.GetValueOnGameThread());
 		ReportTime = ReportGpuMs = 0.0;
 		ReportFrames = 0;

@@ -18,6 +18,8 @@ struct FSoilLoad
 	FVector Torque = FVector::ZeroVector;
 	/** Soil inside the bucket. */
 	double PayloadKg = 0.0;
+	/** Soil inside the container, up to its rim. */
+	double ContainerKg = 0.0;
 };
 
 /**
@@ -58,6 +60,9 @@ public:
 	int32 ClodsPerParticle = 3;
 
 	void SetBucketShape(const FSoilBucketShape& InShape) { Shape = InShape; }
+	/** Adds a second steel container that holds soil, such as a truck bed. Frame is in world space. Call again to move it. */
+	void SetContainer(const FSoilBucketShape& InShape, const FTransform& Frame);
+	bool HasContainer() const { return bHasContainer; }
 	/** Moves soil forward while the bucket moves. Bucket frames are in world space. */
 	void Advance(double Seconds, const FTransform& BucketStart, const FTransform& BucketEnd);
 	/** Puts all soil back. */
@@ -81,6 +86,10 @@ private:
 
 	TSharedPtr<FSoilRenderState, ESPMode::ThreadSafe> State;
 	FSoilBucketShape Shape = FSoilBucketShape::Excavator();
+	FSoilBucketShape ContainerShape;
+	FTransform ContainerStart;
+	FTransform ContainerEnd;
+	bool bHasContainer = false;
 	int32 NumParticles = 0;
 };
 

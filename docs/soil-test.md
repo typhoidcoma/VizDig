@@ -104,7 +104,39 @@ Limits:
 - Only soil force counts. The arm's own weight does not load the cylinders.
 - The tracks never lift or slide, however hard the arm pushes.
 - Cylinder sizes, pressure and swing torque are estimates for this class of machine, and the digging forces are not checked against real figures.
-- In the normal dig the payload falls from 1.9 t to 1.5 t during the lift and swing. The cause has not been traced in this run.
+- In the normal dig the payload falls from 1.9 t to 1.5 t during the lift and swing. Traced and fixed in the next section.
+
+## Loading a truck (2026-12-25)
+
+The solver now handles two steel containers: the digging bucket and a truck bed. The bed physically holds the soil and weighs it.
+
+| Check | Result |
+|---|---|
+| Soil dropped into a raised bed, parked 20 degrees off the grid | 3,584 kg |
+| Weighed in the bed after 6 s | 3,584 kg, no particles outside |
+| Weight vs. force read back | 35,159 N vs. 35,199 N |
+| Scripted dig, one cycle in the editor | 1.84 t dug, 1.76 t after the swing, 1.58 t in the truck |
+| Frame rate at 1920 x 1080 in `-game` mode | about 53 fps, 18.4 ms of GPU time (truck then parked 75 cm further out) |
+
+### Soil creeping out of a still bucket, found and fixed
+
+A full bucket held perfectly still and level lost about 4% in 10 s. The over-packing correction was misjudging the space next to steel, so it kept pushing soil that was already at rest. The correction now allows much more near steel when soil is not sliding past it. The same bucket now loses nothing in 10 s, level or tipped 14 degrees, and a test guards it.
+
+The trade-off is slightly tighter packing. These replace the figures in the sections above:
+
+| Check | Before | After |
+|---|---|---|
+| Excavator bucket, soil after a 4 s hold | 2,162 kg | 2,362 kg |
+| Excavator bucket, load change over the last second | 0.8% | 0.1% |
+| Box bucket fill (test fails above 1.1) | 0.91 | 1.07 |
+
+Limits:
+
+- About 0.2 t per cycle still misses the truck, mostly spilled as the bucket starts to tip.
+- The scripted dig repeats the same cut, so its second bucket holds only about 0.6 t.
+- The truck is parked. It does not drive, tip its bed or sag under load.
+- Only the bed holds soil. Spilled soil passes through the wheels and cab.
+- The weight in the bed counts soil up to its rim, not a heap above it.
 
 ## Still to test
 

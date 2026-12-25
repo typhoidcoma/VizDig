@@ -1,6 +1,7 @@
 #include "Excavator.h"
 
 #include "Camera/CameraTypes.h"
+#include "DumpTruck.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
@@ -70,17 +71,18 @@ namespace
 		{ 6.5, 277, 389, 234, 0 }, // drag
 		{ 8.0, 287, 388, 266, 0 }, // start the curl
 		{ 9.5, 296, 386, 296, 0 }, // curl
-		{ 12.5, 332, 374, 322, 0 }, // lift
-		{ 16.0, 332, 374, 322, 60 }, // swing
-		{ 20.0, 332, 320, 220, 60 }, // dump
-		{ 21.5, 332, 320, 220, 60 }, // let it fall
+		{ 12.5, 347, 385, 326, 0 }, // lift, with the stick tucked in so the load sits level
+		{ 16.5, 347, 385, 326, 60 }, // swing over the truck
+		{ 20.0, 347, 360, 266, 60 }, // dump
+		{ 21.5, 347, 360, 266, 60 }, // let it fall
+		{ 24.0, 347, 360, 266, 0 }, // swing back
 		{ 25.0, 302, 366, 251, 0 }, // back to the pit
 	};
 }
 
 const FHydraulicLinkage AExcavator::BoomLinkage{ Side(FVector(0, -174, -54)), { -99.2, -110.9 }, { 55.3, 145.1 }, 232.0, 349.0 };
 const FHydraulicLinkage AExcavator::StickLinkage{ Side(FVector(0, 440, 174)), { 124.2, 194.8 }, { 478.2, 249.1 }, 250.0, 394.0 };
-const FHydraulicLinkage AExcavator::BucketLinkage{ Side(FVector(0, 448, -61)), { 526.4, 209.8 }, { 515.4, -76.5 }, 218.0, 324.0 };
+const FHydraulicLinkage AExcavator::BucketLinkage{ Side(FVector(0, 448, -61)), { 526.4, 209.8 }, { 515.4, -76.5 }, 218.0, 326.0 };
 const double AExcavator::BarrelReach[3] = { 186.0, 219.5, 168.7 };
 const double AExcavator::RodReach[3] = { 218.4, 244.4, 167.6 };
 
@@ -126,6 +128,10 @@ double AExcavator::Overrun() const
 		for (const double Edge : { -HalfWidth, HalfWidth })
 		{
 			const FVector World = ToWorld.TransformPosition(Turned.RotateVector(FVector(BucketX + Edge, P.X, P.Y) - BasePivot));
+			if (const ADumpTruck* Near = Truck.Get())
+			{
+				Worst = FMath::Max(Worst, Near->Overrun(World));
+			}
 			Worst = FMath::Max(Worst, Soil ? Soil->Overrun(World, HalfWidth == BucketHalfWidth) : GetActorLocation().Z - World.Z);
 		}
 	});
@@ -202,6 +208,11 @@ void AExcavator::BeginPlay()
 		Pit->Soil->SetBucketShape(FSoilBucketShape::Excavator());
 		break;
 	}
+	for (ADumpTruck* Found : TActorRange<ADumpTruck>(GetWorld()))
+	{
+		Truck = Found;
+		break;
+	}
 }
 
 void AExcavator::EndPlay(const EEndPlayReason::Type Reason)
@@ -214,7 +225,7 @@ void AExcavator::WriteLog()
 {
 	if (!Log.IsEmpty())
 	{
-		FFileHelper::SaveStringToFile(TEXT("time,boom_cm,stick_cm,bucket_cm,swing_deg,boom_v,stick_v,bucket_v,swing_v,soil_n,boom_n,stick_n,bucket_n,swing_nm,effort,payload_kg\n") + Log, *(FPaths::ProjectSavedDir() / TEXT("MachineLog.csv")));
+		FFileHelper::SaveStringToFile(TEXT("time,boom_cm,stick_cm,bucket_cm,swing_deg,boom_v,stick_v,bucket_v,swing_v,soil_n,boom_n,stick_n,bucket_n,swing_nm,effort,payload_kg,truck_kg\n") + Log, *(FPaths::ProjectSavedDir() / TEXT("MachineLog.csv")));
 	}
 }
 
@@ -467,8 +478,8 @@ void AExcavator::Tick(float DeltaSeconds)
 	if (CVarMachineLog.GetValueOnGameThread() != 0)
 	{
 		LogTime += Dt;
-		Log += FString::Printf(TEXT("%.4f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.0f\n"), LogTime, BoomLength, StickLength, BucketLength, Swing,
-			BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed, SwingAxis.Speed, SoilForce, Loads[0], Loads[1], Loads[2], Loads[3], Effort, FMath::Max(0.0, GetPayloadKg()));
+		Log += FString::Printf(TEXT("%.4f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.0f,%.0f\n"), LogTime, BoomLength, StickLength, BucketLength, Swing,
+			BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed, SwingAxis.Speed, SoilForce, Loads[0], Loads[1], Loads[2], Loads[3], Effort, FMath::Max(0.0, GetPayloadKg()), Truck.IsValid() ? Truck->GetLoadKg() : 0.0);
 	}
 }
 
@@ -485,8 +496,8 @@ void AExcavator::SetView(EExcavatorView NewView)
 {
 	View = NewView;
 	// Bucket and operator angles are relative to the house, so those views swing with it.
-	Orbit = View == EExcavatorView::Machine ? FRotator(-14, -128, 0) : View == EExcavatorView::Bucket ? FRotator(-12, -100, 0) : FRotator(-12, 0, 0);
-	OrbitDistance = View == EExcavatorView::Machine ? 1200.0 : 650.0;
+	Orbit = View == EExcavatorView::Machine ? FRotator(-24, 125, 0) : View == EExcavatorView::Bucket ? FRotator(-12, -100, 0) : FRotator(-12, 0, 0);
+	OrbitDistance = View == EExcavatorView::Machine ? 1450.0 : 650.0;
 }
 
 void AExcavator::ReadView(const APlayerController& Player)
@@ -548,14 +559,18 @@ void AExcavatorHUD::DrawHUD()
 	const AExcavator* Machine = Cast<AExcavator>(GetOwningPawn());
 	if (Machine && Machine->GetPayloadKg() >= 0.0)
 	{
-		const FString Payload = FString::Printf(TEXT("Bucket  %.1f t     Effort  %.0f%%"), Machine->GetPayloadKg() / 1000.0, 100.0 * Machine->GetEffort());
+		FString Payload = FString::Printf(TEXT("Bucket  %.1f t     Effort  %.0f%%"), Machine->GetPayloadKg() / 1000.0, 100.0 * Machine->GetEffort());
+		if (const ADumpTruck* Truck = Machine->GetTruck())
+		{
+			Payload += FString::Printf(TEXT("     Truck  %.1f t"), Truck->GetLoadKg() / 1000.0);
+		}
 		GetTextSize(Payload, Width, Height, Font, Scale * 1.6f);
 		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), 30.f, 26.f, Width + 28.f, Height + 12.f);
 		DrawText(Payload, FLinearColor(1.f, 0.55f, 0.2f), 44.f, 32.f, Font, Scale * 1.6f);
 	}
 	if (Machine && Machine->IsAtLimit())
 	{
-		const FString Limit = TEXT("Arm limit: ground, pit wall or edge of work area");
+		const FString Limit = TEXT("Arm limit: ground, pit wall, truck or edge of work area");
 		GetTextSize(Limit, Width, Height, Font, Scale);
 		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), 0.5f * (Canvas->ClipX - Width) - 14.f, Y - Height * 2.f - 6.f, Width + 28.f, Height + 12.f);
 		DrawText(Limit, FLinearColor(1.f, 0.55f, 0.2f), 0.5f * (Canvas->ClipX - Width), Y - Height * 2.f, Font, Scale);

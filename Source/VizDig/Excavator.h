@@ -97,6 +97,7 @@ public:
 	virtual void PossessedBy(AController* NewController) override;
 	/** Soil in the bucket, or less than zero if there is no pit to dig. */
 	double GetPayloadKg() const;
+	const class ADumpTruck* GetTruck() const { return Truck.Get(); }
 	/** True while the ground, the pit or the edge of the work area is holding the arm back. */
 	bool IsAtLimit() const { return LimitTime > 0.0; }
 
@@ -137,6 +138,7 @@ private:
 	/** Keeps the limit message up briefly so it does not flicker. */
 	double LimitTime = 0.0;
 	TWeakObjectPtr<class ASoilPit> Pit;
+	TWeakObjectPtr<class ADumpTruck> Truck;
 
 	EExcavatorView View = EExcavatorView::Machine;
 	FRotator Orbit = FRotator::ZeroRotator;

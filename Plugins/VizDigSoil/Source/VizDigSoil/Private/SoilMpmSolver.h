@@ -55,7 +55,7 @@ struct FSoilBucketMotion
 	float Friction = 0.4f;
 };
 
-/** Raw GPU totals for one AddSteps call. */
+/** Raw GPU totals for one shell over one AddSteps call. */
 struct FSoilBucketTotals
 {
 	int32 Values[8];
@@ -73,12 +73,14 @@ class FSoilMpmSolver
 public:
 	/** Grid cells next to each wall that soil can't enter. Matches Border in SoilMpm.usf. */
 	static constexpr int32 Border = 3;
+	/** The digging bucket and one more container. Matches MAX_SHELLS in SoilMpm.usf. */
+	static constexpr int32 MaxShells = 2;
 
 	void Initialize(FRDGBuilder& GraphBuilder, const FSoilMpmSettings& InSettings, TConstArrayView<FSoilParticle> InitialParticles);
-	void AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds, const FSoilBucketMotion* Bucket = nullptr);
+	void AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells = {});
 
 	const TRefCountPtr<FRDGPooledBuffer>& GetParticles() const { return Particles; }
-	/** Holds one FSoilBucketTotals for the latest AddSteps call. */
+	/** Holds MaxShells FSoilBucketTotals for the latest AddSteps call, in the order the shells were given. */
 	const TRefCountPtr<FRDGPooledBuffer>& GetBucketTotals() const { return BucketTotals; }
 	int32 GetNumParticles() const { return NumParticles; }
 

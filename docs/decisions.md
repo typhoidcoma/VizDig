@@ -2,6 +2,15 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25: Dump truck is a CC0 stand-in
+
+The articulated dump truck from 3dassets.dev downloads without an account and has a separate bed. It is blocky and AI-generated, so replace it before any portfolio shots. "Pete- Driving Articulated Dump Truck" by TG13730 on Sketchfab (CC Attribution) is the leading replacement; it needs a Sketchfab login to download.
+
+- `ADumpTruck` takes the bed and solid parts as boxes, so a new model needs new boxes, not new solver code.
+- The bed floor is raised to 1.84 m because the wheels came through the original one.
+- The arm eases to a stop at the truck.
+- The bucket cylinder's travel grew from 324 to 326 cm so a full bucket sits closer to level.
+
 ## 2026-12-25: Soil load slows the levers
 
 Each joint moves at lever speed times the strength it has left, so it stalls when the soil pushes back as hard as the cylinder can. This is simpler than simulating oil flow and gives the behavior people notice: slow in a heavy cut, stopped when too deep, free again on lifting out.

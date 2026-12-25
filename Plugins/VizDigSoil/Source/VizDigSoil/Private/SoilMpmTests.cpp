@@ -287,6 +287,141 @@ bool FVizDigSoilPitTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilTruckBedTest, "VizDig.Soil.TruckBedHoldsLoad", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilTruckBedTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	// About 3.7 t dropped a meter into a raised bed, parked at an angle to the grid.
+	FSoilMpmSettings Settings;
+	Settings.CellSizeM = 0.1f;
+	Settings.GridSize = FIntVector(84, 64, 56);
+	const FVector Center(4.2, 3.2, 2.6);
+	const TArray<FSoilParticle> Drop = MakeBlock(Settings, FVector3f(3.2f, 2.5f, 3.4f), FVector3f(2.0f, 1.4f, 0.8f));
+	FSoilBucketMotion Shells[2];
+	// The digging bucket waits empty in a corner, so the bed is the second shell, as in the scene.
+	Shells[0].Shape = FSoilBucketShape::Excavator();
+	Shells[0].Start = Shells[0].End = FTransform(FVector(1.2, 1.2, 4.0));
+	Shells[1].Shape = FSoilBucketShape::Bed(FVector3f(3.0f, 1.3f, 0.53f));
+	Shells[1].Start = Shells[1].End = FTransform(FRotator(0, 20, 0), Center);
+	Shells[0].WallM = Shells[1].WallM = 0.125f;
+	constexpr int32 NumFrames = 360;
+	const int32 Steps = FMath::CeilToInt(FrameSeconds / Settings.MaxTimeStep());
+	FSoilBucketTotals Totals[FSoilMpmSolver::MaxShells];
+	TArray<FSoilParticle> After;
+	ENQUEUE_RENDER_COMMAND(VizDigSoilTruckBed)([&](FRHICommandListImmediate& RHICmdList)
+	{
+		FSoilMpmSolver Solver;
+		{
+			FRDGBuilder GraphBuilder(RHICmdList);
+			Solver.Initialize(GraphBuilder, Settings, Drop);
+			GraphBuilder.Execute();
+		}
+		const uint32 Bytes = Solver.GetNumParticles() * sizeof(FSoilParticle);
+		FRHIGPUBufferReadback TotalsBack(TEXT("VizDig.SoilTotals")), ParticlesBack(TEXT("VizDig.SoilReadback"));
+		for (int32 Frame = 0; Frame < NumFrames; ++Frame)
+		{
+			FRDGBuilder GraphBuilder(RHICmdList);
+			Solver.AddSteps(GraphBuilder, Steps, FrameSeconds / Steps, Shells);
+			if (Frame == NumFrames - 1)
+			{
+				AddEnqueueCopyPass(GraphBuilder, &TotalsBack, GraphBuilder.RegisterExternalBuffer(Solver.GetBucketTotals()), sizeof(Totals));
+				AddEnqueueCopyPass(GraphBuilder, &ParticlesBack, GraphBuilder.RegisterExternalBuffer(Solver.GetParticles()), Bytes);
+			}
+			GraphBuilder.Execute();
+			if (Frame % 8 == 7 || Frame == NumFrames - 1)
+			{
+				RHICmdList.SubmitAndBlockUntilGPUIdle();
+			}
+		}
+		FMemory::Memcpy(Totals, TotalsBack.Lock(sizeof(Totals)), sizeof(Totals));
+		TotalsBack.Unlock();
+		After.SetNumUninitialized(Solver.GetNumParticles());
+		FMemory::Memcpy(After.GetData(), ParticlesBack.Lock(Bytes), Bytes);
+		ParticlesBack.Unlock();
+	});
+	FlushRenderingCommands();
+
+	const double DroppedKg = Drop.Num() * Settings.ParticleMassKg();
+	const double BedKg = Totals[1].CavityParticles(Steps) * Settings.ParticleMassKg();
+	const double BucketKg = Totals[0].CavityParticles(Steps) * Settings.ParticleMassKg();
+	const double ForceN = -Totals[1].Force(Settings, FrameSeconds).Z;
+	const double WeightN = DroppedKg * Settings.GravityMS2;
+	int32 NumOutside = 0, NumBad = 0;
+	double Highest = 0.0;
+	for (const FSoilParticle& P : After)
+	{
+		NumBad += P.Position.ContainsNaN() || P.Velocity.ContainsNaN() ? 1 : 0;
+		NumOutside += Shells[1].Shape.Contains(Shells[1].End.InverseTransformPosition(FVector(P.Position))) ? 0 : 1;
+		Highest = FMath::Max(Highest, double(P.Position.Z) - (Center.Z - 0.53));
+	}
+	AddInfo(FString::Printf(TEXT("SOIL truck bed_m3=%.1f dropped_kg=%.0f in_bed_kg=%.0f outside=%d weight_n=%.0f force_n=%.0f highest_m=%.2f bad=%d"),
+		Shells[1].Shape.VolumeM3, DroppedKg, BedKg, NumOutside, WeightN, ForceN, Highest, NumBad));
+	TestEqual(TEXT("Invalid particles"), NumBad, 0);
+	TestEqual(TEXT("Particles outside the bed"), NumOutside, 0);
+	TestNearlyEqual(TEXT("Bed weighs all the soil"), BedKg, DroppedKg, 0.01 * DroppedKg);
+	TestNearlyEqual(TEXT("Force on the bed matches the weight"), ForceN, WeightN, 0.05 * WeightN);
+	TestEqual(TEXT("Empty bucket reads empty"), BucketKg, 0.0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilHoldTest, "VizDig.Soil.FullBucketHoldsStill", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilHoldTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	FSoilMpmSettings Settings;
+	Settings.CellSizeM = 0.1f;
+	Settings.GridSize = FIntVector(48, 40, 56);
+	constexpr int32 NumFrames = 600;
+	const int32 Steps = FMath::CeilToInt(FrameSeconds / Settings.MaxTimeStep());
+	// The mouth level, then tipped 14 degrees toward the lip. Both are well below the slope at which this soil slides.
+	for (const double Pitch : { -57.0, -43.0 })
+	{
+		FSoilBucketMotion Bucket;
+		Bucket.Shape = FSoilBucketShape::Excavator();
+		Bucket.WallM = 0.125f;
+		Bucket.Start = Bucket.End = FTransform(FRotator(Pitch, 0, 0), FVector(2.4, 2.0, 3.0));
+		const TArray<FSoilParticle> Fill = MakeBlock(Settings, FVector3f(1.0f, 1.0f, 1.5f), FVector3f(3.0f, 2.0f, 3.0f)).FilterByPredicate([&](const FSoilParticle& P)
+		{
+			return Bucket.Shape.Contains(Bucket.End.InverseTransformPosition(FVector(P.Position)), -0.02);
+		});
+		FSoilBucketTotals Totals;
+		ENQUEUE_RENDER_COMMAND(VizDigSoilHold)([&](FRHICommandListImmediate& RHICmdList)
+		{
+			FSoilMpmSolver Solver;
+			{
+				FRDGBuilder GraphBuilder(RHICmdList);
+				Solver.Initialize(GraphBuilder, Settings, Fill);
+				GraphBuilder.Execute();
+			}
+			FRHIGPUBufferReadback Readback(TEXT("VizDig.SoilTotals"));
+			for (int32 Frame = 0; Frame < NumFrames; ++Frame)
+			{
+				FRDGBuilder GraphBuilder(RHICmdList);
+				Solver.AddSteps(GraphBuilder, Steps, FrameSeconds / Steps, MakeArrayView(&Bucket, 1));
+				if (Frame == NumFrames - 1)
+				{
+					AddEnqueueCopyPass(GraphBuilder, &Readback, GraphBuilder.RegisterExternalBuffer(Solver.GetBucketTotals()), sizeof(Totals));
+				}
+				GraphBuilder.Execute();
+				if (Frame % 8 == 7)
+				{
+					RHICmdList.SubmitAndBlockUntilGPUIdle();
+				}
+			}
+			FMemory::Memcpy(&Totals, Readback.Lock(sizeof(Totals)), sizeof(Totals));
+			Readback.Unlock();
+		});
+		FlushRenderingCommands();
+		const double StartKg = Fill.Num() * Settings.ParticleMassKg();
+		const double EndKg = Totals.CavityParticles(Steps) * Settings.ParticleMassKg();
+		AddInfo(FString::Printf(TEXT("SOIL hold pitch=%.0f start_kg=%.0f after_10s_kg=%.0f"), Pitch, StartKg, EndKg));
+		TestTrue(TEXT("A full bucket held still loses less than 0.5% in 10 s"), EndKg > 0.995 * StartKg);
+	}
+	return true;
+}
+
 void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 {
 	const FSoilMpmSettings& Settings = Dig.Settings;
@@ -339,7 +474,7 @@ void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 			Readbacks.Add(MakeUnique<FRHIGPUBufferReadback>(TEXT("VizDig.SoilTotals")));
 			{
 				FRDGBuilder GraphBuilder(RHICmdList);
-				Solver.AddSteps(GraphBuilder, Steps, FrameSeconds / Steps, &Bucket);
+				Solver.AddSteps(GraphBuilder, Steps, FrameSeconds / Steps, MakeArrayView(&Bucket, 1));
 				AddEnqueueCopyPass(GraphBuilder, Readbacks.Last().Get(), GraphBuilder.RegisterExternalBuffer(Solver.GetBucketTotals()), sizeof(FSoilBucketTotals));
 				GraphBuilder.Execute();
 			}
