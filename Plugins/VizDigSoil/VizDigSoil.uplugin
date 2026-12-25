@@ -1,0 +1,12 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "VizDig Soil",
+	"Description": "Real-time GPU soil simulation for excavation.",
+	"Category": "Simulation",
+	"CanContainContent": true,
+	"Modules": [
+		{ "Name": "VizDigSoil", "Type": "Runtime", "LoadingPhase": "PostConfigInit" }
+	]
+}
