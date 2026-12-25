@@ -8,6 +8,10 @@ The Cat 336 class is common on earthwork sites, so a Cat-style machine fits the 
 
 The file has separate cab, boom, stick and bucket groups, nested in order with pivots set, and separate cylinder barrels and rods.
 
+## 2026-12-25: Excavator is plain white with orange accents
+
+A clean NASA-style scheme from simple material instances. The original yellow textures, and the CAT logos in them, are not imported. One model unit is one meter.
+
 ## 2026-12-25: Dirt runs on our own GPU solver inside Unreal
 
 The soil is a UE 5.9 plugin: a heightfield for resting ground and MPM particles (MLS-MPM with Drucker-Prager friction) for disturbed soil.
