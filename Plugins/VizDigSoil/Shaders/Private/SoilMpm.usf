@@ -1,0 +1,232 @@
+// Real-time soil solver: MLS-MPM (Hu et al. 2018) with Drucker-Prager friction (Klar et al. 2016).
+// SI units, Z up. Particle mass is 1, so grid mass is a particle count.
+// Elastic strain is kept as the left Cauchy-Green tensor b, which needs an eigen solve but no SVD.
+
+#include "/Engine/Public/Platform.ush"
+
+struct FSoilParticle
+{
+	float3 Position;
+	float VolumeCorrection;
+	float3 Velocity;
+	float Pad;
+	float4 Affine0; // xyz: row of the combined APIC and stress matrix. w: b.xx
+	float4 Affine1; // w: b.yy
+	float4 Affine2; // w: b.zz
+	float4 Shear;   // b.xy, b.xz, b.yz, unused
+};
+
+int3 GridSize;
+uint NumParticles;
+float CellSize;
+float DeltaTime;
+float Mu;
+float Lambda;
+float Density;
+float FrictionAlpha;
+float FloorFriction;
+float Gravity;
+
+RWStructuredBuffer<FSoilParticle> Particles;
+StructuredBuffer<FSoilParticle> ParticlesIn;
+RWStructuredBuffer<int> GridFixed;
+RWStructuredBuffer<float4> GridVelocity;
+StructuredBuffer<float4> GridVelocityIn;
+
+// Grid sums use integers because HLSL has no portable float atomics.
+static const float FixedScale = 1048576.0;
+static const int Border = 3;
+
+uint NodeIndex(int3 N)
+{
+	return uint(N.x + GridSize.x * (N.y + GridSize.y * N.z));
+}
+
+void Weights(float3 Position, out int3 Base, out float3 Fx, out float3 W[3])
+{
+	const float3 G = Position / CellSize;
+	Base = int3(floor(G - 0.5));
+	Fx = G - float3(Base);
+	W[0] = 0.5 * (1.5 - Fx) * (1.5 - Fx);
+	W[1] = 0.75 - (Fx - 1.0) * (Fx - 1.0);
+	W[2] = 0.5 * (Fx - 0.5) * (Fx - 0.5);
+}
+
+[numthreads(64, 1, 1)]
+void ParticlesToGridCS(uint Id : SV_DispatchThreadID)
+{
+	if (Id >= NumParticles)
+	{
+		return;
+	}
+	const FSoilParticle P = ParticlesIn[Id];
+	int3 Base;
+	float3 Fx;
+	float3 W[3];
+	Weights(P.Position, Base, Fx, W);
+
+	for (int K = 0; K < 3; ++K)
+	for (int J = 0; J < 3; ++J)
+	for (int I = 0; I < 3; ++I)
+	{
+		const float Weight = W[I].x * W[J].y * W[K].z;
+		const float3 D = (float3(I, J, K) - Fx) * CellSize;
+		const float3 V = P.Velocity + float3(dot(P.Affine0.xyz, D), dot(P.Affine1.xyz, D), dot(P.Affine2.xyz, D));
+		const int4 Add = int4(round(float4(V, 1.0) * Weight * FixedScale));
+		const uint Index = NodeIndex(Base + int3(I, J, K)) * 4;
+		InterlockedAdd(GridFixed[Index + 0], Add.x);
+		InterlockedAdd(GridFixed[Index + 1], Add.y);
+		InterlockedAdd(GridFixed[Index + 2], Add.z);
+		InterlockedAdd(GridFixed[Index + 3], Add.w);
+	}
+}
+
+[numthreads(4, 4, 4)]
+void UpdateGridCS(int3 N : SV_DispatchThreadID)
+{
+	if (any(N >= GridSize))
+	{
+		return;
+	}
+	const uint Node = NodeIndex(N);
+	const uint Index = Node * 4;
+	const int4 Sum = int4(GridFixed[Index], GridFixed[Index + 1], GridFixed[Index + 2], GridFixed[Index + 3]);
+	float3 V = 0;
+	if (Sum.w > 0)
+	{
+		V = float3(Sum.xyz) / float(Sum.w);
+		V.z -= Gravity * DeltaTime;
+
+		if (N.x <= Border) V.x = max(V.x, 0.0);
+		if (N.y <= Border) V.y = max(V.y, 0.0);
+		if (N.x >= GridSize.x - 1 - Border) V.x = min(V.x, 0.0);
+		if (N.y >= GridSize.y - 1 - Border) V.y = min(V.y, 0.0);
+		if (N.z >= GridSize.z - 1 - Border) V.z = min(V.z, 0.0);
+		if (N.z <= Border && V.z < 0.0)
+		{
+			// Coulomb friction against the floor.
+			const float Slide = length(V.xy);
+			V.xy *= Slide > 1e-6 ? max(0.0, 1.0 + FloorFriction * V.z / Slide) : 0.0;
+			V.z = 0.0;
+		}
+	}
+	GridVelocity[Node] = float4(V, float(Sum.w) / FixedScale);
+	GridFixed[Index + 0] = 0;
+	GridFixed[Index + 1] = 0;
+	GridFixed[Index + 2] = 0;
+	GridFixed[Index + 3] = 0;
+}
+
+void JacobiRotate(inout float3x3 A, inout float3x3 V, int P, int Q)
+{
+	const float Apq = A[P][Q];
+	if (abs(Apq) < 1e-12)
+	{
+		return;
+	}
+	const float Theta = (A[Q][Q] - A[P][P]) / (2.0 * Apq);
+	const float T = (Theta >= 0.0 ? 1.0 : -1.0) / (abs(Theta) + sqrt(Theta * Theta + 1.0));
+	const float C = rsqrt(T * T + 1.0);
+	const float S = T * C;
+	float3x3 R = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
+	R[P][P] = C;
+	R[Q][Q] = C;
+	R[P][Q] = S;
+	R[Q][P] = -S;
+	A = mul(transpose(R), mul(A, R));
+	V = mul(V, R);
+}
+
+// Symmetric eigen solve. Columns of V are the eigenvectors.
+void Eigen(float3x3 A, out float3 Values, out float3x3 V)
+{
+	V = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
+	for (int Sweep = 0; Sweep < 4; ++Sweep)
+	{
+		JacobiRotate(A, V, 0, 1);
+		JacobiRotate(A, V, 0, 2);
+		JacobiRotate(A, V, 1, 2);
+	}
+	Values = float3(A[0][0], A[1][1], A[2][2]);
+}
+
+float3x3 FromPrincipal(float3 D, float3x3 V)
+{
+	const float3x3 Scaled = float3x3(V[0] * D, V[1] * D, V[2] * D);
+	return mul(Scaled, transpose(V));
+}
+
+[numthreads(64, 1, 1)]
+void GridToParticlesCS(uint Id : SV_DispatchThreadID)
+{
+	if (Id >= NumParticles)
+	{
+		return;
+	}
+	FSoilParticle P = Particles[Id];
+	int3 Base;
+	float3 Fx;
+	float3 W[3];
+	Weights(P.Position, Base, Fx, W);
+
+	float3 V = 0;
+	float3x3 C = (float3x3)0;
+	for (int K = 0; K < 3; ++K)
+	for (int J = 0; J < 3; ++J)
+	for (int I = 0; I < 3; ++I)
+	{
+		const float3 D = (float3(I, J, K) - Fx) * CellSize;
+		const float3 WV = W[I].x * W[J].y * W[K].z * GridVelocityIn[NodeIndex(Base + int3(I, J, K))].xyz;
+		V += WV;
+		C[0] += WV.x * D;
+		C[1] += WV.y * D;
+		C[2] += WV.z * D;
+	}
+	const float InvD = 4.0 / (CellSize * CellSize);
+	C *= InvD;
+
+	P.Velocity = V;
+	const float3 Low = (Border - 0.5) * CellSize;
+	const float3 High = (float3(GridSize) - Border - 0.5) * CellSize;
+	P.Position = clamp(P.Position + DeltaTime * V, Low, High);
+
+	// Elastic trial state.
+	const float3x3 B = float3x3(
+		P.Affine0.w, P.Shear.x, P.Shear.y,
+		P.Shear.x, P.Affine1.w, P.Shear.z,
+		P.Shear.y, P.Shear.z, P.Affine2.w);
+	const float3x3 F = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1) + DeltaTime * C;
+	float3 Values;
+	float3x3 Axes;
+	Eigen(mul(F, mul(B, transpose(F))), Values, Axes);
+
+	// Drucker-Prager return mapping in log strain.
+	float3 Strain = 0.5 * log(max(Values, 1e-6)) + P.VolumeCorrection / 3.0;
+	const float Trace = Strain.x + Strain.y + Strain.z;
+	if (Trace >= 0.0)
+	{
+		// Pulled apart: no stress. Remember the expansion so it must close before soil pushes back.
+		P.VolumeCorrection = Trace;
+		Strain = 0;
+	}
+	else
+	{
+		P.VolumeCorrection = 0;
+		const float3 Deviator = Strain - Trace / 3.0;
+		const float Size = length(Deviator);
+		const float Excess = Size + (3.0 * Lambda + 2.0 * Mu) / (2.0 * Mu) * Trace * FrictionAlpha;
+		if (Excess > 0.0)
+		{
+			Strain -= Excess * Deviator / max(Size, 1e-12);
+		}
+	}
+
+	const float3x3 NewB = FromPrincipal(exp(2.0 * Strain), Axes);
+	const float3x3 Stress = FromPrincipal(2.0 * Mu * Strain + Lambda * (Strain.x + Strain.y + Strain.z), Axes);
+	const float3x3 A = C - (DeltaTime * InvD / Density) * Stress;
+	P.Affine0 = float4(A[0], NewB[0][0]);
+	P.Affine1 = float4(A[1], NewB[1][1]);
+	P.Affine2 = float4(A[2], NewB[2][2]);
+	P.Shear = float4(NewB[0][1], NewB[0][2], NewB[1][2], 0);
+	Particles[Id] = P;
+}
