@@ -9,7 +9,7 @@ Levers set cylinder speed, and each joint angle is worked out from the cylinder'
 - The bucket rod pins straight to the bucket's orange plates, as modeled. Real Cat machines use a four-bar linkage here, which gives more bucket travel than our 102 degrees.
 - Speeds and ramp times are estimates for a machine this size, not taken from a spec sheet.
 - Keyboard and gamepad follow the ISO lever layout, except that Up on the keyboard raises the boom.
-- Until the bucket digs real soil, the arm simply stops at ground level.
+- The arm eases to a stop at the ground, the pit's sides and the edge of the simulated area, and a message says so.
 
 ## 2026-12-25: Excavator is the free "Excavator (CAT)" model from Sketchfab
 

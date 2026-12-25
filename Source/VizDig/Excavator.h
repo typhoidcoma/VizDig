@@ -67,10 +67,6 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (Units = "deg/s"))
 	double SwingSpeed = 50.0;
 
-	/** Stops the bucket at the height the tracks stand on. Turn off where the machine digs below itself. */
-	UPROPERTY(EditAnywhere, Category = "Machine")
-	bool bStopAtGround = true;
-
 	/** Height of the lowest point of the bucket and stick above the tracks, in centimeters, for the given cylinder lengths. */
 	static double LowestPoint(double Boom, double Stick, double Bucket);
 
@@ -78,11 +74,20 @@ public:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void PossessedBy(AController* NewController) override;
+	/** Soil in the bucket, or less than zero if there is no pit to dig. */
+	double GetPayloadKg() const;
+	/** True while the ground, the pit or the edge of the work area is holding the arm back. */
+	bool IsAtLimit() const { return LimitTime > 0.0; }
+
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 
 private:
 	USceneComponent* FindPart(const TCHAR* PartName) const;
 	void LoadStart();
+	/** How far the bucket or stick would be past the ground, the pit or the work area, in centimeters. */
+	double Overrun() const;
+	/** The bucket's frame as the soil sees it, in world space. */
+	FTransform BucketFrame() const;
 	void ApplyPose();
 	void PoseCylinder(const FHydraulicLinkage& Linkage, double Angle, USceneComponent* Parent, USceneComponent* Joint, const FVector& ParentPivot, int32 FirstPart, int32 NumParts);
 	FExcavatorLevers ReadLevers(const class APlayerController& Player) const;
@@ -98,6 +103,9 @@ private:
 	FMachineAxis BucketAxis;
 	FMachineAxis SwingAxis;
 	double DemoTime = 0.0;
+	/** Keeps the limit message up briefly so it does not flicker. */
+	double LimitTime = 0.0;
+	TWeakObjectPtr<class ASoilPit> Pit;
 
 	EExcavatorView View = EExcavatorView::Machine;
 	FRotator Orbit = FRotator::ZeroRotator;

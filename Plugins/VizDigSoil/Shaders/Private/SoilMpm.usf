@@ -27,7 +27,19 @@ float FrictionAlpha;
 float FloorFriction;
 float Gravity;
 
-// Bucket: an open box. The mouth faces +AxisX, walls extend outward from the cavity.
+// Solid ground below GroundZ, except inside PitRect (min XY, max XY).
+uint HasPit;
+float GroundZ;
+float4 PitRect;
+
+// Bucket: a convex side profile in its XZ plane, extruded along Y. Each edge is an outward normal (xy) and a distance (z).
+// Steel lies outside the edges, up to the plane of the mouth.
+#define MAX_BUCKET_EDGES 12
+uint NumBucketEdges;
+float4 BucketEdges[MAX_BUCKET_EDGES];
+float4 BucketMouth;
+float BucketHalfWidth;
+float BucketRadius;
 uint HasBucket;
 float3 BucketCenter;
 float3 BucketAxisX;
@@ -35,7 +47,6 @@ float3 BucketAxisY;
 float3 BucketAxisZ;
 float3 BucketVelocity;
 float3 BucketSpin;
-float3 BucketHalfCavity;
 float BucketWall;
 float BucketFriction;
 
@@ -52,34 +63,109 @@ static const float FixedScale = 1048576.0;
 static const int Border = 3;
 static const float LoadScale = 4096.0;
 
-float BoxDistance(float3 P, float3 HalfSize, out float3 Normal)
+// Distance to the solid ground, negative inside it.
+float GroundDistance(float3 P, out float3 Normal)
 {
-	const float3 Q = abs(P) - HalfSize;
-	const float3 Side = float3(P.x < 0 ? -1 : 1, P.y < 0 ? -1 : 1, P.z < 0 ? -1 : 1);
-	const float3 Outside = max(Q, 0.0);
-	const float Far = length(Outside);
-	if (Far > 0.0)
+	const float2 Low = P.xy - PitRect.xy;
+	const float2 High = PitRect.zw - P.xy;
+	const float X = min(Low.x, High.x);
+	const float Y = min(Low.y, High.y);
+	const float Up = P.z - GroundZ;
+	const float Pit = min(X, Y);
+	if (Up >= Pit)
 	{
-		Normal = Side * Outside / Far;
-		return Far;
+		Normal = float3(0, 0, 1);
+		return Up;
 	}
-	const float Near = max(Q.x, max(Q.y, Q.z));
-	Normal = Side * (Q.x == Near ? float3(1, 0, 0) : (Q.y == Near ? float3(0, 1, 0) : float3(0, 0, 1)));
-	return Near;
+	Normal = X < Y ? float3(Low.x < High.x ? 1 : -1, 0, 0) : float3(0, Low.y < High.y ? 1 : -1, 0);
+	return Pit;
+}
+
+float3 ToBucket(float3 Position)
+{
+	const float3 R = Position - BucketCenter;
+	return float3(dot(R, BucketAxisX), dot(R, BucketAxisY), dot(R, BucketAxisZ));
+}
+
+// How far P is outside the cavity, ignoring the mouth. Negative inside.
+float CavityDistance(float3 P, out float3 Normal)
+{
+	float Distance = abs(P.y) - BucketHalfWidth;
+	Normal = float3(0, P.y < 0 ? -1 : 1, 0);
+	for (uint I = 0; I < NumBucketEdges; ++I)
+	{
+		const float D = dot(P.xz, BucketEdges[I].xy) - BucketEdges[I].z;
+		if (D > Distance)
+		{
+			Distance = D;
+			Normal = float3(BucketEdges[I].x, 0, BucketEdges[I].y);
+		}
+	}
+	return Distance;
+}
+
+float MouthDistance(float3 P)
+{
+	return dot(P.xz, BucketMouth.xy) - BucketMouth.z;
 }
 
 // Distance to the bucket walls, negative inside the steel. Normal points toward the nearest free side.
 float BucketDistance(float3 Position, out float3 Normal)
 {
-	const float3 R = Position - BucketCenter;
-	const float3 P = float3(dot(R, BucketAxisX), dot(R, BucketAxisY), dot(R, BucketAxisZ));
-	float3 OuterNormal;
-	float3 CavityNormal;
-	const float Outer = BoxDistance(P + float3(0.5 * BucketWall, 0, 0), BucketHalfCavity + BucketWall * float3(0.5, 1, 1), OuterNormal);
-	const float Cavity = -BoxDistance(P - float3(1, 0, 0), BucketHalfCavity + float3(1, 0, 0), CavityNormal);
-	const float3 N = Outer > Cavity ? OuterNormal : -CavityNormal;
+	Normal = float3(0, 0, 1);
+	const float Away = length(Position - BucketCenter) - BucketRadius - 2.0 * BucketWall;
+	if (Away > 0.0)
+	{
+		return BucketWall + Away;
+	}
+	const float3 P = ToBucket(Position);
+	float3 N;
+	const float Cavity = CavityDistance(P, N);
+	const float Mouth = MouthDistance(P);
+	float Outer = Cavity - BucketWall;
+	if (Mouth > Outer)
+	{
+		Outer = Mouth;
+		if (Outer > -Cavity)
+		{
+			N = float3(BucketMouth.x, 0, BucketMouth.y);
+		}
+	}
+	if (-Cavity >= Outer)
+	{
+		N = -N;
+	}
 	Normal = N.x * BucketAxisX + N.y * BucketAxisY + N.z * BucketAxisZ;
-	return max(Outer, Cavity);
+	return max(Outer, -Cavity);
+}
+
+// Open share of the space a particle samples near the cavity walls: one factor for the nearest
+// side of the profile, one for the nearest side at a wide angle to it, and one per end wall.
+float CavityFreeSpace(float3 P, float Reach)
+{
+	float First = -1e6;
+	float2 FirstNormal = 0;
+	uint I;
+	for (I = 0; I < NumBucketEdges; ++I)
+	{
+		const float D = dot(P.xz, BucketEdges[I].xy) - BucketEdges[I].z;
+		if (D > First)
+		{
+			First = D;
+			FirstNormal = BucketEdges[I].xy;
+		}
+	}
+	float Second = -1e6;
+	for (I = 0; I < NumBucketEdges; ++I)
+	{
+		if (dot(FirstNormal, BucketEdges[I].xy) < 0.5)
+		{
+			Second = max(Second, dot(P.xz, BucketEdges[I].xy) - BucketEdges[I].z);
+		}
+	}
+	const float4 Room = float4(-First, -Second, BucketHalfWidth + P.y, BucketHalfWidth - P.y);
+	const float4 Open = smoothstep(-Reach, Reach, Room);
+	return Open.x * Open.y * Open.z * Open.w;
 }
 
 // Stops soil moving into the steel, with friction, and adds the reaction to the bucket load.
@@ -178,6 +264,18 @@ void UpdateGridCS(int3 N : SV_DispatchThreadID)
 			}
 		}
 
+		if (HasPit != 0)
+		{
+			float3 Normal;
+			const float Distance = GroundDistance(float3(N) * CellSize, Normal);
+			const float Into = dot(V, Normal);
+			if (Distance < 0.01 * CellSize && Into < 0.0)
+			{
+				const float3 Slide = V - Into * Normal;
+				const float Speed = length(Slide);
+				V = (Speed > 1e-6 ? max(0.0, 1.0 + FloorFriction * Into / Speed) : 0.0) * Slide;
+			}
+		}
 		if (N.x <= Border) V.x = max(V.x, 0.0);
 		if (N.y <= Border) V.y = max(V.y, 0.0);
 		if (N.x >= GridSize.x - 1 - Border) V.x = min(V.x, 0.0);
@@ -284,27 +382,35 @@ void GridToParticlesCS(uint Id : SV_DispatchThreadID)
 			P.Velocity = CollideWithBucket(P.Position, P.Velocity, 1.0, Normal);
 			P.Position -= Distance * Normal;
 		}
-		const float3 R = P.Position - BucketCenter;
-		const float3 L = float3(dot(R, BucketAxisX), dot(R, BucketAxisY), dot(R, BucketAxisZ));
 		// Steel takes up part of the space a particle samples near a wall, which would make packed soil look loose.
-		// This is the open share of that space: one factor per cavity wall, or the nearest wall from outside.
 		const float Reach = 1.33 * CellSize;
-		if (all(abs(L.yz) <= BucketHalfCavity.yz) && L.x >= -BucketHalfCavity.x)
+		if (length(P.Position - BucketCenter) < BucketRadius + 2.0 * BucketWall)
 		{
-			if (L.x <= BucketHalfCavity.x)
+			const float3 L = ToBucket(P.Position);
+			float3 Unused;
+			// Grains resting on the steel sit exactly on the boundary, so allow for rounding.
+			if (CavityDistance(L, Unused) <= 0.05 * CellSize)
 			{
-				const float2 Low2 = smoothstep(-Reach, Reach, BucketHalfCavity.yz + L.yz);
-				const float2 High2 = smoothstep(-Reach, Reach, BucketHalfCavity.yz - L.yz);
-				FreeSpace = smoothstep(-Reach, Reach, BucketHalfCavity.x + L.x) * Low2.x * Low2.y * High2.x * High2.y;
+				if (MouthDistance(L) <= 0.0)
+				{
+					FreeSpace = CavityFreeSpace(L, Reach);
+					InterlockedAdd(BucketLoad[6], 1);
+				}
+			}
+			else
+			{
+				FreeSpace = smoothstep(-Reach, Reach, max(Distance, 0.0));
 			}
 		}
-		else
+	}
+	if (HasPit != 0)
+	{
+		float3 Normal;
+		const float Distance = GroundDistance(P.Position, Normal);
+		if (Distance < 0.0)
 		{
-			FreeSpace = smoothstep(-Reach, Reach, max(Distance, 0.0));
-		}
-		if (all(abs(L) <= BucketHalfCavity))
-		{
-			InterlockedAdd(BucketLoad[6], 1);
+			P.Position -= Distance * Normal;
+			P.Velocity -= min(dot(P.Velocity, Normal), 0.0) * Normal;
 		}
 	}
 	P.Position = clamp(P.Position, Low, High);

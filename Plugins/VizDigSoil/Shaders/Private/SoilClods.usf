@@ -1,4 +1,4 @@
-// Turns each soil particle into a small rough clod: a jittered octahedron with smooth normals.
+// Draws each soil particle as a few small rough clods: jittered octahedra with smooth normals.
 
 #include "/Engine/Public/Platform.ush"
 
@@ -15,7 +15,9 @@ struct FSoilParticle
 };
 
 uint NumParticles;
-float RadiusCm;
+uint ClodsPerParticle;
+float SpacingCm;
+float3 OriginCm;
 StructuredBuffer<FSoilParticle> ParticlesIn;
 RWBuffer<float> OutPositions;
 RWBuffer<uint> OutTangents;
@@ -40,20 +42,17 @@ uint PackSigned(float4 V)
 	return B.x | (B.y << 8) | (B.z << 16) | (B.w << 24);
 }
 
-[numthreads(64, 1, 1)]
-void BuildClodsCS(uint Id : SV_DispatchThreadID)
+void BuildClod(FSoilParticle P, uint Slot)
 {
-	if (Id >= NumParticles)
-	{
-		return;
-	}
-	const FSoilParticle P = ParticlesIn[Id];
-	uint Seed = Id;
+	uint Seed = Slot;
 
 	// Random rotation from a random unit quaternion.
 	const float U = Random(Seed), A = 6.2831853 * Random(Seed), B = 6.2831853 * Random(Seed);
 	const float4 Q = float4(sqrt(1 - U) * sin(A), sqrt(1 - U) * cos(A), sqrt(U) * sin(B), sqrt(U) * cos(B));
-	const float Size = RadiusCm * lerp(0.75, 1.35, Random(Seed));
+	// Mostly small, with a few big ones.
+	const float Roll = Random(Seed);
+	const float Size = SpacingCm * lerp(0.28, 0.75, Roll * Roll * Roll);
+	const float3 Offset = SpacingCm * 0.55 * (2.0 * float3(Random(Seed), Random(Seed), Random(Seed)) - 1.0);
 
 	const float Shade = lerp(0.8, 1.15, Random(Seed));
 	const float3 Tint = lerp(float3(0.44, 0.35, 0.27), float3(0.29, 0.20, 0.14), saturate(P.Pad)) * Shade;
@@ -65,8 +64,8 @@ void BuildClodsCS(uint Id : SV_DispatchThreadID)
 		float3 D = 0;
 		D[V >> 1] = (V & 1) ? 1.0 : -1.0;
 		D += 2.0 * cross(Q.xyz, cross(Q.xyz, D) + Q.w * D);
-		const float3 Corner = P.Position * 100.0 + D * Size * lerp(0.7, 1.3, Random(Seed));
-		const uint Index = Id * 6 + V;
+		const float3 Corner = OriginCm + P.Position * 100.0 + Offset + D * Size * lerp(0.7, 1.3, Random(Seed));
+		const uint Index = Slot * 6 + V;
 		OutPositions[Index * 3 + 0] = Corner.x;
 		OutPositions[Index * 3 + 1] = Corner.y;
 		OutPositions[Index * 3 + 2] = Corner.z;
@@ -74,5 +73,19 @@ void BuildClodsCS(uint Id : SV_DispatchThreadID)
 		OutTangents[Index * 2 + 0] = PackSigned(float4(T, 0));
 		OutTangents[Index * 2 + 1] = PackSigned(float4(D, 1));
 		OutColors[Index] = Color;
+	}
+}
+
+[numthreads(64, 1, 1)]
+void BuildClodsCS(uint Id : SV_DispatchThreadID)
+{
+	if (Id >= NumParticles)
+	{
+		return;
+	}
+	const FSoilParticle P = ParticlesIn[Id];
+	for (uint Clod = 0; Clod < ClodsPerParticle; ++Clod)
+	{
+		BuildClod(P, Id * ClodsPerParticle + Clod);
 	}
 }

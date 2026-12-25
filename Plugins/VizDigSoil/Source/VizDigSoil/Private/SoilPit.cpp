@@ -1,4 +1,6 @@
-#include "SoilBin.h"
+#include "SoilPit.h"
+
+#include <atomic>
 
 #include "Components/StaticMeshComponent.h"
 #include "DynamicRHI.h"
@@ -13,10 +15,11 @@
 #include "RenderGraphBuilder.h"
 #include "RenderGraphUtils.h"
 #include "RenderResource.h"
+#include "RHIGPUReadback.h"
 #include "SceneManagement.h"
 #include "ShaderParameterStruct.h"
-#include "SoilDemoPath.h"
 #include "SoilMpmSolver.h"
+#include "SoilStart.h"
 #include "UObject/ConstructorHelpers.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogVizDigSoil, Log, All);
@@ -30,7 +33,9 @@ class FSoilBuildClodsCS : public FGlobalShader
 	SHADER_USE_PARAMETER_STRUCT(FSoilBuildClodsCS, FGlobalShader);
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER(uint32, NumParticles)
-		SHADER_PARAMETER(float, RadiusCm)
+		SHADER_PARAMETER(uint32, ClodsPerParticle)
+		SHADER_PARAMETER(float, SpacingCm)
+		SHADER_PARAMETER(FVector3f, OriginCm)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FSoilParticle>, ParticlesIn)
 		SHADER_PARAMETER_UAV(RWBuffer<float>, OutPositions)
 		SHADER_PARAMETER_UAV(RWBuffer<uint>, OutTangents)
@@ -109,10 +114,13 @@ private:
 class FSoilRenderState
 {
 public:
-	FSoilRenderState(const FSoilMpmSettings& InSettings, TArray<FSoilParticle>&& InInitial)
+	FSoilRenderState(const FSoilMpmSettings& InSettings, TArray<FSoilParticle>&& InInitial, int32 InClodsPerParticle, const FVector& InOriginCm)
 		: Settings(InSettings)
 		, Initial(MoveTemp(InInitial))
-		, NumClods(Initial.Num())
+		, ClodsPerParticle(InClodsPerParticle)
+		, OriginCm(InOriginCm)
+		, NumParticles(Initial.Num())
+		, NumClods(NumParticles * ClodsPerParticle)
 		, Positions(TEXT("VizDig.SoilPositions"), NumClods * 6 * 12, PF_R32_FLOAT, PF_R32_FLOAT)
 		, Tangents(TEXT("VizDig.SoilTangents"), NumClods * 6 * 8, PF_R8G8B8A8_SNORM, PF_R32_UINT)
 		, Colors(TEXT("VizDig.SoilColors"), NumClods * 6 * 4, PF_R8G8B8A8, PF_R32_UINT)
@@ -137,6 +145,10 @@ public:
 
 	void Release()
 	{
+		for (FPendingTotals& Slot : Pending)
+		{
+			Slot.Readback.Reset();
+		}
 		Positions.ReleaseResource();
 		Tangents.ReleaseResource();
 		Colors.ReleaseResource();
@@ -153,23 +165,27 @@ public:
 				FRHITransitionInfo(Tangents.VertexBufferRHI, From, To),
 				FRHITransitionInfo(Colors.VertexBufferRHI, From, To) });
 		};
+		ReadTotals();
 		Move(Drawn, ERHIAccess::UAVCompute);
 		{
 			FRDGBuilder GraphBuilder(RHICmdList);
 			if (NumSteps > 0)
 			{
 				Solver.AddSteps(GraphBuilder, NumSteps, StepSeconds, Bucket);
+				RequestTotals(GraphBuilder, NumSteps);
 			}
 			auto* Parameters = GraphBuilder.AllocParameters<FSoilBuildClodsCS::FParameters>();
-			Parameters->NumParticles = NumClods;
-			Parameters->RadiusCm = Settings.CellSizeM * 100.f * 0.36f;
+			Parameters->NumParticles = NumParticles;
+			Parameters->ClodsPerParticle = ClodsPerParticle;
+			Parameters->SpacingCm = Settings.CellSizeM * 50.f;
+			Parameters->OriginCm = OriginCm;
 			Parameters->ParticlesIn = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(Solver.GetParticles()));
 			Parameters->OutPositions = Positions.WriteView;
 			Parameters->OutTangents = Tangents.WriteView;
 			Parameters->OutColors = Colors.WriteView;
 			const TShaderMapRef<FSoilBuildClodsCS> Shader(GetGlobalShaderMap(GMaxRHIFeatureLevel));
 			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("VizDigSoilClods"), ERDGPassFlags::Compute | ERDGPassFlags::NeverCull, Shader, Parameters,
-				FIntVector(FMath::DivideAndRoundUp(NumClods, 64), 1, 1));
+				FIntVector(FMath::DivideAndRoundUp(NumParticles, 64), 1, 1));
 			GraphBuilder.Execute();
 		}
 		Move(ERHIAccess::UAVCompute, Drawn);
@@ -177,12 +193,58 @@ public:
 
 	const FSoilMpmSettings Settings;
 	TArray<FSoilParticle> Initial;
+	const int32 ClodsPerParticle;
+	const FVector3f OriginCm;
+	const int32 NumParticles;
 	const int32 NumClods;
+	/** Written on the render thread, read on the game thread. */
+	std::atomic<float> PayloadKg = 0.f;
 	FSoilMpmSolver Solver;
 	FSoilVertexBuffer Positions;
 	FSoilVertexBuffer Tangents;
 	FSoilVertexBuffer Colors;
 	FSoilIndexBuffer Indices;
+
+private:
+	/** The GPU runs behind, so bucket totals are read back a few frames late. */
+	struct FPendingTotals
+	{
+		TUniquePtr<FRHIGPUBufferReadback> Readback;
+		int32 NumSteps = 0;
+	};
+	FPendingTotals Pending[4];
+
+	void ReadTotals()
+	{
+		for (FPendingTotals& Slot : Pending)
+		{
+			if (Slot.NumSteps > 0 && Slot.Readback->IsReady())
+			{
+				FSoilBucketTotals Totals;
+				FMemory::Memcpy(&Totals, Slot.Readback->Lock(sizeof(Totals)), sizeof(Totals));
+				Slot.Readback->Unlock();
+				PayloadKg = float(Totals.CavityParticles(Slot.NumSteps) * Settings.ParticleMassKg());
+				Slot.NumSteps = 0;
+			}
+		}
+	}
+
+	void RequestTotals(FRDGBuilder& GraphBuilder, int32 NumSteps)
+	{
+		for (FPendingTotals& Slot : Pending)
+		{
+			if (Slot.NumSteps == 0)
+			{
+				if (!Slot.Readback)
+				{
+					Slot.Readback = MakeUnique<FRHIGPUBufferReadback>(TEXT("VizDig.SoilTotals"));
+				}
+				AddEnqueueCopyPass(GraphBuilder, Slot.Readback.Get(), GraphBuilder.RegisterExternalBuffer(Solver.GetBucketTotals()), sizeof(FSoilBucketTotals));
+				Slot.NumSteps = NumSteps;
+				return;
+			}
+		}
+	}
 };
 
 class FSoilSceneProxy final : public FPrimitiveSceneProxy
@@ -274,16 +336,6 @@ private:
 	FMaterialRelevance Relevance;
 };
 
-namespace
-{
-	FSoilMpmSettings BinSettings()
-	{
-		FSoilMpmSettings Settings;
-		Settings.GridSize = FIntVector(64, 36, 44);
-		return Settings;
-	}
-}
-
 USoilComponent::USoilComponent()
 {
 	SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -291,20 +343,41 @@ USoilComponent::USoilComponent()
 	Mobility = EComponentMobility::Movable;
 }
 
+FSoilMpmSettings USoilComponent::MakeSettings() const
+{
+	FSoilMpmSettings Settings;
+	Settings.CellSizeM = CellSize / 100.f;
+	Settings.FrictionAngleDeg = FrictionAngle;
+	const FVector Size(Area.GetSize(), PitSize.Z + Headroom);
+	// Nodes at both ends, plus the border.
+	const auto Cells = [&](double Length) { return FMath::RoundToInt(Length / CellSize) + 2 * FSoilMpmSolver::Border + 1; };
+	Settings.GridSize = FIntVector(Cells(Size.X), Cells(Size.Y), Cells(Size.Z));
+	const FVector Origin = SolverOrigin();
+	Settings.bHasPit = true;
+	Settings.GroundM = float(-Origin.Z / 100.0);
+	Settings.PitMinM = FVector2f((FVector2D(-PitSize.X, -PitSize.Y) * 0.5 - FVector2D(Origin)) / 100.0);
+	Settings.PitMaxM = FVector2f((FVector2D(PitSize.X, PitSize.Y) * 0.5 - FVector2D(Origin)) / 100.0);
+	return Settings;
+}
+
+FVector USoilComponent::SolverOrigin() const
+{
+	return FVector(Area.Min, -PitSize.Z) - FVector(FSoilMpmSolver::Border * CellSize);
+}
+
 void USoilComponent::OnRegister()
 {
 	if (!State.IsValid() && FApp::CanEverRender() && !IsTemplate())
 	{
-		FSoilMpmSettings Settings = BinSettings();
-		Settings.FrictionAngleDeg = FrictionAngle;
-		TArray<FSoilParticle> Particles = VizDigSoilDemo::MakeBlock(Settings, FVector3f(4.56f, 2.32f, 0.96f));
-		const float Floor = FSoilMpmSolver::Border * Settings.CellSizeM;
+		const FSoilMpmSettings Settings = MakeSettings();
+		const FVector3f PitM = FVector3f(PitSize / 100.0);
+		TArray<FSoilParticle> Particles = VizDigSoil::MakeBlock(Settings, FVector3f(Settings.PitMinM.X, Settings.PitMinM.Y, Settings.GroundM - PitM.Z), PitM);
 		for (FSoilParticle& P : Particles)
 		{
-			P.Pad = 1.f - FMath::Clamp((P.Position.Z - Floor) / 0.96f, 0.f, 1.f);
+			P.Pad = FMath::Clamp((Settings.GroundM - P.Position.Z) / PitM.Z, 0.f, 1.f);
 		}
 		NumParticles = Particles.Num();
-		State = MakeShared<FSoilRenderState, ESPMode::ThreadSafe>(Settings, MoveTemp(Particles));
+		State = MakeShared<FSoilRenderState, ESPMode::ThreadSafe>(Settings, MoveTemp(Particles), FMath::Clamp(ClodsPerParticle, 1, 6), SolverOrigin());
 		ENQUEUE_RENDER_COMMAND(VizDigSoilInit)([State = State](FRHICommandListImmediate& RHICmdList) { State->Init(RHICmdList); });
 	}
 	Super::OnRegister();
@@ -321,20 +394,38 @@ void USoilComponent::OnUnregister()
 	}
 }
 
-void USoilComponent::Advance(float Seconds, const FTransform& BucketStart, const FTransform& BucketEnd)
+void USoilComponent::Advance(double Seconds, const FTransform& BucketStart, const FTransform& BucketEnd)
 {
-	if (!State.IsValid() || Seconds <= 0.f || CVarSoilSimulate.GetValueOnGameThread() == 0)
+	if (!State.IsValid() || Seconds <= 0.0 || CVarSoilSimulate.GetValueOnGameThread() == 0)
 	{
 		return;
 	}
+	const auto ToSolver = [&](const FTransform& World)
+	{
+		const FTransform Local = World.GetRelativeTransform(GetComponentTransform());
+		return FTransform(Local.GetRotation(), (Local.GetLocation() - SolverOrigin()) / 100.0);
+	};
 	FSoilBucketMotion Motion;
-	Motion.Start = BucketStart;
-	Motion.End = BucketEnd;
+	Motion.Start = ToSolver(BucketStart);
+	Motion.End = ToSolver(BucketEnd);
+	Motion.Shape = Shape;
+	// Thicker than a cell, so soil on one side can't feel the other side through the grid.
+	Motion.WallM = 1.25f * CellSize / 100.f;
 	const int32 Steps = FMath::CeilToInt(Seconds / State->Settings.MaxTimeStep());
 	ENQUEUE_RENDER_COMMAND(VizDigSoilUpdate)([State = State, Motion, Steps, Seconds](FRHICommandListImmediate& RHICmdList)
 	{
-		State->Update(RHICmdList, Steps, Seconds / Steps, &Motion);
+		State->Update(RHICmdList, Steps, float(Seconds / Steps), &Motion);
 	});
+}
+
+void USoilComponent::ResetSoil()
+{
+	FComponentReregisterContext Reregister(this);
+}
+
+double USoilComponent::GetPayloadKg() const
+{
+	return State.IsValid() ? double(State->PayloadKg.load()) : 0.0;
 }
 
 FPrimitiveSceneProxy* USoilComponent::CreateSceneProxy()
@@ -344,8 +435,7 @@ FPrimitiveSceneProxy* USoilComponent::CreateSceneProxy()
 
 FBoxSphereBounds USoilComponent::CalcBounds(const FTransform& LocalToWorld) const
 {
-	const FSoilMpmSettings Settings = BinSettings();
-	return FBoxSphereBounds(FBox(FVector::ZeroVector, FVector(Settings.GridSize) * Settings.CellSizeM * 100.0)).TransformBy(LocalToWorld);
+	return FBoxSphereBounds(FBox(FVector(Area.Min, -PitSize.Z), FVector(Area.Max, Headroom))).TransformBy(LocalToWorld);
 }
 
 void USoilComponent::GetUsedMaterials(TArray<UMaterialInterface*>& OutMaterials, bool bGetDebugMaterials) const
@@ -356,72 +446,85 @@ void USoilComponent::GetUsedMaterials(TArray<UMaterialInterface*>& OutMaterials,
 	}
 }
 
-ASoilBin::ASoilBin()
+ASoilPit::ASoilPit()
 {
-	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bCanEverTick = false;
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	Soil = CreateDefaultSubobject<USoilComponent>(TEXT("Soil"));
 	Soil->SetupAttachment(RootComponent);
-	// The solver's floor sits three cells above its domain corner. Put that floor on the actor's origin.
-	const FSoilMpmSettings Settings = BinSettings();
-	const double Cm = Settings.CellSizeM * 100.0;
-	const double Edge = FSoilMpmSolver::Border * Cm;
-	Soil->SetRelativeLocation(FVector(0, 0, 1.0 - Edge));
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube"));
-	const auto AddPlate = [&](const FString& Name, USceneComponent* Parent, const FVector& Centre, const FVector& Size)
+	for (const TCHAR* Name : { TEXT("GroundFront"), TEXT("GroundBack"), TEXT("GroundLeft"), TEXT("GroundRight"), TEXT("PitFloor") })
 	{
-		UStaticMeshComponent* Plate = CreateDefaultSubobject<UStaticMeshComponent>(*Name);
-		Plate->SetupAttachment(Parent);
-		Plate->SetStaticMesh(Cube.Object);
-		Plate->SetRelativeLocation(Centre);
-		Plate->SetRelativeScale3D(Size / 100.0);
-		Plate->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		return Plate;
-	};
-
-	Bucket = CreateDefaultSubobject<USceneComponent>(TEXT("Bucket"));
-	Bucket->SetupAttachment(Soil);
-	Bucket->SetRelativeTransform(FTransform(FQuat(VizDigSoilDemo::BucketPose(0.0, 0.0).GetRotation()), VizDigSoilDemo::BucketPose(0.0, 1.44).GetLocation() * 100.0));
-	const FSoilBucketMotion Shape;
-	const FVector H = FVector(Shape.HalfCavityM) * 100.0;
-	const double W = Shape.WallM * 100.0;
-	BucketPlates.Add(AddPlate(TEXT("BucketBack"), Bucket, FVector(-H.X - W / 2, 0, 0), FVector(W, 2 * (H.Y + W), 2 * (H.Z + W))));
-	BucketPlates.Add(AddPlate(TEXT("BucketLeft"), Bucket, FVector(0, -H.Y - W / 2, 0), FVector(2 * H.X, W, 2 * (H.Z + W))));
-	BucketPlates.Add(AddPlate(TEXT("BucketRight"), Bucket, FVector(0, H.Y + W / 2, 0), FVector(2 * H.X, W, 2 * (H.Z + W))));
-	BucketPlates.Add(AddPlate(TEXT("BucketTop"), Bucket, FVector(0, 0, H.Z + W / 2), FVector(2 * H.X, 2 * H.Y, W)));
-	BucketPlates.Add(AddPlate(TEXT("BucketBottom"), Bucket, FVector(0, 0, -H.Z - W / 2), FVector(2 * H.X, 2 * H.Y, W)));
-
-	// Low walls where the solver's domain ends.
-	const FVector Size = FVector(Settings.GridSize) * Cm;
-	const double X0 = Edge - 5, X1 = Size.X - Edge, Y0 = Edge - 5, Y1 = Size.Y - Edge, T = 8, Z = 104;
-	BinWalls.Add(AddPlate(TEXT("BinNear"), RootComponent, FVector((X0 + X1) / 2, Y0 - T / 2, Z / 2), FVector(X1 - X0 + 2 * T, T, Z)));
-	BinWalls.Add(AddPlate(TEXT("BinFar"), RootComponent, FVector((X0 + X1) / 2, Y1 + T / 2, Z / 2), FVector(X1 - X0 + 2 * T, T, Z)));
-	BinWalls.Add(AddPlate(TEXT("BinBack"), RootComponent, FVector(X0 - T / 2, (Y0 + Y1) / 2, Z / 2), FVector(T, Y1 - Y0, Z)));
-	BinWalls.Add(AddPlate(TEXT("BinFront"), RootComponent, FVector(X1 + T / 2, (Y0 + Y1) / 2, Z / 2), FVector(T, Y1 - Y0, Z)));
+		UStaticMeshComponent* Slab = CreateDefaultSubobject<UStaticMeshComponent>(Name);
+		Slab->SetupAttachment(RootComponent);
+		Slab->SetStaticMesh(Cube.Object);
+		Ground.Add(Slab);
+	}
 }
 
-void ASoilBin::Tick(float DeltaSeconds)
+void ASoilPit::OnConstruction(const FTransform& Transform)
 {
-	Super::Tick(DeltaSeconds);
-	using namespace VizDigSoilDemo;
+	Super::OnConstruction(Transform);
+	const FVector Half(Soil->PitSize.X / 2, Soil->PitSize.Y / 2, 0);
+	constexpr double FloorThickness = 20.0;
+	const double Bottom = -Soil->PitSize.Z - FloorThickness;
+	const double Far = GroundReach;
+	const FBox Boxes[] = {
+		FBox(FVector(Half.X, -Far, Bottom), FVector(Far, Far, 0)),
+		FBox(FVector(-Far, -Far, Bottom), FVector(-Half.X, Far, 0)),
+		FBox(FVector(-Half.X, -Far, Bottom), FVector(Half.X, -Half.Y, 0)),
+		FBox(FVector(-Half.X, Half.Y, Bottom), FVector(Half.X, Far, 0)),
+		FBox(FVector(-Half.X, -Half.Y, Bottom), FVector(Half.X, Half.Y, Bottom + FloorThickness)) };
+	for (int32 I = 0; I < Ground.Num() && I < UE_ARRAY_COUNT(Boxes); ++I)
+	{
+		Ground[I]->SetRelativeLocation(Boxes[I].GetCenter());
+		Ground[I]->SetRelativeScale3D(Boxes[I].GetSize() / 100.0);
+		if (GroundMaterial)
+		{
+			Ground[I]->SetMaterial(0, GroundMaterial);
+		}
+	}
+}
 
-	// Below 30 fps the soil runs slower than real time instead of taking ever longer steps.
-	const double Step = FMath::Min(double(DeltaSeconds), 1.0 / 30.0);
-	const double CentreY = 0.5 * BinSettings().GridSize.Y * BinSettings().CellSizeM;
-	const double Next = FMath::Min(LoopTime + Step, LoopEnd);
-	const FTransform Start = BucketPose(LoopTime, CentreY);
-	const FTransform End = BucketPose(Next, CentreY);
-	Soil->Advance(float(Next - LoopTime), Start, End);
-	LoopTime = Next >= LoopEnd ? 0.0 : Next;
-	Bucket->SetRelativeLocationAndRotation(End.GetLocation() * 100.0, End.GetRotation());
+double ASoilPit::Overrun(const FVector& WorldPoint, bool bOnBucket) const
+{
+	const FVector P = GetActorTransform().InverseTransformPosition(WorldPoint);
+	const FVector2D Side(P);
+	const auto Outside = [&](const FVector2D& Min, const FVector2D& Max)
+	{
+		return FMath::Max(FMath::Max(Min.X - P.X, P.X - Max.X), FMath::Max(Min.Y - P.Y, P.Y - Max.Y));
+	};
+	double Out = 0.0;
+	if (P.Z < 0.0)
+	{
+		// Leave room for the solver's thicker bucket walls.
+		const double Gap = 0.8 * Soil->CellSize;
+		const FVector2D Half(Soil->PitSize.X / 2 - Gap, Soil->PitSize.Y / 2 - Gap);
+		Out = FMath::Max(Out, FMath::Min(-P.Z, Outside(-Half, Half)));
+		Out = FMath::Max(Out, -(Soil->PitSize.Z - Gap) - P.Z);
+	}
+	if (!bOnBucket)
+	{
+		return Out;
+	}
+	const FVector2D Margin(3.0 * Soil->CellSize);
+	Out = FMath::Max(Out, Outside(Soil->Area.Min + Margin, Soil->Area.Max - Margin));
+	return FMath::Max(Out, P.Z - (Soil->Headroom - Margin.X));
+}
 
-	ReportTime += DeltaSeconds;
+void ASoilPit::MoveBucket(double Seconds, const FTransform& Start, const FTransform& End)
+{
+	Soil->Advance(Seconds, Start, End);
+
+	const double Now = FPlatformTime::Seconds();
+	ReportTime += LastReport > 0.0 ? Now - LastReport : 0.0;
+	LastReport = Now;
 	ReportGpuMs += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
 	if (++ReportFrames && ReportTime >= 5.0)
 	{
-		UE_LOG(LogVizDigSoil, Display, TEXT("SOIL live fps=%.1f frame_ms=%.2f gpu_ms=%.2f particles=%d simulate=%d draw=%d"),
-			ReportFrames / ReportTime, 1000.0 * ReportTime / ReportFrames, ReportGpuMs / ReportFrames, Soil->GetNumParticles(),
+		UE_LOG(LogVizDigSoil, Display, TEXT("SOIL live fps=%.1f frame_ms=%.2f gpu_ms=%.2f particles=%d payload_kg=%.0f simulate=%d draw=%d"),
+			ReportFrames / ReportTime, 1000.0 * ReportTime / ReportFrames, ReportGpuMs / ReportFrames, Soil->GetNumParticles(), Soil->GetPayloadKg(),
 			CVarSoilSimulate.GetValueOnGameThread(), CVarSoilDraw.GetValueOnGameThread());
 		ReportTime = ReportGpuMs = 0.0;
 		ReportFrames = 0;

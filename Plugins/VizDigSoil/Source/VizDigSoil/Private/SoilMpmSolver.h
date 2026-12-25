@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "RenderGraphResources.h"
+#include "SoilBucket.h"
 
 class FRDGBuilder;
 
@@ -31,6 +32,11 @@ struct FSoilMpmSettings
 	float FrictionAngleDeg = 35.f;
 	float FloorFriction = 0.7f;
 	float GravityMS2 = 9.81f;
+	/** Solid ground below GroundM, except inside the pit from PitMinM to PitMaxM (X, Y). */
+	bool bHasPit = false;
+	float GroundM = 0.f;
+	FVector2f PitMinM = FVector2f::ZeroVector;
+	FVector2f PitMaxM = FVector2f::ZeroVector;
 
 	/** Longest stable step, from the speed of sound plus the fastest expected motion. */
 	float MaxTimeStep(float MaxSpeedMS = 8.f) const;
@@ -38,12 +44,12 @@ struct FSoilMpmSettings
 	double ParticleMassKg() const { return DensityKgM3 * FMath::Cube(double(CellSizeM)) / 8.0; }
 };
 
-/** An open box moving from Start to End over one AddSteps call. Origin at the cavity centre, mouth facing +X. Meters. */
+/** A bucket moving from Start to End over one AddSteps call. Meters. */
 struct FSoilBucketMotion
 {
 	FTransform Start = FTransform::Identity;
 	FTransform End = FTransform::Identity;
-	FVector3f HalfCavityM = FVector3f(0.4f, 0.5f, 0.35f);
+	FSoilBucketShape Shape;
 	/** Thicker than one cell, so soil on one side can't feel the other side through the grid. */
 	float WallM = 0.1f;
 	float Friction = 0.4f;

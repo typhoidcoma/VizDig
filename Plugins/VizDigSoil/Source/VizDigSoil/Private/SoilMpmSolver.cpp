@@ -16,14 +16,21 @@ BEGIN_SHADER_PARAMETER_STRUCT(FSoilMpmParameters, )
 	SHADER_PARAMETER(float, FrictionAlpha)
 	SHADER_PARAMETER(float, FloorFriction)
 	SHADER_PARAMETER(float, Gravity)
+	SHADER_PARAMETER(uint32, HasPit)
+	SHADER_PARAMETER(float, GroundZ)
+	SHADER_PARAMETER(FVector4f, PitRect)
 	SHADER_PARAMETER(uint32, HasBucket)
+	SHADER_PARAMETER(uint32, NumBucketEdges)
+	SHADER_PARAMETER_ARRAY(FVector4f, BucketEdges, [FSoilBucketShape::MaxEdges])
+	SHADER_PARAMETER(FVector4f, BucketMouth)
+	SHADER_PARAMETER(float, BucketHalfWidth)
+	SHADER_PARAMETER(float, BucketRadius)
 	SHADER_PARAMETER(FVector3f, BucketCenter)
 	SHADER_PARAMETER(FVector3f, BucketAxisX)
 	SHADER_PARAMETER(FVector3f, BucketAxisY)
 	SHADER_PARAMETER(FVector3f, BucketAxisZ)
 	SHADER_PARAMETER(FVector3f, BucketVelocity)
 	SHADER_PARAMETER(FVector3f, BucketSpin)
-	SHADER_PARAMETER(FVector3f, BucketHalfCavity)
 	SHADER_PARAMETER(float, BucketWall)
 	SHADER_PARAMETER(float, BucketFriction)
 END_SHADER_PARAMETER_STRUCT()
@@ -125,7 +132,17 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 	Common.FloorFriction = Settings.FloorFriction;
 	Common.Gravity = Settings.GravityMS2;
 	Common.HasBucket = Bucket ? 1 : 0;
-	Common.BucketCenter = Common.BucketVelocity = Common.BucketSpin = Common.BucketHalfCavity = FVector3f::ZeroVector;
+	Common.BucketCenter = Common.BucketVelocity = Common.BucketSpin = FVector3f::ZeroVector;
+	Common.HasPit = Settings.bHasPit ? 1 : 0;
+	Common.GroundZ = Settings.GroundM;
+	Common.PitRect = FVector4f(Settings.PitMinM.X, Settings.PitMinM.Y, Settings.PitMaxM.X, Settings.PitMaxM.Y);
+	Common.NumBucketEdges = 0;
+	Common.BucketMouth = FVector4f(ForceInitToZero);
+	Common.BucketHalfWidth = Common.BucketRadius = 0.f;
+	for (FVector4f& Edge : Common.BucketEdges)
+	{
+		Edge = FVector4f(ForceInitToZero);
+	}
 	Common.BucketAxisX = FVector3f::XAxisVector;
 	Common.BucketAxisY = FVector3f::YAxisVector;
 	Common.BucketAxisZ = FVector3f::ZAxisVector;
@@ -137,7 +154,14 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 		Turn.EnforceShortestArcWith(FQuat::Identity);
 		Common.BucketVelocity = FVector3f((Bucket->End.GetLocation() - Bucket->Start.GetLocation()) / Seconds);
 		Common.BucketSpin = FVector3f(Turn.ToRotationVector() / Seconds);
-		Common.BucketHalfCavity = Bucket->HalfCavityM;
+		Common.NumBucketEdges = Bucket->Shape.Edges.Num();
+		for (int32 I = 0; I < Bucket->Shape.Edges.Num(); ++I)
+		{
+			Common.BucketEdges[I] = Bucket->Shape.Edges[I];
+		}
+		Common.BucketMouth = Bucket->Shape.Mouth;
+		Common.BucketHalfWidth = Bucket->Shape.HalfWidth;
+		Common.BucketRadius = Bucket->Shape.Radius;
 		Common.BucketWall = Bucket->WallM;
 		Common.BucketFriction = Bucket->Friction;
 	}

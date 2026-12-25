@@ -1,0 +1,111 @@
+#pragma once
+
+#include "Components/PrimitiveComponent.h"
+#include "GameFramework/Actor.h"
+#include "SoilBucket.h"
+#include "SoilPit.generated.h"
+
+class FSoilRenderState;
+class UStaticMeshComponent;
+struct FSoilMpmSettings;
+
+/**
+ * Simulates a pit full of soil on the GPU and draws every particle as a few small clods.
+ * The component's origin is at ground level in the middle of the pit.
+ */
+UCLASS()
+class VIZDIGSOIL_API USoilComponent : public UPrimitiveComponent
+{
+	GENERATED_BODY()
+
+public:
+	USoilComponent();
+
+	UPROPERTY(EditAnywhere, Category = "Soil")
+	TObjectPtr<UMaterialInterface> SoilMaterial;
+
+	/** Internal friction angle in degrees. */
+	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "5", ClampMax = "50", Units = "deg"))
+	float FrictionAngle = 35.f;
+
+	/** Grid cell size. Halving it costs about sixteen times as much. */
+	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "5", ClampMax = "20", Units = "cm"))
+	float CellSize = 10.f;
+
+	/** Length along X, width along Y, and depth. Use multiples of the cell size. */
+	UPROPERTY(EditAnywhere, Category = "Soil")
+	FVector PitSize = FVector(500, 360, 130);
+
+	/** Space above and around the pit that soil can move through. Use multiples of the cell size. */
+	UPROPERTY(EditAnywhere, Category = "Soil")
+	FBox2D Area = FBox2D(FVector2D(-590, -800), FVector2D(410, 800));
+
+	UPROPERTY(EditAnywhere, Category = "Soil", meta = (Units = "cm"))
+	double Headroom = 600.0;
+
+	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "1", ClampMax = "6"))
+	int32 ClodsPerParticle = 3;
+
+	void SetBucketShape(const FSoilBucketShape& InShape) { Shape = InShape; }
+	/** Moves soil forward while the bucket moves. Bucket frames are in world space. */
+	void Advance(double Seconds, const FTransform& BucketStart, const FTransform& BucketEnd);
+	/** Puts all soil back. */
+	void ResetSoil();
+
+	/** Soil inside the bucket, measured by the solver a few frames ago. */
+	double GetPayloadKg() const;
+	int32 GetNumParticles() const { return NumParticles; }
+
+	virtual FPrimitiveSceneProxy* CreateSceneProxy() override;
+	virtual FBoxSphereBounds CalcBounds(const FTransform& LocalToWorld) const override;
+	virtual int32 GetNumMaterials() const override { return 1; }
+	virtual UMaterialInterface* GetMaterial(int32 Index) const override { return SoilMaterial; }
+	virtual void GetUsedMaterials(TArray<UMaterialInterface*>& OutMaterials, bool bGetDebugMaterials = false) const override;
+	virtual void OnRegister() override;
+	virtual void OnUnregister() override;
+
+private:
+	FSoilMpmSettings MakeSettings() const;
+	/** Component-space position of the solver's origin. */
+	FVector SolverOrigin() const;
+
+	TSharedPtr<FSoilRenderState, ESPMode::ThreadSafe> State;
+	FSoilBucketShape Shape = FSoilBucketShape::Excavator();
+	int32 NumParticles = 0;
+};
+
+/** A pit of soil and the ground around it. A machine drives it by calling MoveBucket. */
+UCLASS()
+class VIZDIGSOIL_API ASoilPit : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ASoilPit();
+
+	UPROPERTY(VisibleAnywhere, Category = "Soil")
+	TObjectPtr<USoilComponent> Soil;
+
+	UPROPERTY(VisibleAnywhere, Category = "Soil")
+	TArray<TObjectPtr<UStaticMeshComponent>> Ground;
+
+	UPROPERTY(EditAnywhere, Category = "Soil")
+	TObjectPtr<UMaterialInterface> GroundMaterial;
+
+	UPROPERTY(EditAnywhere, Category = "Soil", meta = (Units = "cm"))
+	double GroundReach = 4000.0;
+
+	/** Moves soil forward while the bucket moves. Bucket frames are in world space. */
+	void MoveBucket(double Seconds, const FTransform& Start, const FTransform& End);
+
+	/** How far a point on the machine is past where it may go: into the ground or the pit's sides, or for the bucket, out of the soil's area. */
+	double Overrun(const FVector& WorldPoint, bool bOnBucket) const;
+
+	virtual void OnConstruction(const FTransform& Transform) override;
+
+private:
+	double ReportTime = 0.0;
+	double ReportGpuMs = 0.0;
+	double LastReport = 0.0;
+	int32 ReportFrames = 0;
+};

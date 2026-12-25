@@ -61,6 +61,31 @@ The same 158,688-particle bench runs live in `L_MachinePreview`, beside the exca
 
 The scene is nearly empty: one machine, a flat floor and sky. Drawing cost was measured with the dirt at rest; any extra cost of drawing moving dirt is counted in the last row. Simulation cost per frame grows as the frame rate drops, because each frame covers more time.
 
+## The excavator's own bucket (2026-12-25)
+
+The box bucket is replaced by the excavator's curved bucket, measured from its mesh (1.85 m³ level full). It digs a 5 x 3.6 x 1.3 m pit with solid ground around it: 187,200 particles at 10 cm cells. The automated test follows a scripted path.
+
+| Check | Result |
+|---|---|
+| Soil in the bucket after a 4 s hold | 2,162 kg |
+| Weight carried vs. force read back | 21,974 N vs. 21,979 N |
+| Load change over the last second of the hold | 0.8%, trickling over the lip |
+| Left in the bucket after dumping | 0 kg |
+| Particles pushed into solid ground | 0 |
+| Peak digging force | 61 kN, not checked against real figures |
+
+Live at 1920 x 1080 in `-game` mode, digging with Lumen on: about 52 fps, 18.7 ms of GPU time per frame. Each particle is drawn as three clods. This was measured before the last change to the arm limits, which does not touch the solver.
+
+Limits:
+
+- Cells are 10 cm, coarser than the 8 cm target, to keep the frame rate up with the larger bucket and pit.
+- Soil only exists inside a 10 x 16 m area up to 6 m high. The arm stops the bucket at its edges.
+- The teeth, stick and tracks pass through soil. Only the bucket shell pushes it.
+- The solver's bucket walls are 12.5 cm thick, about twice the visible steel.
+- Payload counts soil inside the bucket up to the level of its rim, not the heap above.
+
+An earlier count missed soil touching the steel, about 370 kg here. The box bucket's figures above were taken before that fix.
+
 ## Still to test
 
 - Bucket slowed or stalled by the soil

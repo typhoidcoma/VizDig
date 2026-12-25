@@ -1,5 +1,5 @@
-#include "SoilDemoPath.h"
 #include "SoilMpmSolver.h"
+#include "SoilStart.h"
 
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
@@ -14,7 +14,7 @@
 
 namespace VizDigSoilTests
 {
-	using namespace VizDigSoilDemo;
+	using namespace VizDigSoil;
 	constexpr float FrameSeconds = 1.f / 60.f;
 
 	struct FRun
@@ -203,6 +203,36 @@ bool FVizDigSoilSpeedTest::RunTest(const FString& Parameters)
 
 namespace VizDigSoilTests
 {
+	/** Bucket pitch in degrees; positive lifts the front. */
+	struct FKey { double Time, X, Z, PitchDeg; };
+
+	/** A scripted dig: enter, drag, curl, lift, hold, dump. */
+	struct FDig
+	{
+		const TCHAR* Name;
+		FSoilMpmSettings Settings;
+		TArray<FSoilParticle> Bench;
+		FSoilBucketShape Shape;
+		TArray<FKey> Path;
+		double DragStart, DragEnd, HoldStart, HoldEnd;
+		/** Soil above this height during the hold is in the bucket. */
+		double CarriedAboveM;
+	};
+
+	FTransform BucketPose(const TArray<FKey>& Path, double Time, double Y)
+	{
+		int32 I = 0;
+		while (I + 2 < Path.Num() && Time >= Path[I + 1].Time)
+		{
+			++I;
+		}
+		const FKey& A = Path[I];
+		const FKey& B = Path[I + 1];
+		const double T = FMath::SmoothStep(0.0, 1.0, FMath::Clamp((Time - A.Time) / (B.Time - A.Time), 0.0, 1.0));
+		return FTransform(FRotator(FMath::Lerp(A.PitchDeg, B.PitchDeg, T), 0.0, 0.0), FVector(FMath::Lerp(A.X, B.X, T), Y, FMath::Lerp(A.Z, B.Z, T)));
+	}
+
+	void RunDig(FAutomationTestBase& Test, const FDig& Dig);
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilBucketTest, "VizDig.Soil.BucketDigsAndHolds", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
@@ -210,10 +240,60 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilBucketTest, "VizDig.Soil.BucketDigsA
 bool FVizDigSoilBucketTest::RunTest(const FString& Parameters)
 {
 	using namespace VizDigSoilTests;
-	FSoilMpmSettings Settings;
-	Settings.GridSize = FIntVector(64, 36, 44);
-	const TArray<FSoilParticle> Bench = MakeBlock(Settings, FVector3f(4.56f, 2.32f, 0.96f));
-	const double CentreY = 0.5 * Settings.GridSize.Y * Settings.CellSizeM;
+	FDig Dig;
+	Dig.Name = TEXT("box");
+	Dig.Settings.GridSize = FIntVector(64, 36, 44);
+	Dig.Bench = MakeBlock(Dig.Settings, FVector3f(4.56f, 2.32f, 0.96f));
+	Dig.Shape = FSoilBucketShape::Box(FVector3f(0.4f, 0.5f, 0.35f));
+	Dig.Path = {
+		{ 0.0, 1.10, 2.30, -50 }, { 0.6, 1.10, 2.30, -50 }, { 1.6, 1.20, 1.35, -45 }, { 2.2, 1.50, 0.98, -20 }, { 3.8, 2.90, 0.98, 0 },
+		{ 5.0, 3.30, 1.45, 80 }, { 6.0, 3.30, 2.35, 90 }, { 8.0, 3.30, 2.35, 90 }, { 9.0, 3.30, 2.35, -80 }, { 10.0, 3.30, 2.35, -80 } };
+	Dig.DragStart = 2.2;
+	Dig.DragEnd = 3.8;
+	Dig.HoldStart = 7.0;
+	Dig.HoldEnd = 8.0;
+	Dig.CarriedAboveM = 1.85;
+	RunDig(*this, Dig);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilPitTest, "VizDig.Soil.ExcavatorBucketDigsPit", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilPitTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	// A 5 x 3.6 x 1.3 m pit with a meter of solid ground around it.
+	FDig Dig;
+	Dig.Name = TEXT("excavator");
+	Dig.Settings.CellSizeM = 0.1f;
+	Dig.Settings.GridSize = FIntVector(77, 63, 60);
+	Dig.Settings.bHasPit = true;
+	Dig.Settings.GroundM = 1.6f;
+	Dig.Settings.PitMinM = FVector2f(1.3f, 1.3f);
+	Dig.Settings.PitMaxM = FVector2f(6.3f, 4.9f);
+	Dig.Bench = MakeBlock(Dig.Settings, FVector3f(1.3f, 1.3f, 0.3f), FVector3f(5.0f, 3.6f, 1.3f));
+	Dig.Shape = FSoilBucketShape::Excavator();
+	const double G = Dig.Settings.GroundM;
+	Dig.Path = {
+		{ 0.0, 4.6, G + 2.2, 25 }, { 0.5, 4.6, G + 2.2, 25 }, { 1.6, 4.6, G + 0.9, 25 }, { 2.4, 4.3, G + 0.4, 20 }, { 4.2, 2.6, G + 0.1, -5 },
+		{ 5.2, 2.6, G + 0.7, -45 }, { 6.4, 3.4, G + 2.2, -50 }, { 10.4, 3.4, G + 2.2, -50 }, { 12.0, 3.4, G + 2.2, 120 }, { 13.0, 3.4, G + 2.2, 120 } };
+	Dig.DragStart = 2.4;
+	Dig.DragEnd = 4.2;
+	// The heap above the rim needs a few seconds to settle.
+	Dig.HoldStart = 9.4;
+	Dig.HoldEnd = 10.4;
+	Dig.CarriedAboveM = G + 1.0;
+	RunDig(*this, Dig);
+	return true;
+}
+
+void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
+{
+	const FSoilMpmSettings& Settings = Dig.Settings;
+	const TArray<FSoilParticle>& Bench = Dig.Bench;
+	const double HoldStart = Dig.HoldStart, HoldEnd = Dig.HoldEnd, DigEnd = Dig.Path.Last().Time;
+	const double FullKg = Dig.Shape.VolumeM3 * Settings.DensityKgM3;
+	const double CentreY = 0.5 * (Settings.GridSize.Y - (Settings.bHasPit ? 1 : 0)) * Settings.CellSizeM;
 	const int32 NumFrames = FMath::RoundToInt(DigEnd / FrameSeconds);
 	const int32 HoldFirst = FMath::RoundToInt(HoldStart / FrameSeconds);
 	const int32 HoldLast = FMath::RoundToInt(HoldEnd / FrameSeconds) - 1;
@@ -252,8 +332,10 @@ bool FVizDigSoilBucketTest::RunTest(const FString& Parameters)
 		{
 			const double FrameStart = FPlatformTime::Seconds();
 			FSoilBucketMotion Bucket;
-			Bucket.Start = BucketPose(Frame * FrameSeconds, CentreY);
-			Bucket.End = BucketPose((Frame + 1) * FrameSeconds, CentreY);
+			Bucket.Shape = Dig.Shape;
+			Bucket.WallM = 1.25f * Settings.CellSizeM;
+			Bucket.Start = BucketPose(Dig.Path, Frame * FrameSeconds, CentreY);
+			Bucket.End = BucketPose(Dig.Path, (Frame + 1) * FrameSeconds, CentreY);
 			Readbacks.Add(MakeUnique<FRHIGPUBufferReadback>(TEXT("VizDig.SoilTotals")));
 			{
 				FRDGBuilder GraphBuilder(RHICmdList);
@@ -298,9 +380,9 @@ bool FVizDigSoilBucketTest::RunTest(const FString& Parameters)
 	const auto Force = [&](int32 Frame) { return Totals[Frame].Force(Settings, FrameSeconds); };
 
 	double PeakDrag = 0.0;
-	for (int32 Frame = FMath::RoundToInt(2.2 / FrameSeconds); Frame < FMath::RoundToInt(3.8 / FrameSeconds); ++Frame)
+	for (int32 Frame = FMath::RoundToInt(Dig.DragStart / FrameSeconds); Frame < FMath::RoundToInt(Dig.DragEnd / FrameSeconds); ++Frame)
 	{
-		PeakDrag = FMath::Max(PeakDrag, -Force(Frame).X);
+		PeakDrag = FMath::Max(PeakDrag, FMath::Abs(Force(Frame).X));
 	}
 	double Mean = 0.0, Square = 0.0;
 	const int32 HoldFrames = HoldLast - HoldFirst + 1;
@@ -313,10 +395,10 @@ bool FVizDigSoilBucketTest::RunTest(const FString& Parameters)
 	const double Noise = FMath::Sqrt(FMath::Max(0.0, Square - Mean * Mean));
 
 	// Everything still in the air at the end of the hold is carried by the bucket.
-	const FTransform HoldPose = BucketPose(HoldEnd, CentreY);
-	const double BucketBottom = HoldPose.GetLocation().Z - 0.4 - 0.1;
+	const FTransform HoldPose = BucketPose(Dig.Path, HoldEnd, CentreY);
+	const double BucketBottom = Dig.CarriedAboveM;
 	double CarriedKg = 0.0, FallingKg = 0.0;
-	int32 NumBad = 0;
+	int32 NumBad = 0, NumInGround = 0;
 	for (const FSoilParticle& P : AtHold)
 	{
 		CarriedKg += P.Position.Z >= BucketBottom ? Mass : 0.0;
@@ -326,13 +408,18 @@ bool FVizDigSoilBucketTest::RunTest(const FString& Parameters)
 	for (const FSoilParticle& P : AtEnd)
 	{
 		NumBad += P.Position.ContainsNaN() || P.Velocity.ContainsNaN() ? 1 : 0;
+		if (Settings.bHasPit)
+		{
+			const bool bInPit = P.Position.X > Settings.PitMinM.X - 0.01f && P.Position.X < Settings.PitMaxM.X + 0.01f && P.Position.Y > Settings.PitMinM.Y - 0.01f && P.Position.Y < Settings.PitMaxM.Y + 0.01f;
+			NumInGround += P.Position.Z < Settings.GroundM - 0.01f && !bInPit ? 1 : 0;
+		}
 	}
-	// Densest 10% of cells inside the cavity, relative to undisturbed soil. The hold pose points the mouth straight up.
+	// Densest 10% of cells inside the cavity, relative to undisturbed soil.
 	TMap<FIntVector, int32> CavityCells;
 	for (const FSoilParticle& P : AtHold)
 	{
 		const FVector L = HoldPose.InverseTransformPosition(FVector(P.Position));
-		if (FMath::Abs(L.X) < 0.4 && FMath::Abs(L.Y) < 0.5 && FMath::Abs(L.Z) < 0.35)
+		if (Dig.Shape.Contains(L))
 		{
 			++CavityCells.FindOrAdd(FIntVector(FMath::FloorToInt(L.X / Settings.CellSizeM), FMath::FloorToInt(L.Y / Settings.CellSizeM), FMath::FloorToInt(L.Z / Settings.CellSizeM)));
 		}
@@ -341,21 +428,27 @@ bool FVizDigSoilBucketTest::RunTest(const FString& Parameters)
 	CavityCells.GenerateValueArray(CellCounts);
 	CellCounts.Sort();
 	const double DensePacking = CellCounts.Num() ? CellCounts[CellCounts.Num() * 9 / 10] / 8.0 : 0.0;
-	const double Fill = PayloadKg(HoldLast) / (0.56 * Settings.DensityKgM3);
+	const double Fill = PayloadKg(HoldLast) / FullKg;
 	const double Lost = 1.0 - PayloadKg(HoldLast) / FMath::Max(PayloadKg(HoldFirst), 1e-6);
 	const double WeightN = CarriedKg * Settings.GravityMS2;
-	AddInfo(FString::Printf(TEXT("SOIL bucket particles=%d payload_kg=%.0f fill=%.2f dense_packing=%.2f hold_loss=%.4f carried_kg=%.0f falling_kg=%.2f weight_n=%.0f force_n=%.0f noise_n=%.0f peak_drag_n=%.0f left_after_dump_kg=%.1f bad=%d ms_per_frame=%.2f"),
-		Bench.Num(), PayloadKg(HoldLast), Fill, DensePacking, Lost, CarriedKg, FallingKg, WeightN, Mean, Noise, PeakDrag, PayloadKg(NumFrames - 1), NumBad, 1000.0 * Seconds / NumFrames));
+	Test.AddInfo(FString::Printf(TEXT("SOIL %s bucket_m3=%.2f particles=%d payload_kg=%.0f fill=%.2f dense_packing=%.2f hold_loss=%.4f carried_kg=%.0f falling_kg=%.2f weight_n=%.0f force_n=%.0f noise_n=%.0f peak_drag_n=%.0f left_after_dump_kg=%.1f bad=%d in_ground=%d ms_per_frame=%.2f"),
+		Dig.Name, Dig.Shape.VolumeM3, Bench.Num(), PayloadKg(HoldLast), Fill, DensePacking, Lost, CarriedKg, FallingKg, WeightN, Mean, Noise, PeakDrag, PayloadKg(NumFrames - 1), NumBad, NumInGround, 1000.0 * Seconds / NumFrames));
 
-	TestEqual(TEXT("Invalid particles"), NumBad, 0);
-	TestTrue(TEXT("Bucket fills at least halfway"), PayloadKg(HoldLast) > 0.5 * 0.56 * Settings.DensityKgM3);
-	TestTrue(TEXT("Soil in the bucket is not squeezed beyond 10%"), Fill < 1.1);
-	TestTrue(TEXT("Bucket keeps its load while held"), FMath::Abs(Lost) < 0.01);
-	TestTrue(TEXT("Force on the bucket matches the weight carried within 5%"), FMath::Abs(Mean - WeightN) < 0.05 * WeightN);
-	TestTrue(TEXT("Force is steady while held"), Noise < 0.05 * WeightN);
-	TestTrue(TEXT("Digging pushes back"), PeakDrag > 500.0);
-	TestTrue(TEXT("Bucket empties"), PayloadKg(NumFrames - 1) < 0.05 * PayloadKg(HoldLast));
-	return true;
+	FString History;
+	for (double T = HoldEnd - 4.0; T <= HoldEnd; T += 0.5)
+	{
+		History += FString::Printf(TEXT(" %.0f"), PayloadKg(FMath::Min(FMath::RoundToInt(T / FrameSeconds), HoldLast)));
+	}
+	Test.AddInfo(FString::Printf(TEXT("SOIL %s payload_kg every 0.5 s to the end of the hold:%s"), Dig.Name, *History));
+	Test.TestEqual(TEXT("Invalid particles"), NumBad, 0);
+	Test.TestEqual(TEXT("Particles inside solid ground"), NumInGround, 0);
+	Test.TestTrue(TEXT("Bucket fills at least halfway"), PayloadKg(HoldLast) > 0.5 * FullKg);
+	Test.TestTrue(TEXT("Soil in the bucket is not squeezed beyond 10%"), Fill < 1.1);
+	Test.TestTrue(TEXT("Bucket keeps its load while held"), FMath::Abs(Lost) < 0.01);
+	Test.TestTrue(TEXT("Force on the bucket matches the weight carried within 5%"), FMath::Abs(Mean - WeightN) < 0.05 * WeightN);
+	Test.TestTrue(TEXT("Force is steady while held"), Noise < 0.05 * WeightN);
+	Test.TestTrue(TEXT("Digging pushes back"), PeakDrag > 500.0);
+	Test.TestTrue(TEXT("Bucket empties"), PayloadKg(NumFrames - 1) < 0.05 * PayloadKg(HoldLast));
 }
 
 #endif
