@@ -34,6 +34,29 @@ struct FSoilMpmSettings
 
 	/** Longest stable step, from the speed of sound plus the fastest expected motion. */
 	float MaxTimeStep(float MaxSpeedMS = 8.f) const;
+	/** At 8 particles per cell. */
+	double ParticleMassKg() const { return DensityKgM3 * FMath::Cube(double(CellSizeM)) / 8.0; }
+};
+
+/** An open box moving from Start to End over one AddSteps call. Origin at the cavity centre, mouth facing +X. Meters. */
+struct FSoilBucketMotion
+{
+	FTransform Start = FTransform::Identity;
+	FTransform End = FTransform::Identity;
+	FVector3f HalfCavityM = FVector3f(0.4f, 0.5f, 0.35f);
+	/** Thicker than one cell, so soil on one side can't feel the other side through the grid. */
+	float WallM = 0.1f;
+	float Friction = 0.4f;
+};
+
+/** Raw GPU totals for one AddSteps call. */
+struct FSoilBucketTotals
+{
+	int32 Values[8];
+
+	/** Newtons, averaged over the call. */
+	FVector Force(const struct FSoilMpmSettings& Settings, double Seconds) const;
+	double CavityParticles(int32 NumSteps) const { return double(Values[6]) / NumSteps; }
 };
 
 /** Soil particles on the GPU. Render thread only. */
@@ -44,9 +67,11 @@ public:
 	static constexpr int32 Border = 3;
 
 	void Initialize(FRDGBuilder& GraphBuilder, const FSoilMpmSettings& InSettings, TConstArrayView<FSoilParticle> InitialParticles);
-	void AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds);
+	void AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds, const FSoilBucketMotion* Bucket = nullptr);
 
 	const TRefCountPtr<FRDGPooledBuffer>& GetParticles() const { return Particles; }
+	/** Holds one FSoilBucketTotals for the latest AddSteps call. */
+	const TRefCountPtr<FRDGPooledBuffer>& GetBucketTotals() const { return BucketTotals; }
 	int32 GetNumParticles() const { return NumParticles; }
 
 private:
@@ -54,4 +79,5 @@ private:
 	int32 NumParticles = 0;
 	TRefCountPtr<FRDGPooledBuffer> Particles;
 	TRefCountPtr<FRDGPooledBuffer> GridFixed;
+	TRefCountPtr<FRDGPooledBuffer> BucketTotals;
 };

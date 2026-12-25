@@ -4,4 +4,4 @@ Log each third-party asset here before importing it. Confirm the license on the 
 
 | Asset | Source | Author | License | Date checked | Used in |
 |---|---|---|---|---|---|
-| Excavator (CAT) | https://sketchfab.com/3d-models/excavator-cat-5f195244108c46e495a1e78040f02f7e | sarvesh903 | CC Attribution (credit required) | 2026-12-25 | Excavator, not yet imported |
+| Excavator (CAT) | https://sketchfab.com/3d-models/excavator-cat-5f195244108c46e495a1e78040f02f7e | sarvesh903 | CC Attribution (credit required) | 2026-12-25 | `SourceAssets/excavator-cat/`, not yet imported |

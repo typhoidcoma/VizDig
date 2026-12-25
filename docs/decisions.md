@@ -6,7 +6,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
 
 The Cat 336 class is common on earthwork sites, so a Cat-style machine fits the story. We keep the model at its original size and add no sensor kit. This replaces the 3dassets.dev 22t model, whose stick is fused to the boom and whose cylinders don't move.
 
-Still to check once the file is here: whether the boom, stick, bucket and cylinder rods are separate parts.
+The file has separate cab, boom, stick and bucket groups, nested in order with pivots set, and separate cylinder barrels and rods.
 
 ## 2026-12-25: Dirt runs on our own GPU solver inside Unreal
 

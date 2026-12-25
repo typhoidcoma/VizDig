@@ -27,15 +27,86 @@ float FrictionAlpha;
 float FloorFriction;
 float Gravity;
 
+// Bucket: an open box. The mouth faces +AxisX, walls extend outward from the cavity.
+uint HasBucket;
+float3 BucketCenter;
+float3 BucketAxisX;
+float3 BucketAxisY;
+float3 BucketAxisZ;
+float3 BucketVelocity;
+float3 BucketSpin;
+float3 BucketHalfCavity;
+float BucketWall;
+float BucketFriction;
+
 RWStructuredBuffer<FSoilParticle> Particles;
 StructuredBuffer<FSoilParticle> ParticlesIn;
 RWStructuredBuffer<int> GridFixed;
 RWStructuredBuffer<float4> GridVelocity;
 StructuredBuffer<float4> GridVelocityIn;
+// Momentum given to the bucket (xyz), angular momentum (xyz), particles in the cavity, unused.
+RWStructuredBuffer<int> BucketLoad;
 
 // Grid sums use integers because HLSL has no portable float atomics.
 static const float FixedScale = 1048576.0;
 static const int Border = 3;
+static const float LoadScale = 4096.0;
+
+float BoxDistance(float3 P, float3 HalfSize, out float3 Normal)
+{
+	const float3 Q = abs(P) - HalfSize;
+	const float3 Side = float3(P.x < 0 ? -1 : 1, P.y < 0 ? -1 : 1, P.z < 0 ? -1 : 1);
+	const float3 Outside = max(Q, 0.0);
+	const float Far = length(Outside);
+	if (Far > 0.0)
+	{
+		Normal = Side * Outside / Far;
+		return Far;
+	}
+	const float Near = max(Q.x, max(Q.y, Q.z));
+	Normal = Side * (Q.x == Near ? float3(1, 0, 0) : (Q.y == Near ? float3(0, 1, 0) : float3(0, 0, 1)));
+	return Near;
+}
+
+// Distance to the bucket walls, negative inside the steel. Normal points toward the nearest free side.
+float BucketDistance(float3 Position, out float3 Normal)
+{
+	const float3 R = Position - BucketCenter;
+	const float3 P = float3(dot(R, BucketAxisX), dot(R, BucketAxisY), dot(R, BucketAxisZ));
+	float3 OuterNormal;
+	float3 CavityNormal;
+	const float Outer = BoxDistance(P + float3(0.5 * BucketWall, 0, 0), BucketHalfCavity + BucketWall * float3(0.5, 1, 1), OuterNormal);
+	const float Cavity = -BoxDistance(P - float3(1, 0, 0), BucketHalfCavity + float3(1, 0, 0), CavityNormal);
+	const float3 N = Outer > Cavity ? OuterNormal : -CavityNormal;
+	Normal = N.x * BucketAxisX + N.y * BucketAxisY + N.z * BucketAxisZ;
+	return max(Outer, Cavity);
+}
+
+// Stops soil moving into the steel, with friction, and adds the reaction to the bucket load.
+float3 CollideWithBucket(float3 Position, float3 V, float Mass, float3 Normal)
+{
+	const float3 R = Position - BucketCenter;
+	const float3 Wall = BucketVelocity + cross(BucketSpin, R);
+	const float3 Relative = V - Wall;
+	const float Into = dot(Relative, Normal);
+	if (Into >= 0.0)
+	{
+		return V;
+	}
+	const float3 Slide = Relative - Into * Normal;
+	const float Speed = length(Slide);
+	const float3 NewV = Wall + (Speed > 1e-6 ? max(0.0, 1.0 + BucketFriction * Into / Speed) : 0.0) * Slide;
+	const float3 Push = Mass * (V - NewV);
+	const int3 Linear = int3(round(Push * LoadScale));
+	const int3 Angular = int3(round(cross(R, Push) * LoadScale));
+	InterlockedAdd(BucketLoad[0], Linear.x);
+	InterlockedAdd(BucketLoad[1], Linear.y);
+	InterlockedAdd(BucketLoad[2], Linear.z);
+	InterlockedAdd(BucketLoad[3], Angular.x);
+	InterlockedAdd(BucketLoad[4], Angular.y);
+	InterlockedAdd(BucketLoad[5], Angular.z);
+	return NewV;
+}
 
 uint NodeIndex(int3 N)
 {
@@ -96,6 +167,16 @@ void UpdateGridCS(int3 N : SV_DispatchThreadID)
 	{
 		V = float3(Sum.xyz) / float(Sum.w);
 		V.z -= Gravity * DeltaTime;
+
+		if (HasBucket != 0)
+		{
+			float3 Normal;
+			const float3 Position = float3(N) * CellSize;
+			if (BucketDistance(Position, Normal) < 0.0)
+			{
+				V = CollideWithBucket(Position, V, float(Sum.w) / FixedScale, Normal);
+			}
+		}
 
 		if (N.x <= Border) V.x = max(V.x, 0.0);
 		if (N.y <= Border) V.y = max(V.y, 0.0);
@@ -170,13 +251,16 @@ void GridToParticlesCS(uint Id : SV_DispatchThreadID)
 	Weights(P.Position, Base, Fx, W);
 
 	float3 V = 0;
+	float Packing = 0;
 	float3x3 C = (float3x3)0;
 	for (int K = 0; K < 3; ++K)
 	for (int J = 0; J < 3; ++J)
 	for (int I = 0; I < 3; ++I)
 	{
 		const float3 D = (float3(I, J, K) - Fx) * CellSize;
-		const float3 WV = W[I].x * W[J].y * W[K].z * GridVelocityIn[NodeIndex(Base + int3(I, J, K))].xyz;
+		const float4 Node = W[I].x * W[J].y * W[K].z * GridVelocityIn[NodeIndex(Base + int3(I, J, K))];
+		const float3 WV = Node.xyz;
+		Packing += Node.w / 8.0; // 8 particles per cell at rest
 		V += WV;
 		C[0] += WV.x * D;
 		C[1] += WV.y * D;
@@ -188,7 +272,42 @@ void GridToParticlesCS(uint Id : SV_DispatchThreadID)
 	P.Velocity = V;
 	const float3 Low = (Border - 0.5) * CellSize;
 	const float3 High = (float3(GridSize) - Border - 0.5) * CellSize;
-	P.Position = clamp(P.Position + DeltaTime * V, Low, High);
+	P.Position += DeltaTime * V;
+	float FreeSpace = 1.0;
+	if (HasBucket != 0)
+	{
+		// The grid is too coarse to stop every grain at a thin wall, so finish the job per particle.
+		float3 Normal;
+		const float Distance = BucketDistance(P.Position, Normal);
+		if (Distance < 0.0)
+		{
+			P.Velocity = CollideWithBucket(P.Position, P.Velocity, 1.0, Normal);
+			P.Position -= Distance * Normal;
+		}
+		const float3 R = P.Position - BucketCenter;
+		const float3 L = float3(dot(R, BucketAxisX), dot(R, BucketAxisY), dot(R, BucketAxisZ));
+		// Steel takes up part of the space a particle samples near a wall, which would make packed soil look loose.
+		// This is the open share of that space: one factor per cavity wall, or the nearest wall from outside.
+		const float Reach = 1.33 * CellSize;
+		if (all(abs(L.yz) <= BucketHalfCavity.yz) && L.x >= -BucketHalfCavity.x)
+		{
+			if (L.x <= BucketHalfCavity.x)
+			{
+				const float2 Low2 = smoothstep(-Reach, Reach, BucketHalfCavity.yz + L.yz);
+				const float2 High2 = smoothstep(-Reach, Reach, BucketHalfCavity.yz - L.yz);
+				FreeSpace = smoothstep(-Reach, Reach, BucketHalfCavity.x + L.x) * Low2.x * Low2.y * High2.x * High2.y;
+			}
+		}
+		else
+		{
+			FreeSpace = smoothstep(-Reach, Reach, max(Distance, 0.0));
+		}
+		if (all(abs(L) <= BucketHalfCavity))
+		{
+			InterlockedAdd(BucketLoad[6], 1);
+		}
+	}
+	P.Position = clamp(P.Position, Low, High);
 
 	// Elastic trial state.
 	const float3x3 B = float3x3(
@@ -202,7 +321,17 @@ void GridToParticlesCS(uint Id : SV_DispatchThreadID)
 
 	// Drucker-Prager return mapping in log strain.
 	float3 Strain = 0.5 * log(max(Values, 1e-6)) + P.VolumeCorrection / 3.0;
-	const float Trace = Strain.x + Strain.y + Strain.z;
+	float Trace = Strain.x + Strain.y + Strain.z;
+
+	// Strain can't see particles that were pushed together at a wall. Where the grid measures
+	// more soil than the strain accounts for, ease in the missing compression.
+	Packing /= max(FreeSpace, 0.1);
+	const float Missing = log(max(Packing / 1.03, 1.0)) + Trace;
+	if (Packing > 1.03 && Missing > 0.0)
+	{
+		Strain -= 0.05 * Missing / 3.0;
+		Trace -= 0.05 * Missing;
+	}
 	if (Trace >= 0.0)
 	{
 		// Pulled apart: no stress. Remember the expansion so it must close before soil pushes back.

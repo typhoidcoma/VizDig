@@ -29,9 +29,29 @@ At 30 fps each rendered frame covers two of these intervals, so 12.8 m³ at 8 cm
 
 Soil stiffness is 1 MPa, softer than real ground, to allow longer steps.
 
+## Step b: bucket (2026-12-25)
+
+A 0.8 x 1.0 x 0.7 m box bucket (0.56 m³) digs, lifts, holds for 2 s and dumps in a bench of 158,688 particles at 8 cm. The bucket follows a scripted path, so the soil can't slow it yet.
+
+| Check | Result |
+|---|---|
+| Load change over the last second of the hold | 0.1% |
+| Soil carried | 930 kg, 820 kg of it inside the cavity |
+| Weight carried vs. force read back | 9,119 N vs. 9,136 N (0.2% apart) |
+| Force variation while held | 19 N |
+| Bucket fill | 0.92 of its volume |
+| Left in the bucket after dumping | 0 kg |
+| Time per 1/60 s of simulation | 8.2 ms |
+
+Peak drag while digging was 136 kN. That has not been checked against real digging forces, and it looks high for a bucket this small.
+
+### Over-packing, found and fixed
+
+The first version passed its tests with 1.63 times the soil that fits in the bucket. Particles pushed together at the walls were invisible to the strain tracking. The solver now also uses the density measured on the grid, corrected for the space the walls take up. The test now fails above 1.1. A few single cells still reach about 6 times normal density.
+
 ## Still to test
 
-- b. Moving bucket, leaks and force readback
+- Bucket slowed or stalled by the soil
 - c. Heightfield and hand-off, with exact volume accounting
 - d. Speed with a Lumen scene rendering on the same GPU
 
