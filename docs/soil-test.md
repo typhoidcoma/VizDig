@@ -49,11 +49,23 @@ Peak drag while digging was 136 kN. That has not been checked against real diggi
 
 The first version passed its tests with 1.63 times the soil that fits in the bucket. Particles pushed together at the walls were invisible to the strain tracking. The solver now also uses the density measured on the grid, corrected for the space the walls take up. The test now fails above 1.1. A few single cells still reach about 6 times normal density.
 
+## Live in the scene (2026-12-25)
+
+The same 158,688-particle bench runs live in `L_MachinePreview`, beside the excavator. Each particle is drawn as a small eight-sided clod built on the GPU. Measured with Lumen on, at 1920 x 1080, uncapped, in `-game` mode (Development build). Values are typical 5-second averages after warm-up.
+
+| Dirt | Frame rate | GPU time per frame |
+|---|---|---|
+| Hidden, not simulated | 147 fps | 6.0 ms |
+| Drawn, not moving | 144 fps | 6.2 ms |
+| Drawn and simulated | 85 fps | 11.4 ms |
+
+The scene is nearly empty: one machine, a flat floor and sky. Drawing cost was measured with the dirt at rest; any extra cost of drawing moving dirt is counted in the last row. Simulation cost per frame grows as the frame rate drops, because each frame covers more time.
+
 ## Still to test
 
 - Bucket slowed or stalled by the soil
 - c. Heightfield and hand-off, with exact volume accounting
-- d. Speed with a Lumen scene rendering on the same GPU
+- d. Speed with a full site scene (terrain, truck) rendering on the same GPU
 
 ## Rerun
 
