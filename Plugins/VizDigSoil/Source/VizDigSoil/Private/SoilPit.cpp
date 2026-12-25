@@ -1,7 +1,5 @@
 #include "SoilPit.h"
 
-#include <atomic>
-
 #include "Components/StaticMeshComponent.h"
 #include "DynamicRHI.h"
 #include "Engine/StaticMesh.h"
@@ -172,7 +170,7 @@ public:
 			if (NumSteps > 0)
 			{
 				Solver.AddSteps(GraphBuilder, NumSteps, StepSeconds, Bucket);
-				RequestTotals(GraphBuilder, NumSteps);
+				RequestTotals(GraphBuilder, NumSteps, double(NumSteps) * StepSeconds);
 			}
 			auto* Parameters = GraphBuilder.AllocParameters<FSoilBuildClodsCS::FParameters>();
 			Parameters->NumParticles = NumParticles;
@@ -197,8 +195,12 @@ public:
 	const FVector3f OriginCm;
 	const int32 NumParticles;
 	const int32 NumClods;
-	/** Written on the render thread, read on the game thread. */
-	std::atomic<float> PayloadKg = 0.f;
+	/** Written on the render thread, read on the game thread. Solver directions. */
+	FSoilLoad GetLoad() const
+	{
+		FScopeLock Lock(&LoadLock);
+		return Load;
+	}
 	FSoilMpmSolver Solver;
 	FSoilVertexBuffer Positions;
 	FSoilVertexBuffer Tangents;
@@ -211,8 +213,14 @@ private:
 	{
 		TUniquePtr<FRHIGPUBufferReadback> Readback;
 		int32 NumSteps = 0;
+		double Seconds = 0.0;
+		uint64 Order = 0;
 	};
 	FPendingTotals Pending[4];
+	uint64 NextOrder = 1;
+	uint64 NewestRead = 0;
+	mutable FCriticalSection LoadLock;
+	FSoilLoad Load;
 
 	void ReadTotals()
 	{
@@ -223,13 +231,20 @@ private:
 				FSoilBucketTotals Totals;
 				FMemory::Memcpy(&Totals, Slot.Readback->Lock(sizeof(Totals)), sizeof(Totals));
 				Slot.Readback->Unlock();
-				PayloadKg = float(Totals.CavityParticles(Slot.NumSteps) * Settings.ParticleMassKg());
+				if (Slot.Order > NewestRead)
+				{
+					NewestRead = Slot.Order;
+					FScopeLock Lock(&LoadLock);
+					Load.Force = Totals.Force(Settings, Slot.Seconds);
+					Load.Torque = Totals.Torque(Settings, Slot.Seconds);
+					Load.PayloadKg = Totals.CavityParticles(Slot.NumSteps) * Settings.ParticleMassKg();
+				}
 				Slot.NumSteps = 0;
 			}
 		}
 	}
 
-	void RequestTotals(FRDGBuilder& GraphBuilder, int32 NumSteps)
+	void RequestTotals(FRDGBuilder& GraphBuilder, int32 NumSteps, double Seconds)
 	{
 		for (FPendingTotals& Slot : Pending)
 		{
@@ -241,6 +256,8 @@ private:
 				}
 				AddEnqueueCopyPass(GraphBuilder, Slot.Readback.Get(), GraphBuilder.RegisterExternalBuffer(Solver.GetBucketTotals()), sizeof(FSoilBucketTotals));
 				Slot.NumSteps = NumSteps;
+				Slot.Seconds = Seconds;
+				Slot.Order = NextOrder++;
 				return;
 			}
 		}
@@ -423,9 +440,16 @@ void USoilComponent::ResetSoil()
 	FComponentReregisterContext Reregister(this);
 }
 
-double USoilComponent::GetPayloadKg() const
+FSoilLoad USoilComponent::GetLoad() const
 {
-	return State.IsValid() ? double(State->PayloadKg.load()) : 0.0;
+	FSoilLoad Load;
+	if (State.IsValid() && CVarSoilSimulate.GetValueOnGameThread() != 0)
+	{
+		Load = State->GetLoad();
+		Load.Force = GetComponentQuat().RotateVector(Load.Force);
+		Load.Torque = GetComponentQuat().RotateVector(Load.Torque);
+	}
+	return Load;
 }
 
 FPrimitiveSceneProxy* USoilComponent::CreateSceneProxy()
@@ -524,7 +548,7 @@ void ASoilPit::MoveBucket(double Seconds, const FTransform& Start, const FTransf
 	if (++ReportFrames && ReportTime >= 5.0)
 	{
 		UE_LOG(LogVizDigSoil, Display, TEXT("SOIL live fps=%.1f frame_ms=%.2f gpu_ms=%.2f particles=%d payload_kg=%.0f simulate=%d draw=%d"),
-			ReportFrames / ReportTime, 1000.0 * ReportTime / ReportFrames, ReportGpuMs / ReportFrames, Soil->GetNumParticles(), Soil->GetPayloadKg(),
+			ReportFrames / ReportTime, 1000.0 * ReportTime / ReportFrames, ReportGpuMs / ReportFrames, Soil->GetNumParticles(), Soil->GetLoad().PayloadKg,
 			CVarSoilSimulate.GetValueOnGameThread(), CVarSoilDraw.GetValueOnGameThread());
 		ReportTime = ReportGpuMs = 0.0;
 		ReportFrames = 0;

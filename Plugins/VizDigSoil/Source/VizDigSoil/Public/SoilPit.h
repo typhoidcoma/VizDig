@@ -9,6 +9,17 @@ class FSoilRenderState;
 class UStaticMeshComponent;
 struct FSoilMpmSettings;
 
+/** What the soil does to the bucket, measured by the solver a few frames ago. World directions. */
+struct FSoilLoad
+{
+	/** Newtons. */
+	FVector Force = FVector::ZeroVector;
+	/** Newton-meters about the origin of the bucket frame. */
+	FVector Torque = FVector::ZeroVector;
+	/** Soil inside the bucket. */
+	double PayloadKg = 0.0;
+};
+
 /**
  * Simulates a pit full of soil on the GPU and draws every particle as a few small clods.
  * The component's origin is at ground level in the middle of the pit.
@@ -52,8 +63,7 @@ public:
 	/** Puts all soil back. */
 	void ResetSoil();
 
-	/** Soil inside the bucket, measured by the solver a few frames ago. */
-	double GetPayloadKg() const;
+	FSoilLoad GetLoad() const;
 	int32 GetNumParticles() const { return NumParticles; }
 
 	virtual FPrimitiveSceneProxy* CreateSceneProxy() override;

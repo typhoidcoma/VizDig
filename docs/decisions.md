@@ -2,6 +2,14 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25: Soil load slows the levers
+
+Each joint moves at lever speed times the strength it has left, so it stalls when the soil pushes back as hard as the cylinder can. This is simpler than simulating oil flow and gives the behavior people notice: slow in a heavy cut, stopped when too deep, free again on lifting out.
+
+- Strength is 35 MPa on estimated cylinder sizes, and 140 kN.m for the swing.
+- Load that helps a movement does not speed it up.
+- `VizDig.Machine.Demo 2` digs too deep on purpose. `VizDig.Machine.Log 1` saves every frame's motion and loads.
+
 ## 2026-12-25: Cylinder lengths drive the excavator
 
 Levers set cylinder speed, and each joint angle is worked out from the cylinder's length and pin positions. Rods can't come off their pins, and joints speed up and slow down through their travel as the pin geometry dictates.

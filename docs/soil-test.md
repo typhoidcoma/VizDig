@@ -86,9 +86,28 @@ Limits:
 
 An earlier count missed soil touching the steel, about 370 kg here. The box bucket's figures above were taken before that fix.
 
+## The soil pushes back (2026-12-25)
+
+The force on the bucket is worked back to each cylinder and to the swing. The closer a joint gets to its limit, the slower it moves, down to a stall. Measured from a frame-by-frame log at 1920 x 1080 in `-game` mode, one run each.
+
+| Scripted dig | Peak soil force | Hardest-working joint | Result |
+|---|---|---|---|
+| Normal cut | 99 kN | 83% of its strength | Slows, then finishes the cut with about 1.9 t |
+| Teeth pushed to the bottom of the pit | 203 kN | 99.6% of its strength | Boom and stick creep to a stop, then lift free |
+
+Frame rate stays at about 53 fps with 18.5 ms of GPU time.
+
+Soil force reaches the arm a few frames late. Reacting to it at once made the arm surge and stop about three times a second. The arm now follows the load with a 0.15 s delay going up and 0.4 s coming down. In the deep plunge that cut the back-and-forth speed change from 72 to 12 cm/s over 2.2 s. The cost is that the bucket goes in further before it slows, so the peak force is higher (203 kN, up from 142 kN).
+
+Limits:
+
+- Only soil force counts. The arm's own weight does not load the cylinders.
+- The tracks never lift or slide, however hard the arm pushes.
+- Cylinder sizes, pressure and swing torque are estimates for this class of machine, and the digging forces are not checked against real figures.
+- In the normal dig the payload falls from 1.9 t to 1.5 t during the lift and swing. The cause has not been traced in this run.
+
 ## Still to test
 
-- Bucket slowed or stalled by the soil
 - c. Heightfield and hand-off, with exact volume accounting
 - d. Speed with a full site scene (terrain, truck) rendering on the same GPU
 

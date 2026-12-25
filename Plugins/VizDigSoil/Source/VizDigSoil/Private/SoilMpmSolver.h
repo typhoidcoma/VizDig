@@ -62,6 +62,8 @@ struct FSoilBucketTotals
 
 	/** Newtons, averaged over the call. */
 	FVector Force(const struct FSoilMpmSettings& Settings, double Seconds) const;
+	/** Newton-meters about the bucket's origin, averaged over the call. */
+	FVector Torque(const struct FSoilMpmSettings& Settings, double Seconds) const;
 	double CavityParticles(int32 NumSteps) const { return double(Values[6]) / NumSteps; }
 };
 

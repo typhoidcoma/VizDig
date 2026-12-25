@@ -1,4 +1,5 @@
 #include "Excavator.h"
+#include "SoilBucket.h"
 
 #include "Misc/AutomationTest.h"
 
@@ -42,6 +43,27 @@ bool FVizDigLinkageTest::RunTest(const FString& Parameters)
 		AddInfo(FString::Printf(TEXT("MACHINE %s min_deg=%.1f max_deg=%.1f peak_deg_per_cm=%.2f pin_error_cm=%.1e"), Names[I],
 			FMath::RadiansToDegrees(L.AngleAt(L.MinLength)), FMath::RadiansToDegrees(L.AngleAt(L.MaxLength)), FMath::RadiansToDegrees(Largest), PinError));
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigLoadTest, "VizDig.Machine.SoilLoadReachesCylinders", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigLoadTest::RunTest(const FString& Parameters)
+{
+	// Hang 10 kN from the resting bucket and check each cylinder by moments about its joint.
+	const FHydraulicLinkage* Linkages[] = { &AExcavator::BoomLinkage, &AExcavator::StickLinkage, &AExcavator::BucketLinkage };
+	const FVector2D Hook(FSoilBucketShape::ExcavatorOriginCm());
+	const FVector2D Weight(0.0, -10000.0);
+	const FVector Loads = AExcavator::CylinderLoads(Linkages[0]->RestLength(), Linkages[1]->RestLength(), Linkages[2]->RestLength(), Weight, 0.0);
+	for (int32 I = 0; I < 3; ++I)
+	{
+		const FHydraulicLinkage& L = *Linkages[I];
+		const double WeightMoment = FVector2D::CrossProduct(Hook - L.Joint, Weight);
+		const double PushMoment = FVector2D::CrossProduct(L.RodPin - L.Joint, (L.RodPin - L.BasePin).GetSafeNormal());
+		TestNearlyEqual(TEXT("Cylinder load balances the weight"), Loads[I], WeightMoment / PushMoment, 5.0);
+		AddInfo(FString::Printf(TEXT("MACHINE load joint=%d newtons=%.0f by_moments=%.0f"), I, Loads[I], WeightMoment / PushMoment));
+	}
+	TestTrue(TEXT("Weight in the bucket resists raising the boom"), Loads.X < 0.0);
 	return true;
 }
 

@@ -98,6 +98,11 @@ FVector FSoilBucketTotals::Force(const FSoilMpmSettings& Settings, double Second
 	return FVector(Values[0], Values[1], Values[2]) * (Settings.ParticleMassKg() / (4096.0 * Seconds));
 }
 
+FVector FSoilBucketTotals::Torque(const FSoilMpmSettings& Settings, double Seconds) const
+{
+	return FVector(Values[3], Values[4], Values[5]) * (Settings.ParticleMassKg() / (4096.0 * Seconds));
+}
+
 void FSoilMpmSolver::Initialize(FRDGBuilder& GraphBuilder, const FSoilMpmSettings& InSettings, TConstArrayView<FSoilParticle> InitialParticles)
 {
 	check(IsInRenderingThread() && InitialParticles.Num() > 0);

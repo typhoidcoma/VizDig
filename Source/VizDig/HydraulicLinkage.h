@@ -28,6 +28,20 @@ struct FHydraulicLinkage
 	}
 };
 
+/** A cylinder's strength, in meters and pascals. */
+struct FCylinderStrength
+{
+	double Bore;
+	double Rod;
+	int32 Count;
+
+	/** Newtons. Retracting is weaker because the rod takes up part of the piston. */
+	double Force(double Pressure, bool bExtending) const
+	{
+		return Count * Pressure * UE_DOUBLE_PI * 0.25 * (Bore * Bore - (bExtending ? 0.0 : Rod * Rod));
+	}
+};
+
 /** Speed of a cylinder or the swing. Ramps up and down, and always slows in time to stop at the end of its travel. */
 struct FMachineAxis
 {

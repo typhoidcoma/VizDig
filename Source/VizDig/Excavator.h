@@ -70,8 +70,29 @@ public:
 	/** Height of the lowest point of the bucket and stick above the tracks, in centimeters, for the given cylinder lengths. */
 	static double LowestPoint(double Boom, double Stick, double Bucket);
 
+	/** Let the soil slow and stall the arm. */
+	UPROPERTY(EditAnywhere, Category = "Machine|Strength")
+	bool bSoilPushesBack = true;
+
+	/** Hydraulic pressure at stall. 35 MPa is typical for this class of machine. */
+	UPROPERTY(EditAnywhere, Category = "Machine|Strength", meta = (ClampMin = "1", ForceUnits = "MPa"))
+	double PressureMPa = 35.0;
+
+	UPROPERTY(EditAnywhere, Category = "Machine|Strength", meta = (ClampMin = "1", ForceUnits = "kN.m"))
+	double SwingTorqueKNm = 140.0;
+
+	/**
+	 * Force along each cylinder (boom, stick, bucket) from a load on the bucket, in newtons. Positive pushes the cylinder longer.
+	 * Force is forward and up; Torque turns forward toward up, in newton-meters about the origin of the soil's bucket frame.
+	 */
+	static FVector CylinderLoads(double Boom, double Stick, double Bucket, const FVector2D& Force, double Torque);
+
+	/** The hardest-working joint's load, as a share of what it can push. 1 is a stall. */
+	double GetEffort() const { return Effort; }
+
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void PossessedBy(AController* NewController) override;
 	/** Soil in the bucket, or less than zero if there is no pit to dig. */
@@ -88,6 +109,8 @@ private:
 	double Overrun() const;
 	/** The bucket's frame as the soil sees it, in world space. */
 	FTransform BucketFrame() const;
+	void UpdateLoads(double Dt);
+	void WriteLog();
 	void ApplyPose();
 	void PoseCylinder(const FHydraulicLinkage& Linkage, double Angle, USceneComponent* Parent, USceneComponent* Joint, const FVector& ParentPivot, int32 FirstPart, int32 NumParts);
 	FExcavatorLevers ReadLevers(const class APlayerController& Player) const;
@@ -103,6 +126,14 @@ private:
 	FMachineAxis BucketAxis;
 	FMachineAxis SwingAxis;
 	double DemoTime = 0.0;
+	/** Smoothed soil load on the boom, stick and bucket cylinders in newtons, and on the swing in newton-meters. */
+	double Loads[4] = {};
+	/** Share of its strength each joint is using, shortening and lengthening. Follows the load with a short delay. */
+	double Shares[4][2] = {};
+	double SoilForce = 0.0;
+	double Effort = 0.0;
+	double LogTime = 0.0;
+	FString Log;
 	/** Keeps the limit message up briefly so it does not flicker. */
 	double LimitTime = 0.0;
 	TWeakObjectPtr<class ASoilPit> Pit;

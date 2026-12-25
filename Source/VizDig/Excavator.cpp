@@ -8,9 +8,12 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "InputCoreTypes.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "SoilPit.h"
 
-static TAutoConsoleVariable<int32> CVarMachineDemo(TEXT("VizDig.Machine.Demo"), 0, TEXT("Work the levers from a script that digs, swings and dumps in a loop."));
+static TAutoConsoleVariable<int32> CVarMachineLog(TEXT("VizDig.Machine.Log"), 0, TEXT("Write the arm's motion and loads for every frame to Saved/MachineLog.csv when play ends."));
+static TAutoConsoleVariable<int32> CVarMachineDemo(TEXT("VizDig.Machine.Demo"), 0, TEXT("Work the levers from a script. 1 digs, swings and dumps in a loop. 2 digs too deep, to stall the arm."));
 
 namespace
 {
@@ -39,6 +42,8 @@ namespace
 		{ TEXT("SM_polySurface820"), { 520.7, 214.6 }, 267.30, false },
 		{ TEXT("SM_polySurface816"), { 508.1, -97.5 }, 268.10, true } };
 
+	const FCylinderStrength Strengths[3] = { { 0.150, 0.105, 2 }, { 0.170, 0.120, 1 }, { 0.150, 0.105, 1 } };
+
 	FVector2D Side(const FVector& V) { return FVector2D(V.Y, V.Z); }
 	FVector2D Turn(const FVector2D& V, double Radians)
 	{
@@ -51,6 +56,14 @@ namespace
 
 	/** Where the demo wants the cylinders (cm) and swing (degrees) until a given time. */
 	struct FDemoKey { double Until, Boom, Stick, Bucket, Swing; };
+	const FDemoKey DeepDemo[] = {
+		{ 2.0, 300, 367, 243, 0 }, // over the far end
+		{ 5.0, 274, 361, 233, 0 }, // teeth to the bottom
+		{ 11.0, 269, 385, 230, 0 }, // drag deep
+		{ 14.0, 280, 368, 303, 0 }, // curl while buried
+		{ 18.0, 332, 374, 322, 0 }, // lift
+		{ 20.0, 332, 374, 322, 0 }, // hold
+	};
 	const FDemoKey Demo[] = {
 		{ 2.0, 302, 366, 251, 0 }, // over the far end
 		{ 4.0, 285, 364, 242, 0 }, // teeth in
@@ -134,7 +147,7 @@ FTransform AExcavator::BucketFrame() const
 
 double AExcavator::GetPayloadKg() const
 {
-	return Pit.IsValid() ? Pit->Soil->GetPayloadKg() : -1.0;
+	return Pit.IsValid() ? Pit->Soil->GetLoad().PayloadKg : -1.0;
 }
 
 AExcavator::AExcavator()
@@ -168,6 +181,8 @@ void AExcavator::LoadStart()
 	BucketLength = TravelToLength(BucketLinkage, BucketTravel);
 	Swing = SwingDegrees;
 	BoomAxis = StickAxis = BucketAxis = SwingAxis = FMachineAxis();
+	FMemory::Memzero(Loads);
+	FMemory::Memzero(Shares);
 	ApplyPose();
 }
 
@@ -186,6 +201,73 @@ void AExcavator::BeginPlay()
 		Pit = Found;
 		Pit->Soil->SetBucketShape(FSoilBucketShape::Excavator());
 		break;
+	}
+}
+
+void AExcavator::EndPlay(const EEndPlayReason::Type Reason)
+{
+	WriteLog();
+	Super::EndPlay(Reason);
+}
+
+void AExcavator::WriteLog()
+{
+	if (!Log.IsEmpty())
+	{
+		FFileHelper::SaveStringToFile(TEXT("time,boom_cm,stick_cm,bucket_cm,swing_deg,boom_v,stick_v,bucket_v,swing_v,soil_n,boom_n,stick_n,bucket_n,swing_nm,effort,payload_kg\n") + Log, *(FPaths::ProjectSavedDir() / TEXT("MachineLog.csv")));
+	}
+}
+
+FVector AExcavator::CylinderLoads(double Boom, double Stick, double Bucket, const FVector2D& Force, double Torque)
+{
+	// Virtual work: how the bucket moves for a small change in each cylinder.
+	const auto Pose = [](const FVector& L)
+	{
+		const double BoomAngle = BoomLinkage.AngleAt(L.X), StickAngle = StickLinkage.AngleAt(L.Y), BucketAngle = BucketLinkage.AngleAt(L.Z);
+		FVector2D P(FSoilBucketShape::ExcavatorOriginCm());
+		P = BucketLinkage.Joint + Turn(P - BucketLinkage.Joint, BucketAngle);
+		P = StickLinkage.Joint + Turn(P - StickLinkage.Joint, StickAngle);
+		P = BoomLinkage.Joint + Turn(P - BoomLinkage.Joint, BoomAngle);
+		return FVector(P.X, P.Y, BoomAngle + StickAngle + BucketAngle);
+	};
+	constexpr double Small = 0.01;
+	FVector Out;
+	for (int32 I = 0; I < 3; ++I)
+	{
+		FVector Low(Boom, Stick, Bucket), High = Low;
+		Low[I] -= Small;
+		High[I] += Small;
+		const FVector Change = (Pose(High) - Pose(Low)) / (2.0 * Small);
+		// Centimeters per centimeter, and radians per centimeter.
+		Out[I] = Force.X * Change.X + Force.Y * Change.Y + Torque * Change.Z * 100.0;
+	}
+	return Out;
+}
+
+void AExcavator::UpdateLoads(double Dt)
+{
+	double Now[4] = {};
+	SoilForce = 0.0;
+	if (bSoilPushesBack && Pit.IsValid())
+	{
+		const FSoilLoad Load = Pit->Soil->GetLoad();
+		SoilForce = Load.Force.Size();
+		const USceneComponent* House = FindPart(TEXT("House"));
+		const FVector Up = FVector::UpVector;
+		const FVector Forward = House->GetComponentQuat().RotateVector(FVector::YAxisVector);
+		const FVector Cylinders = CylinderLoads(BoomLength, StickLength, BucketLength,
+			FVector2D(Load.Force | Forward, Load.Force | Up), Load.Torque | (Forward ^ Up));
+		const FVector Arm = (BucketFrame().GetLocation() - House->GetComponentLocation()) / 100.0;
+		Now[0] = Cylinders.X;
+		Now[1] = Cylinders.Y;
+		Now[2] = Cylinders.Z;
+		Now[3] = ((Arm ^ Load.Force) + Load.Torque) | Up;
+	}
+	// Soil force is noisy from frame to frame.
+	const double Blend = 1.0 - FMath::Exp(-Dt / 0.02);
+	for (int32 I = 0; I < 4; ++I)
+	{
+		Loads[I] += Blend * (Now[I] - Loads[I]);
 	}
 }
 
@@ -283,11 +365,12 @@ void AExcavator::Tick(float DeltaSeconds)
 	if (CVarMachineDemo.GetValueOnGameThread() != 0)
 	{
 		DemoTime += Dt;
-		if (DemoTime >= Demo[UE_ARRAY_COUNT(Demo) - 1].Until)
+		const TConstArrayView<FDemoKey> Script = CVarMachineDemo.GetValueOnGameThread() == 2 ? TConstArrayView<FDemoKey>(DeepDemo) : TConstArrayView<FDemoKey>(Demo);
+		if (DemoTime >= Script.Last().Until)
 		{
 			DemoTime = 0.0;
 		}
-		const FDemoKey* Key = Demo;
+		const FDemoKey* Key = Script.GetData();
 		while (DemoTime >= Key->Until)
 		{
 			++Key;
@@ -302,6 +385,31 @@ void AExcavator::Tick(float DeltaSeconds)
 
 	const FTransform BucketStart = BucketFrame();
 	LimitTime = FMath::Max(0.0, LimitTime - Dt);
+	UpdateLoads(Dt);
+	Effort = 0.0;
+	// Load against each way a joint can be pushed, as a share of its strength. Load that helps doesn't count.
+	// Soil force arrives a few frames late, so reacting to it at once makes the arm surge and stop over and over.
+	const double Rise = FMath::Exp(-Dt / 0.15), Fall = FMath::Exp(-Dt / 0.4);
+	for (int32 Joint = 0; Joint < 4; ++Joint)
+	{
+		for (int32 Way = 0; Way < 2; ++Way)
+		{
+			const double Strength = Joint < 3 ? Strengths[Joint].Force(PressureMPa * 1.0e6, Way == 1) : SwingTorqueKNm * 1000.0;
+			const double Now = FMath::Clamp((Way == 1 ? -1.0 : 1.0) * Loads[Joint] / Strength, 0.0, 1.0);
+			double& Share = Shares[Joint][Way];
+			Share = Now + (Share - Now) * (Now > Share ? Rise : Fall);
+		}
+	}
+	const auto Resistance = [&](int32 Joint, double Lever)
+	{
+		if (Lever == 0.0)
+		{
+			return 0.0;
+		}
+		const double Share = Shares[Joint][Lever > 0.0 ? 1 : 0];
+		Effort = FMath::Max(Effort, Share);
+		return Share;
+	};
 	// Moves one axis, easing to a stop where the bucket would run past a limit.
 	const auto MoveWithin = [&](FMachineAxis& Axis, double& Position, double Lever, double MaxSpeed, double Accel, double Decel, double Min, double Max)
 	{
@@ -328,15 +436,17 @@ void AExcavator::Tick(float DeltaSeconds)
 			Axis.Speed = 0.0;
 		}
 	};
-	const auto Move = [&](FMachineAxis& Axis, double& Length, const FHydraulicLinkage& Linkage, double Lever, double MaxSpeed)
+	const auto Move = [&](int32 Joint, FMachineAxis& Axis, double& Length, const FHydraulicLinkage& Linkage, double Lever, double MaxSpeed)
 	{
+		// Pushing harder leaves less speed, down to a stall. Soil also stops the arm faster than its own brakes.
+		const double Share = Resistance(Joint, Lever);
 		// About 0.4 s to full speed and 0.25 s to stop.
-		MoveWithin(Axis, Length, Lever, MaxSpeed, MaxSpeed / 0.4, MaxSpeed / 0.25, Linkage.MinLength, Linkage.MaxLength);
+		MoveWithin(Axis, Length, Lever * (1.0 - Share), MaxSpeed, MaxSpeed / 0.4, MaxSpeed / 0.25 * (1.0 + 4.0 * Share), Linkage.MinLength, Linkage.MaxLength);
 	};
-	Move(BoomAxis, BoomLength, BoomLinkage, Levers.BoomUp, BoomSpeed);
+	Move(0, BoomAxis, BoomLength, BoomLinkage, Levers.BoomUp, BoomSpeed);
 	// Extending the stick cylinder pulls the stick in.
-	Move(StickAxis, StickLength, StickLinkage, -Levers.StickOut, StickSpeed);
-	Move(BucketAxis, BucketLength, BucketLinkage, Levers.BucketCurl, BucketSpeed);
+	Move(1, StickAxis, StickLength, StickLinkage, -Levers.StickOut, StickSpeed);
+	Move(2, BucketAxis, BucketLength, BucketLinkage, Levers.BucketCurl, BucketSpeed);
 
 	// The further out the bucket is, the harder the machine is to swing.
 	double Reach = 600.0;
@@ -347,11 +457,18 @@ void AExcavator::Tick(float DeltaSeconds)
 		Reach = FVector::Dist2D(House->GetComponentLocation(), Bucket->GetComponentLocation());
 	}
 	const double Inertia = 0.5 + 0.5 * FMath::Square(Reach / 600.0);
-	MoveWithin(SwingAxis, Swing, Levers.SwingRight, SwingSpeed, SwingSpeed / (1.6 * Inertia), SwingSpeed / (1.1 * Inertia), -1.0e9, 1.0e9);
+	const double SwingShare = Resistance(3, Levers.SwingRight);
+	MoveWithin(SwingAxis, Swing, Levers.SwingRight * (1.0 - SwingShare), SwingSpeed, SwingSpeed / (1.6 * Inertia), SwingSpeed / (1.1 * Inertia) * (1.0 + 4.0 * SwingShare), -1.0e9, 1.0e9);
 	ApplyPose();
 	if (Pit.IsValid())
 	{
 		Pit->MoveBucket(Dt, BucketStart, BucketFrame());
+	}
+	if (CVarMachineLog.GetValueOnGameThread() != 0)
+	{
+		LogTime += Dt;
+		Log += FString::Printf(TEXT("%.4f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.0f\n"), LogTime, BoomLength, StickLength, BucketLength, Swing,
+			BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed, SwingAxis.Speed, SoilForce, Loads[0], Loads[1], Loads[2], Loads[3], Effort, FMath::Max(0.0, GetPayloadKg()));
 	}
 }
 
@@ -431,7 +548,7 @@ void AExcavatorHUD::DrawHUD()
 	const AExcavator* Machine = Cast<AExcavator>(GetOwningPawn());
 	if (Machine && Machine->GetPayloadKg() >= 0.0)
 	{
-		const FString Payload = FString::Printf(TEXT("Bucket  %.1f t"), Machine->GetPayloadKg() / 1000.0);
+		const FString Payload = FString::Printf(TEXT("Bucket  %.1f t     Effort  %.0f%%"), Machine->GetPayloadKg() / 1000.0, 100.0 * Machine->GetEffort());
 		GetTextSize(Payload, Width, Height, Font, Scale * 1.6f);
 		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), 30.f, 26.f, Width + 28.f, Height + 12.f);
 		DrawText(Payload, FLinearColor(1.f, 0.55f, 0.2f), 44.f, 32.f, Font, Scale * 1.6f);
