@@ -130,13 +130,36 @@ The trade-off is slightly tighter packing. These replace the figures in the sect
 | Excavator bucket, load change over the last second | 0.8% | 0.1% |
 | Box bucket fill (test fails above 1.1) | 0.91 | 1.07 |
 
-Limits:
+Limits at this stage (the next section replaces the truck):
 
 - About 0.2 t per cycle still misses the truck, mostly spilled as the bucket starts to tip.
 - The scripted dig repeats the same cut, so its second bucket holds only about 0.6 t.
 - The truck is parked. It does not drive, tip its bed or sag under load.
 - Only the bed holds soil. Spilled soil passes through the wheels and cab.
 - The weight in the bed counts soil up to its rim, not a heap above it.
+
+## Hauling and tipping (2026-12-25)
+
+The truck is now a hauler model with a sloped bed. It drives 9 m, tips out its load and comes back. Figures are from one scripted run at 1920 x 1080 in `-game` mode.
+
+| Check | Result |
+|---|---|
+| First bucket | 1.85 t dug, 1.59 t in the truck |
+| Second bucket | 1.18 t dug, 1.08 t in the truck |
+| Truck before and after tipping | 2,665 kg, then 0 kg |
+| Third bucket, after the truck returns | 1.46 t |
+| Frame rate | about 66 fps, 14.6 ms of GPU time |
+
+The frame rate was about 53 fps before, with half the soil area. The truck model changed at the same time as the solver, so the gain is not split between them.
+
+Peak soil force was 467 kN, as the third bucket struck the bottom of the hole at full boom speed. The boom stalled, then the cut carried on. That peak has not been checked against real figures.
+
+Limits:
+
+- Later buckets are lighter because the scripted dig repeats nearly the same cut.
+- The truck does not steer, sag, or slow down under load, and it does not stop for the arm.
+- Only the bed holds soil. The wheels and cab pass through it.
+- The T key and gamepad button that send the truck use the same call as the demo, but have not been tried by hand.
 
 ## Still to test
 

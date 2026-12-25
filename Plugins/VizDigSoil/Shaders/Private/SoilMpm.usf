@@ -32,15 +32,15 @@ uint HasPit;
 float GroundZ;
 float4 PitRect;
 
-// Shells: steel containers such as the digging bucket and a truck bed. Each is a convex side profile in its XZ plane,
-// extruded along Y. Each edge is an outward normal (xy) and a distance (z).
-// Steel lies outside the edges, up to the plane of the mouth.
+// Shells: steel containers such as the digging bucket and a truck bed. Each is a convex cavity bounded by planes in its
+// own frame, as an outward normal (xyz) and a distance (w). Wall planes come first, then planes that are open.
+// Steel lies outside the walls, up to the open planes.
 #define MAX_SHELLS 2
-#define MAX_BUCKET_EDGES 12
+#define MAX_SHELL_PLANES 16
 uint NumShells;
-float4 ShellEdges[MAX_SHELLS * MAX_BUCKET_EDGES];
-float4 ShellMouth[MAX_SHELLS]; // w: number of edges
-float4 ShellSize[MAX_SHELLS]; // half width, radius, wall thickness, friction
+float4 ShellPlanes[MAX_SHELLS * MAX_SHELL_PLANES];
+float4 ShellSize[MAX_SHELLS]; // radius, wall thickness, friction, unused
+float4 ShellCounts[MAX_SHELLS]; // number of walls, number of planes
 float4 ShellCenter[MAX_SHELLS];
 float4 ShellAxisX[MAX_SHELLS];
 float4 ShellAxisY[MAX_SHELLS];
@@ -51,6 +51,11 @@ float4 ShellSpin[MAX_SHELLS];
 RWStructuredBuffer<FSoilParticle> Particles;
 StructuredBuffer<FSoilParticle> ParticlesIn;
 RWStructuredBuffer<int> GridFixed;
+// The grid is mostly empty, so only blocks of 4 x 4 x 4 nodes that hold soil are updated.
+RWStructuredBuffer<uint> BlockUsed;
+RWStructuredBuffer<uint> BlockList;
+StructuredBuffer<uint> BlockListIn;
+RWBuffer<uint> BlockArgs;
 RWStructuredBuffer<float4> GridVelocity;
 StructuredBuffer<float4> GridVelocityIn;
 // For each shell: momentum given to it (xyz), angular momentum (xyz), particles in the cavity, unused.
@@ -85,40 +90,46 @@ float3 ToShell(uint S, float3 Position)
 	return float3(dot(R, ShellAxisX[S].xyz), dot(R, ShellAxisY[S].xyz), dot(R, ShellAxisZ[S].xyz));
 }
 
-float4 ShellEdge(uint S, uint I)
+float4 ShellPlane(uint S, uint I)
 {
-	return ShellEdges[S * MAX_BUCKET_EDGES + I];
+	return ShellPlanes[S * MAX_SHELL_PLANES + I];
 }
 
-// How far P is outside the cavity, ignoring the mouth. Negative inside.
-float CavityDistance(uint S, float3 P, out float3 Normal)
+// The furthest P is outside planes First to Last. Negative inside.
+float PlanesDistance(uint S, float3 P, uint First, uint Last, out float3 Normal)
 {
-	float Distance = abs(P.y) - ShellSize[S].x;
-	Normal = float3(0, P.y < 0 ? -1 : 1, 0);
-	for (uint I = 0; I < uint(ShellMouth[S].w); ++I)
+	float Distance = -1e6;
+	Normal = float3(0, 0, 1);
+	for (uint I = First; I < Last; ++I)
 	{
-		const float4 Edge = ShellEdge(S, I);
-		const float D = dot(P.xz, Edge.xy) - Edge.z;
+		const float4 Plane = ShellPlane(S, I);
+		const float D = dot(P, Plane.xyz) - Plane.w;
 		if (D > Distance)
 		{
 			Distance = D;
-			Normal = float3(Edge.x, 0, Edge.y);
+			Normal = Plane.xyz;
 		}
 	}
 	return Distance;
 }
 
-float MouthDistance(uint S, float3 P)
+// How far P is outside the walls, ignoring the openings.
+float CavityDistance(uint S, float3 P, out float3 Normal)
 {
-	return dot(P.xz, ShellMouth[S].xy) - ShellMouth[S].z;
+	return PlanesDistance(S, P, 0, uint(ShellCounts[S].x), Normal);
+}
+
+float MouthDistance(uint S, float3 P, out float3 Normal)
+{
+	return PlanesDistance(S, P, uint(ShellCounts[S].x), uint(ShellCounts[S].y), Normal);
 }
 
 // Distance to a shell's walls, negative inside the steel. Normal points toward the nearest free side.
 float ShellDistance(uint S, float3 Position, out float3 Normal)
 {
 	Normal = float3(0, 0, 1);
-	const float Wall = ShellSize[S].z;
-	const float Away = length(Position - ShellCenter[S].xyz) - ShellSize[S].y - 2.0 * Wall;
+	const float Wall = ShellSize[S].y;
+	const float Away = length(Position - ShellCenter[S].xyz) - ShellSize[S].x - 2.0 * Wall;
 	if (Away > 0.0)
 	{
 		return Wall + Away;
@@ -126,14 +137,15 @@ float ShellDistance(uint S, float3 Position, out float3 Normal)
 	const float3 P = ToShell(S, Position);
 	float3 N;
 	const float Cavity = CavityDistance(S, P, N);
-	const float Mouth = MouthDistance(S, P);
+	float3 MouthNormal;
+	const float Mouth = MouthDistance(S, P, MouthNormal);
 	float Outer = Cavity - Wall;
 	if (Mouth > Outer)
 	{
 		Outer = Mouth;
 		if (Outer > -Cavity)
 		{
-			N = float3(ShellMouth[S].x, 0, ShellMouth[S].y);
+			N = MouthNormal;
 		}
 	}
 	if (-Cavity >= Outer)
@@ -144,37 +156,32 @@ float ShellDistance(uint S, float3 Position, out float3 Normal)
 	return max(Outer, -Cavity);
 }
 
-// Open share of the space a particle samples near the cavity walls: one factor for the nearest
-// side of the profile, one for the nearest side at a wide angle to it, and one per end wall.
+// Open share of the space a particle samples near the cavity walls: one factor for each of the nearest walls,
+// counting only walls at a wide angle to each other.
 float CavityFreeSpace(uint S, float3 P, float Reach)
 {
-	const uint NumEdges = uint(ShellMouth[S].w);
-	const float HalfWidth = ShellSize[S].x;
-	float First = -1e6;
-	float2 FirstNormal = 0;
-	uint I;
-	for (I = 0; I < NumEdges; ++I)
+	const uint NumWalls = uint(ShellCounts[S].x);
+	float3 Found[3];
+	Found[0] = Found[1] = Found[2] = 0;
+	float Open = 1.0;
+	for (uint K = 0; K < 3; ++K)
 	{
-		const float4 Edge = ShellEdge(S, I);
-		const float D = dot(P.xz, Edge.xy) - Edge.z;
-		if (D > First)
+		float Nearest = -1e6;
+		float3 Normal = 0;
+		for (uint I = 0; I < NumWalls; ++I)
 		{
-			First = D;
-			FirstNormal = Edge.xy;
+			const float4 Plane = ShellPlane(S, I);
+			const float D = dot(P, Plane.xyz) - Plane.w;
+			if (D > Nearest && max(dot(Plane.xyz, Found[0]), max(dot(Plane.xyz, Found[1]), dot(Plane.xyz, Found[2]))) < 0.5)
+			{
+				Nearest = D;
+				Normal = Plane.xyz;
+			}
 		}
+		Found[K] = Normal;
+		Open *= smoothstep(-Reach, Reach, -Nearest);
 	}
-	float Second = -1e6;
-	for (I = 0; I < NumEdges; ++I)
-	{
-		const float4 Edge = ShellEdge(S, I);
-		if (dot(FirstNormal, Edge.xy) < 0.5)
-		{
-			Second = max(Second, dot(P.xz, Edge.xy) - Edge.z);
-		}
-	}
-	const float4 Room = float4(-First, -Second, HalfWidth + P.y, HalfWidth - P.y);
-	const float4 Open = smoothstep(-Reach, Reach, Room);
-	return Open.x * Open.y * Open.z * Open.w;
+	return Open;
 }
 
 // Stops soil moving into the steel, with friction, and adds the reaction to the shell's load.
@@ -190,7 +197,7 @@ float3 CollideWithShell(uint S, float3 Position, float3 V, float Mass, float3 No
 	}
 	const float3 Slide = Relative - Into * Normal;
 	const float Speed = length(Slide);
-	const float3 NewV = Wall + (Speed > 1e-6 ? max(0.0, 1.0 + ShellSize[S].w * Into / Speed) : 0.0) * Slide;
+	const float3 NewV = Wall + (Speed > 1e-6 ? max(0.0, 1.0 + ShellSize[S].z * Into / Speed) : 0.0) * Slide;
 	const float3 Push = Mass * (V - NewV);
 	const int3 Linear = int3(round(Push * LoadScale));
 	const int3 Angular = int3(round(cross(R, Push) * LoadScale));
@@ -201,6 +208,11 @@ float3 CollideWithShell(uint S, float3 Position, float3 V, float Mass, float3 No
 	InterlockedAdd(ShellLoad[S * 8 + 4], Angular.y);
 	InterlockedAdd(ShellLoad[S * 8 + 5], Angular.z);
 	return NewV;
+}
+
+uint3 NumBlocks()
+{
+	return uint3(GridSize + 3) / 4;
 }
 
 uint NodeIndex(int3 N)
@@ -245,11 +257,51 @@ void ParticlesToGridCS(uint Id : SV_DispatchThreadID)
 		InterlockedAdd(GridFixed[Index + 2], Add.z);
 		InterlockedAdd(GridFixed[Index + 3], Add.w);
 	}
+
+	const uint3 Blocks = NumBlocks();
+	const uint3 LowBlock = uint3(Base) / 4;
+	const uint3 HighBlock = uint3(Base + 2) / 4;
+	for (uint Z = LowBlock.z; Z <= HighBlock.z; ++Z)
+	for (uint Y = LowBlock.y; Y <= HighBlock.y; ++Y)
+	for (uint X = LowBlock.x; X <= HighBlock.x; ++X)
+	{
+		const uint Block = X + Blocks.x * (Y + Blocks.y * Z);
+		// Many particles share a block, and reading is cheaper than writing.
+		if (BlockUsed[Block] == 0)
+		{
+			BlockUsed[Block] = 1;
+		}
+	}
+}
+
+[numthreads(1, 1, 1)]
+void ResetBlocksCS()
+{
+	BlockArgs[0] = 0;
+	BlockArgs[1] = 1;
+	BlockArgs[2] = 1;
+}
+
+// Lists the blocks that hold soil and clears their marks for the next step.
+[numthreads(64, 1, 1)]
+void ListBlocksCS(uint Id : SV_DispatchThreadID)
+{
+	const uint3 Blocks = NumBlocks();
+	if (Id < Blocks.x * Blocks.y * Blocks.z && BlockUsed[Id] != 0)
+	{
+		uint Slot;
+		InterlockedAdd(BlockArgs[0], 1, Slot);
+		BlockList[Slot] = Id;
+		BlockUsed[Id] = 0;
+	}
 }
 
 [numthreads(4, 4, 4)]
-void UpdateGridCS(int3 N : SV_DispatchThreadID)
+void UpdateGridCS(uint3 Group : SV_GroupID, uint3 Local : SV_GroupThreadID)
 {
+	const uint3 Blocks = NumBlocks();
+	const uint Block = BlockListIn[Group.x];
+	const int3 N = int3(uint3(Block % Blocks.x, (Block / Blocks.x) % Blocks.y, Block / (Blocks.x * Blocks.y)) * 4 + Local);
 	if (any(N >= GridSize))
 	{
 		return;
@@ -396,7 +448,7 @@ void GridToParticlesCS(uint Id : SV_DispatchThreadID)
 		// Steel takes up part of the space a particle samples near a wall, which would make packed soil look loose.
 		const float Reach = 1.33 * CellSize;
 		const float3 R = P.Position - ShellCenter[S].xyz;
-		if (length(R) < ShellSize[S].y + 2.0 * ShellSize[S].z)
+		if (length(R) < ShellSize[S].x + 2.0 * ShellSize[S].y)
 		{
 			const float SpaceBefore = FreeSpace;
 			const float3 L = ToShell(S, P.Position);
@@ -404,7 +456,7 @@ void GridToParticlesCS(uint Id : SV_DispatchThreadID)
 			// Grains resting on the steel sit exactly on the boundary, so allow for rounding.
 			if (CavityDistance(S, L, Unused) <= 0.05 * CellSize)
 			{
-				if (MouthDistance(S, L) <= 0.0)
+				if (MouthDistance(S, L, Unused) <= 0.0)
 				{
 					FreeSpace *= CavityFreeSpace(S, L, Reach);
 					InterlockedAdd(ShellLoad[S * 8 + 6], 1);

@@ -89,5 +89,7 @@ private:
 	int32 NumParticles = 0;
 	TRefCountPtr<FRDGPooledBuffer> Particles;
 	TRefCountPtr<FRDGPooledBuffer> GridFixed;
+	/** Marks blocks of 4 x 4 x 4 nodes that hold soil. All zero between steps. */
+	TRefCountPtr<FRDGPooledBuffer> BlockUsed;
 	TRefCountPtr<FRDGPooledBuffer> BucketTotals;
 };

@@ -2,11 +2,26 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "HydraulicLinkage.h"
+#include "SoilBucket.h"
 #include "DumpTruck.generated.h"
 
+class ASoilPit;
+
+enum class ETruckStage : uint8
+{
+	Parked,
+	/** Reversing away with the load. */
+	Backing,
+	Tipping,
+	/** Creeping forward with the bed up, so the load can run out from under the tail. */
+	Clearing,
+	Returning
+};
+
 /**
- * A parked dump truck. Its bed is a real container in the soil solver, so it holds and weighs what lands in it.
- * The model faces +Y with its origin on the ground. Boxes are in that space, in centimeters.
+ * An articulated dump truck. Its bed is a real container in the soil solver, so it holds, weighs, carries and tips what lands in it.
+ * The model faces +Y with its origin on the ground.
  */
 UCLASS()
 class VIZDIG_API ADumpTruck : public AActor
@@ -16,25 +31,61 @@ class VIZDIG_API ADumpTruck : public AActor
 public:
 	ADumpTruck();
 
-	/** The space inside the bed, floor to rim. */
-	UPROPERTY(EditAnywhere, Category = "Truck")
-	FBox Bed = FBox(FVector(-130, -473, 184), FVector(130, 128, 290));
+	/** How far the truck reverses before it tips. */
+	UPROPERTY(EditAnywhere, Category = "Truck", meta = (ClampMin = "0", Units = "cm"))
+	double TripLength = 900.0;
 
-	/** Solid parts the arm must stay out of. */
-	UPROPERTY(EditAnywhere, Category = "Truck")
-	TArray<FBox> Solids = {
-		FBox(FVector(-139, -490, 0), FVector(139, 130, 290)), // bed
-		FBox(FVector(-139, 128, 0), FVector(139, 144, 380)), // headboard
-		FBox(FVector(-168, 144, 0), FVector(168, 542, 423)) }; // cab and hood
+	UPROPERTY(EditAnywhere, Category = "Truck", meta = (ClampMin = "10", ForceUnits = "cm/s"))
+	double DriveSpeed = 250.0;
+
+	/** What this class of truck is built to carry. */
+	UPROPERTY(EditAnywhere, Category = "Truck", meta = (ClampMin = "1", ForceUnits = "t"))
+	double RatedTonnes = 25.0;
+
+	/** Reverses, tips the load out, and comes back. Does nothing if already under way. */
+	void StartTrip();
+	bool IsParked() const { return Stage == ETruckStage::Parked; }
 
 	/** Soil in the bed, up to its rim. */
 	double GetLoadKg() const;
 
+	/** Buckets loaded since the bed was last empty. */
+	int32 GetPasses() const { return Passes; }
+
 	/** How far a point is inside the truck, in centimeters. */
 	double Overrun(const FVector& WorldPoint) const;
 
+	/** The inside of the bed, in meters from its hinge. */
+	static FSoilBucketShape BedShape();
+	/** Highest the bed tips, in degrees. Past this the bed meets the back of the frame. */
+	static constexpr double MaxTip = 55.0;
+
+	/** Puts the truck back where it started, bed down. */
+	void Reset();
+
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 
 private:
-	TWeakObjectPtr<class ASoilPit> Pit;
+	USceneComponent* FindPart(const TCHAR* PartName) const;
+	FTransform BedFrame() const;
+	void ApplyPose();
+	void CountPasses(double Dt);
+
+	TWeakObjectPtr<ASoilPit> Pit;
+	FTransform Home;
+	ETruckStage Stage = ETruckStage::Parked;
+	double StageTime = 0.0;
+	/** Distance reversed from the start, in centimeters. */
+	double Travel = 0.0;
+	/** Bed angle in degrees. */
+	double Tip = 0.0;
+	FMachineAxis DriveAxis;
+	FMachineAxis TipAxis;
+	int32 Passes = 0;
+	/** Load when the last pass was counted, and last frame, in kilograms. */
+	double CountedKg = 0.0;
+	double LastKg = 0.0;
+	/** How long the load has been steady, in seconds. */
+	double SteadyTime = 0.0;
 };

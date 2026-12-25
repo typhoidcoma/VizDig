@@ -211,6 +211,8 @@ void AExcavator::BeginPlay()
 	for (ADumpTruck* Found : TActorRange<ADumpTruck>(GetWorld()))
 	{
 		Truck = Found;
+		// So the soil sees where the truck is this frame.
+		AddTickPrerequisiteActor(Found);
 		break;
 	}
 }
@@ -369,6 +371,14 @@ void AExcavator::Tick(float DeltaSeconds)
 			{
 				Pit->Soil->ResetSoil();
 			}
+			if (Truck.IsValid())
+			{
+				Truck->Reset();
+			}
+		}
+		if (Truck.IsValid() && (Player->WasInputKeyJustPressed(EKeys::T) || Player->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom)))
+		{
+			Truck->StartTrip();
 		}
 		ReadView(*Player);
 		Levers = ReadLevers(*Player);
@@ -380,6 +390,15 @@ void AExcavator::Tick(float DeltaSeconds)
 		if (DemoTime >= Script.Last().Until)
 		{
 			DemoTime = 0.0;
+			// Two buckets, then the truck takes them away.
+			if (++DemoLoads % 2 == 0 && Truck.IsValid())
+			{
+				Truck->StartTrip();
+			}
+		}
+		if (Truck.IsValid() && !Truck->IsParked())
+		{
+			DemoTime = FMath::Min(DemoTime, Script[0].Until * 0.5);
 		}
 		const FDemoKey* Key = Script.GetData();
 		while (DemoTime >= Key->Until)
@@ -388,7 +407,9 @@ void AExcavator::Tick(float DeltaSeconds)
 		}
 		// Full lever until close, then ease off.
 		const auto Toward = [](double Target, double Position, double Ease) { return FMath::Clamp((Target - Position) / Ease, -1.0, 1.0); };
-		Levers.BoomUp = Toward(Key->Boom, BoomLength, 12.0);
+		// Later buckets start from the hole the earlier ones left, so they dig deeper.
+		const double Deeper = Key > Script.GetData() && Key < Script.GetData() + 3 ? FMath::Min(6.0 * DemoLoads, 12.0) : 0.0;
+		Levers.BoomUp = Toward(Key->Boom - Deeper, BoomLength, 12.0);
 		Levers.StickOut = -Toward(Key->Stick, StickLength, 12.0);
 		Levers.BucketCurl = Toward(Key->Bucket, BucketLength, 12.0);
 		Levers.SwingRight = Toward(Key->Swing, Swing, 25.0);
@@ -497,7 +518,7 @@ void AExcavator::SetView(EExcavatorView NewView)
 	View = NewView;
 	// Bucket and operator angles are relative to the house, so those views swing with it.
 	Orbit = View == EExcavatorView::Machine ? FRotator(-24, 125, 0) : View == EExcavatorView::Bucket ? FRotator(-12, -100, 0) : FRotator(-12, 0, 0);
-	OrbitDistance = View == EExcavatorView::Machine ? 1450.0 : 650.0;
+	OrbitDistance = View == EExcavatorView::Machine ? 1900.0 : 650.0;
 }
 
 void AExcavator::ReadView(const APlayerController& Player)
@@ -537,7 +558,7 @@ void AExcavator::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 		return;
 	}
 	const FVector Target = View == EExcavatorView::Machine
-		? GetActorTransform().TransformPosition(FVector(420, 60, 130))
+		? GetActorTransform().TransformPosition(FVector(640, 160, 110))
 		: Bucket->GetComponentTransform().TransformPosition(FVector(0, 40, -90));
 	OutResult.Location = Target - Turned.Vector() * OrbitDistance;
 	OutResult.Location.Z = FMath::Max(OutResult.Location.Z, GetActorLocation().Z + 30.0);
@@ -547,7 +568,7 @@ void AExcavator::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 void AExcavatorHUD::DrawHUD()
 {
 	Super::DrawHUD();
-	const FString Hint = TEXT("W/S stick out/in    A/D swing    Up/Down boom    Left/Right curl/dump    1 2 3 views    Mouse look, wheel zoom    R reset");
+	const FString Hint = TEXT("W/S stick out/in    A/D swing    Up/Down boom    Left/Right curl/dump    T send truck    1 2 3 views    Mouse look, wheel zoom    R reset");
 	UFont* Font = GEngine->GetMediumFont();
 	float Width = 0.f, Height = 0.f;
 	const float Scale = Canvas->ClipY / 1080.f * 1.3f;
@@ -562,7 +583,7 @@ void AExcavatorHUD::DrawHUD()
 		FString Payload = FString::Printf(TEXT("Bucket  %.1f t     Effort  %.0f%%"), Machine->GetPayloadKg() / 1000.0, 100.0 * Machine->GetEffort());
 		if (const ADumpTruck* Truck = Machine->GetTruck())
 		{
-			Payload += FString::Printf(TEXT("     Truck  %.1f t"), Truck->GetLoadKg() / 1000.0);
+			Payload += FString::Printf(TEXT("     Truck  %.1f / %.0f t     Pass  %d"), Truck->GetLoadKg() / 1000.0, Truck->RatedTonnes, Truck->GetPasses());
 		}
 		GetTextSize(Payload, Width, Height, Font, Scale * 1.6f);
 		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), 30.f, 26.f, Width + 28.f, Height + 12.f);

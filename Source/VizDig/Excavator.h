@@ -127,6 +127,7 @@ private:
 	FMachineAxis BucketAxis;
 	FMachineAxis SwingAxis;
 	double DemoTime = 0.0;
+	int32 DemoLoads = 0;
 	/** Smoothed soil load on the boom, stick and bucket cylinders in newtons, and on the swing in newton-meters. */
 	double Loads[4] = {};
 	/** Share of its strength each joint is using, shortening and lengthening. Follows the load with a short delay. */

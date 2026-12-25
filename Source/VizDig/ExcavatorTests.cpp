@@ -1,3 +1,4 @@
+#include "DumpTruck.h"
 #include "Excavator.h"
 #include "SoilBucket.h"
 
@@ -64,6 +65,30 @@ bool FVizDigLoadTest::RunTest(const FString& Parameters)
 		AddInfo(FString::Printf(TEXT("MACHINE load joint=%d newtons=%.0f by_moments=%.0f"), I, Loads[I], WeightMoment / PushMoment));
 	}
 	TestTrue(TEXT("Weight in the bucket resists raising the boom"), Loads.X < 0.0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigTruckBedTest, "VizDig.Machine.TruckBedShape", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigTruckBedTest::RunTest(const FString& Parameters)
+{
+	const FSoilBucketShape Box = FSoilBucketShape::Bed(FVector3f(3.0f, 1.3f, 0.5f));
+	TestNearlyEqual(TEXT("Box volume"), Box.VolumeM3, 15.6, 0.01);
+	const FSoilBucketShape Bed = ADumpTruck::BedShape();
+	// The volume again, by counting points.
+	int32 Inside = 0;
+	constexpr double Step = 0.031;
+	for (double X = -2.007; X < 2.0; X += Step)
+	for (double Y = -2.003; Y < 6.0; Y += Step)
+	for (double Z = -1.011; Z < 3.0; Z += Step)
+	{
+		Inside += Bed.Contains(FVector(X, Y, Z), 0.0) ? 1 : 0;
+	}
+	const double Counted = Inside * Step * Step * Step;
+	AddInfo(FString::Printf(TEXT("MACHINE truck bed_m3=%.2f counted_m3=%.2f radius_m=%.2f"), Bed.VolumeM3, Counted, Bed.Radius));
+	TestNearlyEqual(TEXT("Bed volume matches a count of points inside"), Bed.VolumeM3, Counted, 0.01 * Counted);
+	TestTrue(TEXT("Middle of the bed is inside"), Bed.Contains(FVector(0.0, 2.5, 0.5)));
+	TestFalse(TEXT("The hinge is under the floor"), Bed.Contains(FVector::ZeroVector));
 	return true;
 }
 

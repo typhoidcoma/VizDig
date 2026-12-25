@@ -51,10 +51,10 @@ public:
 
 	/** Space above and around the pit that soil can move through. Use multiples of the cell size. */
 	UPROPERTY(EditAnywhere, Category = "Soil")
-	FBox2D Area = FBox2D(FVector2D(-590, -800), FVector2D(410, 800));
+	FBox2D Area = FBox2D(FVector2D(-590, -800), FVector2D(1410, 800));
 
 	UPROPERTY(EditAnywhere, Category = "Soil", meta = (Units = "cm"))
-	double Headroom = 600.0;
+	double Headroom = 700.0;
 
 	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "1", ClampMax = "6"))
 	int32 ClodsPerParticle = 3;
@@ -62,7 +62,8 @@ public:
 	void SetBucketShape(const FSoilBucketShape& InShape) { Shape = InShape; }
 	/** Adds a second steel container that holds soil, such as a truck bed. Frame is in world space. Call again to move it. */
 	void SetContainer(const FSoilBucketShape& InShape, const FTransform& Frame);
-	bool HasContainer() const { return bHasContainer; }
+	/** Forgets the container, so the next SetContainer places it without sweeping it through the soil. */
+	void ClearContainer() { bHasContainer = false; }
 	/** Moves soil forward while the bucket moves. Bucket frames are in world space. */
 	void Advance(double Seconds, const FTransform& BucketStart, const FTransform& BucketEnd);
 	/** Puts all soil back. */

@@ -20,8 +20,8 @@ BEGIN_SHADER_PARAMETER_STRUCT(FSoilMpmParameters, )
 	SHADER_PARAMETER(float, GroundZ)
 	SHADER_PARAMETER(FVector4f, PitRect)
 	SHADER_PARAMETER(uint32, NumShells)
-	SHADER_PARAMETER_ARRAY(FVector4f, ShellEdges, [FSoilMpmSolver::MaxShells * FSoilBucketShape::MaxEdges])
-	SHADER_PARAMETER_ARRAY(FVector4f, ShellMouth, [FSoilMpmSolver::MaxShells])
+	SHADER_PARAMETER_ARRAY(FVector4f, ShellPlanes, [FSoilMpmSolver::MaxShells * FSoilBucketShape::MaxPlanes])
+	SHADER_PARAMETER_ARRAY(FVector4f, ShellCounts, [FSoilMpmSolver::MaxShells])
 	SHADER_PARAMETER_ARRAY(FVector4f, ShellSize, [FSoilMpmSolver::MaxShells])
 	SHADER_PARAMETER_ARRAY(FVector4f, ShellCenter, [FSoilMpmSolver::MaxShells])
 	SHADER_PARAMETER_ARRAY(FVector4f, ShellAxisX, [FSoilMpmSolver::MaxShells])
@@ -51,6 +51,28 @@ class FSoilParticlesToGridCS : public FSoilMpmShader
 		SHADER_PARAMETER_STRUCT_INCLUDE(FSoilMpmParameters, Common)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FSoilParticle>, ParticlesIn)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<int>, GridFixed)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, BlockUsed)
+	END_SHADER_PARAMETER_STRUCT()
+};
+
+class FSoilResetBlocksCS : public FSoilMpmShader
+{
+	DECLARE_GLOBAL_SHADER(FSoilResetBlocksCS);
+	SHADER_USE_PARAMETER_STRUCT(FSoilResetBlocksCS, FSoilMpmShader);
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<uint>, BlockArgs)
+	END_SHADER_PARAMETER_STRUCT()
+};
+
+class FSoilListBlocksCS : public FSoilMpmShader
+{
+	DECLARE_GLOBAL_SHADER(FSoilListBlocksCS);
+	SHADER_USE_PARAMETER_STRUCT(FSoilListBlocksCS, FSoilMpmShader);
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT_INCLUDE(FSoilMpmParameters, Common)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, BlockUsed)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, BlockList)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<uint>, BlockArgs)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
@@ -62,6 +84,8 @@ class FSoilUpdateGridCS : public FSoilMpmShader
 		SHADER_PARAMETER_STRUCT_INCLUDE(FSoilMpmParameters, Common)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<int>, GridFixed)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, GridVelocity)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, BlockListIn)
+		RDG_BUFFER_ACCESS(Args, ERHIAccess::IndirectArgs)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<int>, ShellLoad)
 	END_SHADER_PARAMETER_STRUCT()
 };
@@ -79,6 +103,8 @@ class FSoilGridToParticlesCS : public FSoilMpmShader
 };
 
 IMPLEMENT_GLOBAL_SHADER(FSoilParticlesToGridCS, "/VizDigSoil/Private/SoilMpm.usf", "ParticlesToGridCS", SF_Compute);
+IMPLEMENT_GLOBAL_SHADER(FSoilResetBlocksCS, "/VizDigSoil/Private/SoilMpm.usf", "ResetBlocksCS", SF_Compute);
+IMPLEMENT_GLOBAL_SHADER(FSoilListBlocksCS, "/VizDigSoil/Private/SoilMpm.usf", "ListBlocksCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilUpdateGridCS, "/VizDigSoil/Private/SoilMpm.usf", "UpdateGridCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilGridToParticlesCS, "/VizDigSoil/Private/SoilMpm.usf", "GridToParticlesCS", SF_Compute);
 
@@ -113,6 +139,11 @@ void FSoilMpmSolver::Initialize(FRDGBuilder& GraphBuilder, const FSoilMpmSetting
 	FRDGBufferRef Grid = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(int32), NumNodes * 4), TEXT("VizDig.SoilGridFixed"));
 	AddClearUAVPass(GraphBuilder, GraphBuilder.CreateUAV(Grid), 0u);
 	GridFixed = GraphBuilder.ConvertToExternalBuffer(Grid);
+
+	const FIntVector Blocks = FComputeShaderUtils::GetGroupCount(Settings.GridSize, 4);
+	FRDGBufferRef Used = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), Blocks.X * Blocks.Y * Blocks.Z), TEXT("VizDig.SoilBlockUsed"));
+	AddClearUAVPass(GraphBuilder, GraphBuilder.CreateUAV(Used), 0u);
+	BlockUsed = GraphBuilder.ConvertToExternalBuffer(Used);
 }
 
 void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells)
@@ -145,13 +176,17 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 		Turn.EnforceShortestArcWith(FQuat::Identity);
 		Common.ShellVelocity[S] = FVector4f(FVector3f((Shell.End.GetLocation() - Shell.Start.GetLocation()) / Seconds), 0.f);
 		Common.ShellSpin[S] = FVector4f(FVector3f(Turn.ToRotationVector() / Seconds), 0.f);
-		for (int32 I = 0; I < Shell.Shape.Edges.Num(); ++I)
+		int32 NumPlanes = 0;
+		for (const auto* Planes : { &Shell.Shape.Walls, &Shell.Shape.Openings })
 		{
-			Common.ShellEdges[S * FSoilBucketShape::MaxEdges + I] = Shell.Shape.Edges[I];
+			for (const FVector4f& Plane : *Planes)
+			{
+				Common.ShellPlanes[S * FSoilBucketShape::MaxPlanes + NumPlanes++] = Plane;
+			}
 		}
-		Common.ShellMouth[S] = Shell.Shape.Mouth;
-		Common.ShellMouth[S].W = float(Shell.Shape.Edges.Num());
-		Common.ShellSize[S] = FVector4f(Shell.Shape.HalfWidth, Shell.Shape.Radius, Shell.WallM, Shell.Friction);
+		check(NumPlanes <= FSoilBucketShape::MaxPlanes);
+		Common.ShellCounts[S] = FVector4f(float(Shell.Shape.Walls.Num()), float(NumPlanes), 0.f, 0.f);
+		Common.ShellSize[S] = FVector4f(Shell.Shape.Radius, Shell.WallM, Shell.Friction, 0.f);
 	}
 
 	FRDGBufferRef ParticleBuffer = GraphBuilder.RegisterExternalBuffer(Particles);
@@ -165,10 +200,17 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 
 	const FGlobalShaderMap* ShaderMap = GetGlobalShaderMap(GMaxRHIFeatureLevel);
 	const TShaderMapRef<FSoilParticlesToGridCS> ToGrid(ShaderMap);
+	const TShaderMapRef<FSoilResetBlocksCS> ResetBlocks(ShaderMap);
+	const TShaderMapRef<FSoilListBlocksCS> ListBlocks(ShaderMap);
 	const TShaderMapRef<FSoilUpdateGridCS> UpdateGrid(ShaderMap);
 	const TShaderMapRef<FSoilGridToParticlesCS> ToParticles(ShaderMap);
 	const FIntVector ParticleGroups(FMath::DivideAndRoundUp(NumParticles, 64), 1, 1);
-	const FIntVector GridGroups = FComputeShaderUtils::GetGroupCount(Settings.GridSize, 4);
+	const FIntVector Blocks = FComputeShaderUtils::GetGroupCount(Settings.GridSize, 4);
+	const int32 NumBlocks = Blocks.X * Blocks.Y * Blocks.Z;
+	const FIntVector BlockGroups(FMath::DivideAndRoundUp(NumBlocks, 64), 1, 1);
+	FRDGBufferRef UsedBuffer = GraphBuilder.RegisterExternalBuffer(BlockUsed);
+	FRDGBufferRef ListBuffer = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), NumBlocks), TEXT("VizDig.SoilBlockList"));
+	FRDGBufferRef ArgsBuffer = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateIndirectDesc(3), TEXT("VizDig.SoilBlockArgs"));
 
 	for (int32 Step = 0; Step < NumSteps; ++Step)
 	{
@@ -187,15 +229,31 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 			Parameters->Common = Common;
 			Parameters->ParticlesIn = GraphBuilder.CreateSRV(ParticleBuffer);
 			Parameters->GridFixed = GraphBuilder.CreateUAV(FixedBuffer);
+			Parameters->BlockUsed = GraphBuilder.CreateUAV(UsedBuffer);
 			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("ParticlesToGrid"), ToGrid, Parameters, ParticleGroups);
+		}
+		{
+			auto* Parameters = GraphBuilder.AllocParameters<FSoilResetBlocksCS::FParameters>();
+			Parameters->BlockArgs = GraphBuilder.CreateUAV(ArgsBuffer, PF_R32_UINT);
+			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("ResetBlocks"), ResetBlocks, Parameters, FIntVector(1, 1, 1));
+		}
+		{
+			auto* Parameters = GraphBuilder.AllocParameters<FSoilListBlocksCS::FParameters>();
+			Parameters->Common = Common;
+			Parameters->BlockUsed = GraphBuilder.CreateUAV(UsedBuffer);
+			Parameters->BlockList = GraphBuilder.CreateUAV(ListBuffer);
+			Parameters->BlockArgs = GraphBuilder.CreateUAV(ArgsBuffer, PF_R32_UINT);
+			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("ListBlocks"), ListBlocks, Parameters, BlockGroups);
 		}
 		{
 			auto* Parameters = GraphBuilder.AllocParameters<FSoilUpdateGridCS::FParameters>();
 			Parameters->Common = Common;
 			Parameters->GridFixed = GraphBuilder.CreateUAV(FixedBuffer);
 			Parameters->GridVelocity = GraphBuilder.CreateUAV(VelocityBuffer);
+			Parameters->BlockListIn = GraphBuilder.CreateSRV(ListBuffer);
+			Parameters->Args = ArgsBuffer;
 			Parameters->ShellLoad = GraphBuilder.CreateUAV(TotalsBuffer);
-			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("UpdateGrid"), UpdateGrid, Parameters, GridGroups);
+			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("UpdateGrid"), UpdateGrid, Parameters, ArgsBuffer, 0);
 		}
 		{
 			auto* Parameters = GraphBuilder.AllocParameters<FSoilGridToParticlesCS::FParameters>();

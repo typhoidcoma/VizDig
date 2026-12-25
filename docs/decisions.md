@@ -2,14 +2,20 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
-## 2026-12-25: Dump truck is a CC0 stand-in
+## 2026-12-25: Dump truck is a real-class hauler with no branding
 
-The articulated dump truck from 3dassets.dev downloads without an account and has a separate bed. It is blocky and AI-generated, so replace it before any portfolio shots. "Pete- Driving Articulated Dump Truck" by TG13730 on Sketchfab (CC Attribution) is the leading replacement; it needs a Sketchfab login to download.
+The truck is TG13730's articulated hauler from Sketchfab (CC Attribution). It replaces the blocky CC0 stand-in. Machines keep real proportions and real class figures, but carry no logos, badges or model numbers.
 
-- `ADumpTruck` takes the bed and solid parts as boxes, so a new model needs new boxes, not new solver code.
-- The bed floor is raised to 1.84 m because the wheels came through the original one.
-- The arm eases to a stop at the truck.
-- The bucket cylinder's travel grew from 324 to 326 cm so a full bucket sits closer to level.
+- It is scaled to the 25-tonne class, and the readout shows load against 25 t, pass by pass. Volvo lists 25,000 kg for the A25G. Our bed holds about 10.5 m³ level, against about 12.1 m³ struck for the A25G in a third-party guide.
+- At about 1.8 t a bucket, a full load would take about 14 passes. The demo hauls after two.
+- The bed tips to 55 degrees. Past about 56 the model's rear crossbar cuts through the bed.
+- The truck backs away, tips, pulls clear and returns on a fixed straight path.
+
+## 2026-12-25: Solver skips empty space
+
+The truck's trip needs a soil area twice as large as before (20 x 16 m). The grid is split into blocks of 4 x 4 x 4 cells, and only blocks with soil in them are updated.
+
+Each steel container is now a set of flat planes instead of a box, so the bed can follow the hauler's sloped floor and sides. The limit is two containers with 16 planes each.
 
 ## 2026-12-25: Soil load slows the levers
 
