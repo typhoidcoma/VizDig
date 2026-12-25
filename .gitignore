@@ -1,0 +1,28 @@
+# Unreal generated output
+Binaries/
+Build/
+DerivedDataCache/
+Intermediate/
+Saved/
+Plugins/**/Binaries/
+Plugins/**/Intermediate/
+
+# IDE
+.vs/
+.idea/
+*.sln
+*.slnx
+*.suo
+*.VC.db
+*.opensdf
+*.sdf
+.vsconfig
+
+# Local settings and licenses
+.claude/settings.local.json
+.env
+agx.lic
+agx.lfx
+
+# Raw captures
+Captures/
