@@ -73,7 +73,9 @@ void FCycleTimer::Update(double Dt, const FCycleSample& Now)
 		}
 		break;
 	}
-	Current.Seconds[int32(Phase)] += Dt;
+	// The bucket can come up too light to count as a load. Holding it up while the truck is away is still waiting, not digging.
+	const bool bWaiting = Phase == ECyclePhase::Dig && !Now.bBucketInGround && Now.bTruckAway;
+	Current.Seconds[int32(bWaiting ? ECyclePhase::Wait : Phase)] += Dt;
 	Elapsed += Dt;
 }
 

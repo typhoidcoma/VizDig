@@ -58,6 +58,9 @@ public:
 	/** Soil in the bed, up to its rim. */
 	double GetLoadKg() const;
 
+	/** No room for another load of this size, by weight or by the level volume of the bed. */
+	bool IsFull(double NextKg) const;
+
 	/** Everything the truck has carried off, plus what is in the bed now. */
 	double GetMovedKg() const { return HauledKg + (IsParked() ? GetLoadKg() : TripKg); }
 

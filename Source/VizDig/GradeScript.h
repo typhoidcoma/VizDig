@@ -9,7 +9,8 @@ class AGradeJob;
 /**
  * Digs a job's target grade by fixed rules. A long area is dug from several places, backing up in between.
  * What it can reach from one place is split into lanes, one bucket wide, fanning out from the machine.
- * Each bucket goes to the lane with the most left to cut, for one level pass a little deeper than the lane is now.
+ * Each pass goes to the lane with the most left to cut that still fits in the bucket. Like an operator, it keeps a light
+ * bucket in the cut and takes another pass instead of swinging a few shavings to the truck.
  * It only moves the levers, so the machine's speed, strength and limits apply as they do to a person.
  * It is a script, not autonomy: it uses the measured ground to choose a lane and to stop, and nothing else.
  */
@@ -21,6 +22,8 @@ public:
 	void Reset() { *this = FGradeScript(); }
 
 private:
+	/** How a move spreads its speed. Heavy arms need the ends eased, or they run past the turn. */
+	enum class EPace : uint8 { Steady, SlowToStop, EaseBothEnds };
 	struct FKey
 	{
 		double Seconds;
@@ -30,6 +33,7 @@ private:
 		/** For a move that keeps the bucket on a straight line: the teeth's distance from the machine, the height of the bucket's lowest point, and pitch in degrees. */
 		bool bStraight;
 		FVector Line;
+		EPace Pace = EPace::EaseBothEnds;
 	};
 
 	/** A strip of the area the bucket can dig without swinging. */
@@ -43,15 +47,20 @@ private:
 		TArray<int32> Cells;
 		/** Passes made at full depth. Each one shaves off a little more, so a lane only gets a few. */
 		int32 FinalPasses = 0;
-		/** The bucket got stuck here, so leave it alone. */
-		bool bBlocked = false;
+		/** Times the bucket got stuck here. After the first it only goes in teeth down, and after the second it stays away. */
+		int32 TimesStuck = 0;
 	};
 
 	/** Sorts out where to stand. Far end first, so the machine backs away over ground it hasn't dug. */
 	void PlanStations(const AExcavator& Machine, const AGradeJob& Job);
 	void PlanLanes(const AExcavator& Machine, const AGradeJob& Job);
-	/** Returns false if there is nothing left worth a bucket. */
-	bool PlanBucket(const AExcavator& Machine, const AGradeJob& Job, const FVector& Lengths, double Swing);
+	/** One pass with LoadKg already in the bucket. Returns false if no lane is worth one, or if what is left there would not fit. */
+	bool PlanPass(const AExcavator& Machine, const AGradeJob& Job, const FVector& Lengths, double Swing, double LoadKg);
+	/** Swing to the truck, dump and come back. */
+	void PlanDump(const AExcavator& Machine, const FVector& Lengths, double Swing);
+	void AddPose(const AExcavator& Machine, double Seconds, const FVector& To, double ToSwing);
+	/** The shortest a move can take. Peak is its top speed over its average. */
+	double Fastest(const AExcavator& Machine, const FVector& To, double Peak) const;
 
 	/** A place to stand, and the part of the target to dig from there, both along the machine's forward direction in world space. */
 	struct FStation
@@ -76,6 +85,11 @@ private:
 	/** How long the machine has been driving to where it stands next. */
 	double DriveTime = 0.0;
 	int32 Buckets = 0;
+	/** Passes since the last dump. */
+	int32 Passes = 0;
+	/** The moves under way end at the truck. */
+	bool bDumping = false;
+	bool bSentOff = false;
 	bool bDone = false;
 	FVector LastTarget = FVector::ZeroVector;
 	double LastSwing = 0.0;

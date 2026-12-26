@@ -34,6 +34,9 @@ class FSoilBuildClodsCS : public FGlobalShader
 		SHADER_PARAMETER(float, SpacingCm)
 		SHADER_PARAMETER(FVector3f, OriginCm)
 		SHADER_PARAMETER(float, MovedSeconds)
+		SHADER_PARAMETER(uint32, NumShells)
+		SHADER_PARAMETER_ARRAY(FVector4f, ShellPlanes, [FSoilMpmSolver::MaxShells * FSoilBucketShape::MaxPlanes])
+		SHADER_PARAMETER_ARRAY(FUintVector4, ShellCounts, [FSoilMpmSolver::MaxShells])
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FSoilParticle>, ParticlesIn)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, ShownList)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, ShownArgsIn)
@@ -231,6 +234,21 @@ public:
 			Parameters->SpacingCm = Settings.CellSizeM * 50.f;
 			Parameters->OriginCm = OriginCm;
 			Parameters->MovedSeconds = NumSteps * StepSeconds;
+			Parameters->NumShells = Shells.Num();
+			for (int32 S = 0; S < Shells.Num(); ++S)
+			{
+				const FTransform& Frame = Shells[S].End;
+				int32 NumPlanes = 0;
+				for (const auto* Planes : { &Shells[S].Shape.Walls, &Shells[S].Shape.Openings })
+				{
+					for (const FVector4f& Plane : *Planes)
+					{
+						const FVector Normal = Frame.TransformVectorNoScale(FVector(Plane.X, Plane.Y, Plane.Z));
+						Parameters->ShellPlanes[S * FSoilBucketShape::MaxPlanes + NumPlanes++] = FVector4f(FVector3f(Normal), float(Plane.W + (Normal | Frame.GetLocation())));
+					}
+				}
+				Parameters->ShellCounts[S] = FUintVector4(Shells[S].Shape.Walls.Num(), NumPlanes, 0, 0);
+			}
 			Parameters->ParticlesIn = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(Solver.GetParticles()));
 			Parameters->OutPositions = Positions.WriteView;
 			Parameters->OutTangents = Tangents.WriteView;

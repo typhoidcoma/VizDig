@@ -135,5 +135,18 @@ FSoilBucketShape FSoilBucketShape::Excavator()
 	{
 		Corners.Add((P - ExcavatorOriginCm()) / 100.f);
 	}
-	return FromProfile(Corners, 0.723f);
+	FSoilBucketShape Out = FromProfile(Corners, 0.723f);
+	const auto At = [](double X, double Z) { return (FVector2f(X, Z) - ExcavatorOriginCm()) / 100.f; };
+	Out.Teeth.Y = { -0.645f, -0.343f, 0.f, 0.343f, 0.645f };
+	Out.Teeth.BaseX = At(424.6, 0).X;
+	Out.Teeth.Shoulder = At(398.2, -218.0);
+	Out.Teeth.Tip = At(364.5, -222.9);
+	Out.Teeth.ShoulderHalf = FVector2f(0.075f, 0.0695f);
+	Out.Teeth.TipHalf = FVector2f(0.052f, 0.009f);
+	// The model's floor is 8 cm thick, its back 5 to 6.
+	Out.SteelM = 0.07f;
+	// The cutting edge and side cutters.
+	Out.EdgeM = 0.03f;
+	Out.EdgeTaperM = 0.3f;
+	return Out;
 }

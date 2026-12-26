@@ -145,6 +145,11 @@ namespace
 	}
 }
 
+bool AExcavator::IsShortDemo()
+{
+	return CVarMachineDemo.GetValueOnGameThread() == 1;
+}
+
 bool AExcavator::IsScripted()
 {
 	return CVarMachineDemo.GetValueOnGameThread() != 0;

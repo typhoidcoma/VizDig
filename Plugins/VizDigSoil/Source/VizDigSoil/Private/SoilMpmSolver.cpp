@@ -15,6 +15,7 @@ BEGIN_SHADER_PARAMETER_STRUCT(FSoilMpmParameters, )
 	SHADER_PARAMETER(float, DeltaTime)
 	SHADER_PARAMETER(float, Mu)
 	SHADER_PARAMETER(float, Lambda)
+	SHADER_PARAMETER(float, GroundDamping)
 	SHADER_PARAMETER(float, Density)
 	SHADER_PARAMETER(float, FrictionAlpha)
 	SHADER_PARAMETER(float, CohesionStrain)
@@ -34,6 +35,11 @@ BEGIN_SHADER_PARAMETER_STRUCT(FSoilMpmParameters, )
 	SHADER_PARAMETER_ARRAY(FVector4f, ShellAxisZ, [FSoilMpmSolver::MaxShells])
 	SHADER_PARAMETER_ARRAY(FVector4f, ShellVelocity, [FSoilMpmSolver::MaxShells])
 	SHADER_PARAMETER_ARRAY(FVector4f, ShellSpin, [FSoilMpmSolver::MaxShells])
+	SHADER_PARAMETER(uint32, NumTeeth)
+	SHADER_PARAMETER(FVector4f, ToothLine)
+	SHADER_PARAMETER(FVector4f, ToothHalf)
+	SHADER_PARAMETER(float, ToothBaseX)
+	SHADER_PARAMETER_ARRAY(FVector4f, ToothY, [FSoilTeeth::MaxTeeth / 4])
 END_SHADER_PARAMETER_STRUCT()
 
 class FSoilMpmShader : public FGlobalShader
@@ -378,6 +384,7 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 	Common.Mu = Settings.YoungsModulusPa / (2.f * (1.f + Settings.PoissonRatio));
 	Common.Lambda = Settings.YoungsModulusPa * Settings.PoissonRatio / ((1.f + Settings.PoissonRatio) * (1.f - 2.f * Settings.PoissonRatio));
 	Common.Density = Settings.DensityKgM3;
+	Common.GroundDamping = Settings.GroundDamping;
 	Common.FrictionAlpha = FMath::Sqrt(2.f / 3.f) * 2.f * SinPhi / (3.f - SinPhi);
 	// Where the friction cone, moved over by the cohesion, comes to a point.
 	Common.CohesionStrain = Settings.CohesionPa / (FMath::Tan(FMath::DegreesToRadians(Settings.FrictionAngleDeg)) * (Common.Lambda + 2.f / 3.f * Common.Mu));
@@ -405,8 +412,21 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 			}
 		}
 		check(NumPlanes <= FSoilBucketShape::MaxPlanes);
-		Common.ShellCounts[S] = FVector4f(float(Shell.Shape.Walls.Num()), float(NumPlanes), 0.f, 0.f);
-		Common.ShellSize[S] = FVector4f(Shell.Shape.Radius, Shell.WallM, Shell.Friction, 0.f);
+		Common.ShellCounts[S] = FVector4f(float(Shell.Shape.Walls.Num()), float(NumPlanes), Shell.Shape.EdgeTaperM, Shell.Shape.SteelM > 0.f && Shell.Shape.SteelM < Settings.CellSizeM ? 1.f : 0.f);
+		Common.ShellSize[S] = FVector4f(Shell.Shape.Radius, Shell.Shape.SteelM > 0.f ? Shell.Shape.SteelM : Shell.WallM, Shell.Friction, Shell.Shape.EdgeM);
+	}
+	if (Shells.Num() > 0)
+	{
+		const FSoilTeeth& Teeth = Shells[0].Shape.Teeth;
+		check(Teeth.Y.Num() <= FSoilTeeth::MaxTeeth);
+		Common.NumTeeth = Teeth.Y.Num();
+		Common.ToothBaseX = Teeth.BaseX;
+		Common.ToothLine = FVector4f(Teeth.Shoulder.X, Teeth.Shoulder.Y, Teeth.Tip.X, Teeth.Tip.Y);
+		Common.ToothHalf = FVector4f(Teeth.ShoulderHalf.X, Teeth.ShoulderHalf.Y, Teeth.TipHalf.X, Teeth.TipHalf.Y);
+		for (int32 I = 0; I < Teeth.Y.Num(); ++I)
+		{
+			Common.ToothY[I / 4][I % 4] = Teeth.Y[I];
+		}
 	}
 
 	FRDGBufferRef ParticleBuffer = GraphBuilder.RegisterExternalBuffer(Particles);

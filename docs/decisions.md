@@ -2,6 +2,12 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-26: The bucket has real teeth, thickness and steel
+
+- Five teeth are solid in the solver, placed and shaped from the model. The cutting edge is 3 cm thick, and the walls are 7 cm, close to the model's 5 to 8 cm.
+- Teeth are finer than the 10 cm cells, so they act on the soil by how much of a cell they fill. They rake and break the ground, but can't leave separate grooves.
+- The bucket is black steel, so it stands apart from the white arm.
+
 ## 2026-12-26: The machine stands on its tracks by weight and friction
 
 The excavator is one rigid body on four track contacts, so pushing too hard lifts or drags it. Its balance is checked against Caterpillar's lift ratings (see `machine.md`). It is our own small solver, not Unreal's physics, because the arm is driven by cylinder lengths and the soil's force arrives a few frames late.
@@ -54,8 +60,9 @@ The pit went from 5 x 3.6 x 1.3 m to 6 x 9.2 x 1.8 m, and the target to 2.8 x 4.
 - **A sleeping block is a solid wall to the soil beside it.** An earlier version kept a ring of frozen soil that still pushed on its neighbors with old stress. Over several minutes, that hollowed out the ground under the dig.
 - **The ground starts with the stress of its own weight**, so it doesn't settle or wake when the job begins.
 - Only particles next to open space are drawn.
-- The script splits the target into lanes one bucket wide, and digs the lane with the most left to cut. If the bucket gets stuck, it lifts straight out and leaves that lane alone.
-- The script's last pass stays 2.5 cm high, because overlapping passes shave off a little extra. That number came from one run.
+- The script splits the target into lanes one bucket wide, and digs the lane with the most left to cut. If the bucket gets stuck, it lifts straight out. It comes back to that lane only with an empty bucket, and gives up on it after three jams.
+- The first pass in a lane cuts with the teeth down and leaves 4.5 cm. Up to two more passes with the bucket laid flat shave the rest, aiming 2.5 cm high because overlapping passes take off a little extra. Those numbers were tuned on this one job.
+- The script goes over another lane before swinging to the truck if the bucket is less than 40% full. A fuller bucket spills when it is set down again.
 - The pit has more room on its right than the target needs, so the bucket doesn't catch the side wall.
 
 ## 2026-12-25: Grade assist is scored separately
@@ -94,7 +101,9 @@ The first target (2.4 x 1.4 m, 30 cm deep) was sized to one bucket width within 
 
 ## 2026-12-25: The display follows the Nascori palette
 
-Carbon panels, Bone text, Steel labels, and NASA Orange as the one accent. Orange also means dirt still to cut, Electric Blue means over-dug, and Signal Yellow means caution. The dirt overlay and the map use the same colors.
+Carbon panels, Bone text, Steel labels, and NASA Orange as the one accent. Signal Yellow means caution.
+
+- **Grade colors break from the palette on purpose:** yellow is dirt still to cut, green is on grade, red is too deep. Orange, white and blue matched the palette but had to be explained. The dirt overlay, map, tags and gauge all use the same three.
 
 - The display is drawn in C++ (`UJobHud`), not laid out in a widget Blueprint as `standards.md` says. It is mostly live charts, and code can be reviewed line by line. `WBP_JobHud` sets the accent, opacity, size and update rate.
 - Numbers change five times a second so they can be read.
@@ -115,7 +124,7 @@ The demo always runs on site 1001: red clay, one cut bank, a spoil pile and a jo
 The truck is TG13730's articulated hauler from Sketchfab (CC Attribution). It replaces the blocky CC0 stand-in. Machines keep real proportions and real class figures, but carry no logos, badges or model numbers.
 
 - It is scaled to the 25-tonne class, and the readout shows load against 25 t, pass by pass. Volvo lists 25,000 kg for the A25G. Our bed holds about 10.5 m³ level, against about 12.1 m³ struck for the A25G in a third-party guide.
-- At about 1.8 t a bucket, a full load would take about 14 passes. The demo hauls after two.
+- At about 1.8 t a bucket, a full load would take about 14 passes. In a job, the truck leaves when it has no room for another bucket, by weight or by the bed's level volume. The short dig-and-dump demo sends it after two, and says so on screen.
 - The bed tips to 55 degrees. Past about 56 the model's rear crossbar cuts through the bed.
 - The truck backs away, tips, pulls clear and returns on a fixed straight path.
 

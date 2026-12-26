@@ -166,8 +166,8 @@ public:
 	bool IsBucketInGround() const;
 	/** Lowest point of the bucket above the ground, in centimeters. Negative when it is in the ground. */
 	double GetBucketHeight() const;
-	/** The solver's bucket walls are thicker than the steel you see, so it leaves the ground this much below the bucket. Measured. */
-	static constexpr double CutsBelowCm = 3.5;
+	/** After a couple of level passes the ground ends up about this much below the bucket's lowest point. Measured on scripted jobs. */
+	static constexpr double CutsBelowCm = 0.5;
 	/**
 	 * Grade assist, as on a real machine. Works the boom so the bucket can't cut below grade, and while the stick moves
 	 * with the boom lever at rest near grade, follows the grade. AboveCm is how far the bucket's cut is above grade now.
@@ -180,6 +180,8 @@ public:
 	bool IsAssisting() const { return bAssisting; }
 	/** A script is working the levers. */
 	static bool IsScripted();
+	/** The looping demo, where the truck leaves after two buckets only to show its trip. */
+	static bool IsShortDemo();
 	/** The middle of the bucket, in world space. */
 	FVector GetBucketLocation() const { return BucketFrame().GetLocation(); }
 

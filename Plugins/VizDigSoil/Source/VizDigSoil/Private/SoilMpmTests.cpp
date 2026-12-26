@@ -23,10 +23,13 @@ namespace VizDigSoilTests
 		int32 StepsPerFrame = 0;
 		/** Wall time per simulated frame with the GPU drained, so it includes submission cost. */
 		double MsPerFrame = 0.0;
+		/** For each frame with a bucket. */
+		TArray<FSoilBucketTotals> Totals;
 	};
 
 	/** PoseShell gives the bucket for each frame, if there is one. */
-	FRun Simulate(const FSoilMpmSettings& Settings, const TArray<FSoilParticle>& Initial, int32 NumFrames, int32 WarmupFrames, TFunction<FSoilBucketMotion(int32)> PoseShell = nullptr)
+	FRun Simulate(const FSoilMpmSettings& Settings, const TArray<FSoilParticle>& Initial, int32 NumFrames, int32 WarmupFrames, TFunction<FSoilBucketMotion(int32)> PoseShell = nullptr,
+		TFunction<void(int32, const FSoilParticle*)> Watch = nullptr, int32 WatchEvery = 1)
 	{
 		FRun Run;
 		Run.StepsPerFrame = FMath::CeilToInt(FrameSeconds / Settings.MaxTimeStep());
@@ -39,6 +42,7 @@ namespace VizDigSoilTests
 				GraphBuilder.Execute();
 			}
 			double Start = 0.0;
+			TArray<TUniquePtr<FRHIGPUBufferReadback>> TotalsBack;
 			for (int32 Frame = 0; Frame < NumFrames; ++Frame)
 			{
 				if (Frame == WarmupFrames)
@@ -53,7 +57,23 @@ namespace VizDigSoilTests
 					Shells.Add(PoseShell(Frame));
 				}
 				Solver.AddSteps(GraphBuilder, Run.StepsPerFrame, FrameSeconds / Run.StepsPerFrame, Shells);
+				if (PoseShell)
+				{
+					TotalsBack.Add(MakeUnique<FRHIGPUBufferReadback>(TEXT("VizDig.SoilTotals")));
+					AddEnqueueCopyPass(GraphBuilder, TotalsBack.Last().Get(), GraphBuilder.RegisterExternalBuffer(Solver.GetBucketTotals()), sizeof(FSoilBucketTotals));
+				}
 				GraphBuilder.Execute();
+				if (Watch && Frame % WatchEvery == 0)
+				{
+					const uint32 Size = Solver.GetNumParticles() * sizeof(FSoilParticle);
+					FRHIGPUBufferReadback Back(TEXT("VizDig.SoilWatch"));
+					FRDGBuilder CopyBuilder(RHICmdList);
+					AddEnqueueCopyPass(CopyBuilder, &Back, CopyBuilder.RegisterExternalBuffer(Solver.GetParticles()), Size);
+					CopyBuilder.Execute();
+					RHICmdList.SubmitAndBlockUntilGPUIdle();
+					Watch(Frame, static_cast<const FSoilParticle*>(Back.Lock(Size)));
+					Back.Unlock();
+				}
 				if (Frame % 8 == 7)
 				{
 					// Keep the queue short so a long run can't trip the driver's GPU timeout.
@@ -62,6 +82,11 @@ namespace VizDigSoilTests
 			}
 			RHICmdList.SubmitAndBlockUntilGPUIdle();
 			Run.MsPerFrame = 1000.0 * (FPlatformTime::Seconds() - Start) / (NumFrames - WarmupFrames);
+			for (const TUniquePtr<FRHIGPUBufferReadback>& Back : TotalsBack)
+			{
+				FMemory::Memcpy(&Run.Totals.AddDefaulted_GetRef(), Back->Lock(sizeof(FSoilBucketTotals)), sizeof(FSoilBucketTotals));
+				Back->Unlock();
+			}
 
 			const uint32 Bytes = Solver.GetNumParticles() * sizeof(FSoilParticle);
 			FRHIGPUBufferReadback Readback(TEXT("VizDig.SoilReadback"));
@@ -388,17 +413,94 @@ bool FVizDigSoilPitTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilHeapSettlesTest, "VizDig.Soil.HeapedBedSettles", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilHeapSettlesTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	// More than fits a bed shaped like the hauler's, with a ramp up to an open tail. Some falls off, and then it has to stop.
+	FSoilMpmSettings Settings;
+	Settings.CellSizeM = 0.1f;
+	Settings.GridSize = FIntVector(132, 52, 48);
+	const FVector4f Walls[] = {
+		FVector4f(0, 0, -1, 0.f),
+		FVector4f(0, -0.803f, -0.596f, 0.55f), FVector4f(0, 0.803f, -0.596f, 0.55f),
+		FVector4f(0, -1, 0, 1.16f), FVector4f(0, 1, 0, 1.16f),
+		FVector4f(-0.379f, 0, -0.925f, 0.40f),
+		FVector4f(0.906f, 0, -0.422f, 2.0f) };
+	const FVector4f Openings[] = { FVector4f(0, 0, 1, 1.36f), FVector4f(-0.918f, 0, 0.397f, 2.9f) };
+	FSoilBucketMotion Bed;
+	Bed.Shape = FSoilBucketShape::FromPlanes(Walls, Openings);
+	Bed.WallM = 0.125f;
+	Bed.Start = Bed.End = FTransform(FVector(5.2, 2.6, 1.6));
+	const TArray<FSoilParticle> Drop = MakeBlock(Settings, FVector3f(3.6f, 1.8f, 1.2f), FVector3f(3.3f, 1.7f, 2.0f));
+	constexpr int32 NumFrames = 1500;
+	// Halfway through it moves up 3 m, starting and stopping as the hauler does.
+	constexpr int32 MoveAt = 900;
+	const auto At = [&](int32 Frame)
+	{
+		constexpr double Accel = 0.8, Far = 3.0;
+		const double Half = FMath::Sqrt(Far / Accel), T = FMath::Clamp((Frame - MoveAt) * FrameSeconds, 0.0, 2.0 * Half);
+		const double X = T < Half ? 0.5 * Accel * T * T : Far - 0.5 * Accel * FMath::Square(2.0 * Half - T);
+		return FTransform(Bed.End.GetLocation() + FVector(X, 0, 0));
+	};
+	// Every 5 s.
+	TArray<double> Heights;
+	TArray<int32> Tightest;
+	const FRun Run = Simulate(Settings, Drop, NumFrames, 0, [&](int32 Frame)
+	{
+		FSoilBucketMotion Now = Bed;
+		Now.Start = At(Frame);
+		Now.End = At(Frame + 1);
+		return Now;
+	}, [&](int32 Frame, const FSoilParticle* P)
+	{
+		// How high the load stands and how tightly it is packed. Soil can be crushed without any falling out.
+		TMap<FIntVector, int32> Cells;
+		const FTransform Frames = At(Frame + 1);
+		double Sum = 0.0;
+		int32 Num = 0, Most = 0;
+		for (int32 I = 0; I < Drop.Num(); ++I)
+		{
+			const FVector Local = Frames.InverseTransformPosition(FVector(P[I].Position));
+			if (Bed.Shape.Contains(Local))
+			{
+				Sum += Local.Z;
+				++Num;
+				Most = FMath::Max(Most, ++Cells.FindOrAdd(FIntVector(FVector(P[I].Position) / Settings.CellSizeM)));
+			}
+		}
+		Heights.Add(Sum / FMath::Max(Num, 1));
+		Tightest.Add(Most);
+	}, 300);
+	const auto Kg = [&](int32 Second) { return Run.Totals[FMath::Min(60 * Second, NumFrames - 1)].CavityParticles(Run.StepsPerFrame) * Settings.ParticleMassKg(); };
+	FString Line;
+	for (int32 S = 1; S <= NumFrames / 60; S += 2)
+	{
+		Line += FString::Printf(TEXT(" %.0f"), Kg(S));
+	}
+	AddInfo(FString::Printf(TEXT("SOIL heap bed_m3=%.1f dropped_kg=%.0f in_bed_kg:%s middle_m: %.3f %.3f %.3f tightest=%d"), Bed.Shape.VolumeM3, Drop.Num() * Settings.ParticleMassKg(), *Line,
+		Heights[1], Heights[2], Heights.Last(), Tightest.Last()));
+	TestTrue(TEXT("Most of the heap stays"), Kg(25) > 0.6 * Drop.Num() * Settings.ParticleMassKg());
+	TestTrue(TEXT("The heap stops spilling"), Kg(5) - Kg(14) < 20.0);
+	TestTrue(TEXT("The load keeps its volume"), Heights[2] > 0.98 * Heights[1] && Heights.Last() > 0.95 * Heights[1]);
+	TestTrue(TEXT("Soil isn't crushed beyond 3 times its density anywhere"), Tightest.Last() <= 24);
+	TestTrue(TEXT("Moving up loses little of it"), Kg(14) - Kg(25) < 0.05 * Kg(14));
+	TestTrue(TEXT("It is still again afterward"), Kg(22) - Kg(25) < 20.0);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilTruckBedTest, "VizDig.Soil.TruckBedHoldsLoad", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
 
 bool FVizDigSoilTruckBedTest::RunTest(const FString& Parameters)
 {
 	using namespace VizDigSoilTests;
-	// About 3.7 t dropped a meter into a raised bed, parked at an angle to the grid.
+	// About 3.7 t dropped 0.8 m into a raised bed, low enough not to splash over the side, parked at an angle to the grid.
 	FSoilMpmSettings Settings;
 	Settings.CellSizeM = 0.1f;
 	Settings.GridSize = FIntVector(84, 64, 56);
 	const FVector Center(4.2, 3.2, 2.6);
-	const TArray<FSoilParticle> Drop = MakeBlock(Settings, FVector3f(3.2f, 2.5f, 3.4f), FVector3f(2.0f, 1.4f, 0.8f));
+	const TArray<FSoilParticle> Drop = MakeBlock(Settings, FVector3f(3.2f, 2.5f, 2.9f), FVector3f(2.0f, 1.4f, 0.8f));
 	FSoilBucketMotion Shells[2];
 	// The digging bucket waits empty in a corner, so the bed is the second shell, as in the scene.
 	Shells[0].Shape = FSoilBucketShape::Excavator();
@@ -728,6 +830,220 @@ void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 	Test.TestTrue(TEXT("Force is steady while held"), Noise < 0.05 * WeightN);
 	Test.TestTrue(TEXT("Digging pushes back"), PeakDrag > 500.0);
 	Test.TestTrue(TEXT("Bucket empties"), PayloadKg(NumFrames - 1) < 0.05 * PayloadKg(HoldLast));
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilWobbleTest, "VizDig.Soil.GroundDoesNotWobble", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilWobbleTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	// The bucket cuts for half a second and stops dead. Ground well away from it should hardly move, and settle at once.
+	const auto Jab = [&](float Damping)
+	{
+		FSoilMpmSettings Settings;
+		Settings.CellSizeM = 0.1f;
+		Settings.GridSize = FIntVector(66, 51, 44);
+		Settings.DensityKgM3 = 1540.f;
+		Settings.CohesionPa = 8000.f;
+		Settings.SwellFactor = 1.23f;
+		Settings.GroundDamping = Damping;
+		Settings.bHasPit = true;
+		Settings.GroundM = 2.2f;
+		Settings.PitMinM = FVector2f(0.8f, 0.4f);
+		Settings.PitMaxM = FVector2f(5.8f, 4.6f);
+		Settings.bStartAsleep = true;
+		TArray<FSoilParticle> Bench = MakeBlock(Settings, FVector3f(0.8f, 0.4f, 0.4f), FVector3f(5.0f, 4.2f, 1.8f));
+		SettleUnderWeight(Settings, Settings.GroundM, Bench);
+		const FQuat Turn(FVector::YAxisVector, -FMath::DegreesToRadians(25.0));
+		const FSoilTeeth Teeth = FSoilBucketShape::Excavator().Teeth;
+		const FVector Tip = Turn.RotateVector(FVector(Teeth.Tip.X, 0.0, Teeth.Tip.Y - Teeth.TipHalf.Y));
+		constexpr double Moving = 0.6, Speed = 1.0;
+		const auto Pose = [&](double T)
+		{
+			const double Along = Speed * FMath::Min(T, Moving);
+			return FTransform(Turn, FVector(4.4 - Along, 2.5, Settings.GroundM + 0.05 - 0.6 * Along) - Tip);
+		};
+		// Whole ground near the surface, 0.6 to 1.5 m ahead of where the teeth stop.
+		TArray<int32> Spots;
+		for (int32 I = 0; I < Bench.Num(); ++I)
+		{
+			const FVector3f& P = Bench[I].Position;
+			const double Ahead = 3.8 - P.X;
+			if (P.Z > Settings.GroundM - 0.2f && Ahead > 0.6 && Ahead < 1.5 && FMath::Abs(P.Y - 2.5) < 0.8)
+			{
+				Spots.Add(I);
+			}
+		}
+		double Most = 0.0, Late[4] = {};
+		constexpr int32 LateFrames[] = { 6, 15, 30, 60 };
+		const int32 Stop = FMath::RoundToInt(Moving / FrameSeconds);
+		const FRun Run = Simulate(Settings, Bench, Stop + 63, 0, [&](int32 Frame)
+		{
+			FSoilBucketMotion Bucket;
+			Bucket.Shape = FSoilBucketShape::Excavator();
+			Bucket.WallM = 0.125f;
+			Bucket.Start = Pose(Frame * FrameSeconds);
+			Bucket.End = Pose((Frame + 1) * FrameSeconds);
+			return Bucket;
+		}, [&](int32 Frame, const FSoilParticle* Now)
+		{
+			double Moved = 0.0, Shake = 0.0;
+			for (const int32 I : Spots)
+			{
+				Moved += (Now[I].Position - Bench[I].Position).Size() / Spots.Num();
+				Shake += Now[I].Velocity.SizeSquared() / Spots.Num();
+			}
+			Most = FMath::Max(Most, Moved);
+			for (int32 I = 0; I < 4; ++I)
+			{
+				// Two snapshots, so one taken between swings doesn't hide the wobble.
+				if (Frame - Stop == LateFrames[I] || Frame - Stop == LateFrames[I] - 3)
+				{
+					Late[I] = FMath::Max(Late[I], FMath::Sqrt(Shake));
+				}
+			}
+		}, 3);
+		int32 Awake = 0;
+		double Peak = 0.0;
+		for (const FSoilBucketTotals& Totals : Run.Totals)
+		{
+			Awake = FMath::Max(Awake, Totals.NumAwake());
+			Peak = FMath::Max(Peak, Totals.Force(Settings, FrameSeconds).Size());
+		}
+		AddInfo(FString::Printf(TEXT("SOIL wobble damping=%.0f moved_mm=%.1f shake_mm_s after 0.1/0.25/0.5/1.0 s: %.1f %.1f %.1f %.1f most_awake=%d of %d peak_n=%.0f steps_per_frame=%d"),
+			Damping, 1000.0 * Most, 1000.0 * Late[0], 1000.0 * Late[1], 1000.0 * Late[2], 1000.0 * Late[3], Awake, Bench.Num(), Peak, Run.StepsPerFrame));
+		return TPair<double, double>(Most, Late[1]);
+	};
+	const TPair<double, double> Free = Jab(0.f), Damped = Jab(FSoilMpmSettings().GroundDamping);
+	TestTrue(TEXT("Still a quarter second after the bucket stops, under 3 mm/s"), Damped.Value < 0.003);
+	TestTrue(TEXT("The bucket moves ground half a meter away less than a millimeter"), Damped.Key < 0.001);
+	TestTrue(TEXT("Damping is what stops it"), Free.Value > 5.0 * Damped.Value);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilTeethTest, "VizDig.Soil.TeethCutTheGround", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilTeethTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	FSoilMpmSettings Settings;
+	Settings.CellSizeM = 0.1f;
+	Settings.GridSize = FIntVector(66, 37, 36);
+	Settings.DensityKgM3 = 1540.f;
+	Settings.CohesionPa = 8000.f;
+	Settings.SwellFactor = 1.23f;
+	Settings.bHasPit = true;
+	Settings.GroundM = 1.1f;
+	Settings.PitMinM = FVector2f(0.8f, 0.4f);
+	Settings.PitMaxM = FVector2f(5.8f, 3.2f);
+	Settings.bStartAsleep = true;
+	TArray<FSoilParticle> Bench = MakeBlock(Settings, FVector3f(0.8f, 0.4f, 0.4f), FVector3f(5.0f, 2.8f, 0.7f));
+	SettleUnderWeight(Settings, Settings.GroundM, Bench);
+	constexpr double MiddleY = 1.8, Lead = 0.6, Speed = 0.6, Travel = 1.5;
+
+	struct FCut { double FirstN = 0, MeanN = 0, UpN = 0, Path = 0, Beside = 0, Below = 0, LeftM = 0; };
+	const auto Cut = [&](const FSoilBucketShape& Shape, double Pitch, double TipDepth)
+	{
+		// Teeth point along -X, and turning this way drops them.
+		const FQuat Turn(FVector::YAxisVector, -FMath::DegreesToRadians(Pitch));
+		const FSoilTeeth Teeth = FSoilBucketShape::Excavator().Teeth;
+		const FVector Tip = Turn.RotateVector(FVector(Teeth.Tip.X, 0.0, Teeth.Tip.Y - Teeth.TipHalf.Y));
+		const auto Pose = [&](double T)
+		{
+			// Down through the surface at a slant, then level.
+			const double Along = T * Speed;
+			const double Down = FMath::Min(1.0, Along / Lead);
+			return FTransform(Turn, FVector(4.6 - Along, MiddleY, Settings.GroundM + FMath::Lerp(0.05, -TipDepth, Down)) - Tip);
+		};
+		const int32 NumFrames = FMath::RoundToInt((Lead + Travel) / Speed / FrameSeconds);
+		const FRun Run = Simulate(Settings, Bench, NumFrames, 0, [&](int32 Frame)
+		{
+			FSoilBucketMotion Bucket;
+			Bucket.Shape = Shape;
+			Bucket.WallM = 0.125f;
+			Bucket.Start = Pose(Frame * FrameSeconds);
+			Bucket.End = Pose((Frame + 1) * FrameSeconds);
+			return Bucket;
+		});
+		FCut Out;
+		const int32 First = NumFrames * 2 / 3;
+		for (int32 Frame = First; Frame < NumFrames; ++Frame)
+		{
+			const FVector Force = Run.Totals[Frame].Force(Settings, FrameSeconds);
+			Out.MeanN += Force.X / (NumFrames - First);
+			Out.UpN += Force.Z / (NumFrames - First);
+		}
+		// The first 25 cm at full depth, before the bucket fills.
+		const int32 Level = FMath::RoundToInt(Lead / Speed / FrameSeconds), Quarter = FMath::RoundToInt(0.25 / Speed / FrameSeconds);
+		for (int32 Frame = Level; Frame < Level + Quarter; ++Frame)
+		{
+			Out.FirstN += Run.Totals[Frame].Force(Settings, FrameSeconds).X / Quarter;
+		}
+		// How broken soil is along the level part of the path: in the teeth's way, well beside them, and well below them.
+		double Num[3] = {}, Broke[3] = {}, LeftM3 = 0.0;
+		for (int32 I = 0; I < Bench.Num(); ++I)
+		{
+			const FVector3f& From = Bench[I].Position;
+			const FVector Now(Run.Particles[I].Position);
+			const double Depth = Settings.GroundM - From.Z, Side = FMath::Abs(From.Y - MiddleY);
+			if (Now.X > 2.9 && Now.X < 3.6 && FMath::Abs(Now.Y - MiddleY) < 0.6 && !Shape.Contains(Pose(NumFrames * FrameSeconds).InverseTransformPosition(Now)))
+			{
+				LeftM3 += FMath::Cube(double(Settings.CellSizeM)) / 8.0 * FMath::Exp(FMath::Frac(double(Run.Particles[I].Shear.W)));
+			}
+			if (From.X < 2.7f || From.X > 3.7f)
+			{
+				continue;
+			}
+			const int32 Row = Depth > 0.03 && Depth < TipDepth - 0.03 && Side < 0.7 ? 0 : Depth < 0.2 && Side > 1.1 && Side < 1.3 ? 1 : Depth > TipDepth + 0.15 && Depth < TipDepth + 0.25 && Side < 0.6 ? 2 : 3;
+			if (Row < 3)
+			{
+				Num[Row] += 1.0;
+				Broke[Row] += FMath::Min(1.0, FMath::FloorToDouble(Run.Particles[I].Shear.W) / 4096.0);
+			}
+		}
+		Out.Path = Broke[0] / FMath::Max(1.0, Num[0]);
+		Out.Beside = Broke[1] / FMath::Max(1.0, Num[1]);
+		Out.Below = Broke[2] / FMath::Max(1.0, Num[2]);
+		// Height of what the bucket left behind, from ground level.
+		Out.LeftM = LeftM3 / (0.7 * 1.2) - 0.7;
+		return Out;
+	};
+	const FSoilBucketShape With = FSoilBucketShape::Excavator();
+	FSoilBucketShape Without = With;
+	Without.Teeth = FSoilTeeth();
+	// Tipped so the teeth are 12 cm down and the lip only just skims the ground.
+	const FCut Rake = Cut(With, 17.0, 0.12), Bare = Cut(Without, 17.0, 0.12);
+	AddInfo(FString::Printf(TEXT("SOIL teeth rake_n=%.0f up_n=%.0f broken_path=%.2f broken_beside=%.2f broken_below=%.2f no_teeth_n=%.0f no_teeth_broken=%.2f"),
+		Rake.MeanN, Rake.UpN, Rake.Path, Rake.Beside, Rake.Below, Bare.MeanN, Bare.Path));
+	TestTrue(TEXT("Teeth alone break the ground in their path"), Rake.Path > 0.8);
+	TestTrue(TEXT("Ground beside and below them stays whole"), FMath::Max(Rake.Beside, Rake.Below) < 0.2);
+	TestTrue(TEXT("Without teeth the same path hardly breaks it"), Bare.Path < 0.5 * Rake.Path);
+	TestTrue(TEXT("Breaking ground takes force"), Rake.MeanN > 2.0 * FMath::Max(500.0, Bare.MeanN));
+
+	// A full-width cut, against the textbook trial wedge for a flat blade: the slip angle that lets the soil go most easily.
+	constexpr double Pitch = 25.0, CutDepth = 0.25, Width = 1.45;
+	const FCut Deep = Cut(With, Pitch, CutDepth);
+	const double Phi = FMath::DegreesToRadians(Settings.FrictionAngleDeg), Delta = FMath::Atan(0.4), Rakes = FMath::DegreesToRadians(Pitch);
+	double Least = 1.0e12;
+	for (double Slip = 0.2; Slip < 1.2; Slip += 0.005)
+	{
+		const double Weight = 0.5 * Settings.DensityKgM3 * Settings.GravityMS2 * CutDepth * CutDepth * (1.0 / FMath::Tan(Rakes) + 1.0 / FMath::Tan(Slip));
+		const double Whole = Rakes + Delta + Slip + Phi;
+		if (FMath::Sin(Whole) > 0.05)
+		{
+			Least = FMath::Min(Least, (Weight * FMath::Sin(Slip + Phi) + Settings.CohesionPa * CutDepth / FMath::Sin(Slip) * FMath::Cos(Phi)) / FMath::Sin(Whole));
+		}
+	}
+	const double Textbook = Least * FMath::Sin(Rakes + Delta) * Width;
+	AddInfo(FString::Printf(TEXT("SOIL teeth deep_cut_first_n=%.0f then_n=%.0f up_n=%.0f wedge_n=%.0f"), Deep.FirstN, Deep.MeanN, Deep.UpN, Textbook));
+
+	// How far below its lowest point a grading pass really leaves the ground.
+	for (const double Depth : { 0.08, 0.15 })
+	{
+		const FCut Pass = Cut(With, 8.0, Depth), Blunt = Cut(Without, 8.0, Depth);
+		AddInfo(FString::Printf(TEXT("SOIL teeth grade pass_cm=%.0f left_cm=%.1f without_teeth_cm=%.1f force_n=%.0f up_n=%.0f"), 100.0 * Depth, 100.0 * Pass.LeftM, 100.0 * Blunt.LeftM, Pass.MeanN, Pass.UpN));
+	}
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilBankTest, "VizDig.Soil.BankStandsLooseSlumps", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)

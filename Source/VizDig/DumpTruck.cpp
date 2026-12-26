@@ -317,6 +317,12 @@ double ADumpTruck::GetLoadKg() const
 	return Pit.IsValid() ? Pit->Soil->GetLoad().ContainerKg : 0.0;
 }
 
+bool ADumpTruck::IsFull(double NextKg) const
+{
+	static const double LevelM3 = BedShape().VolumeM3;
+	return Pit.IsValid() && GetLoadKg() + NextKg > FMath::Min(1000.0 * RatedTonnes, LevelM3 * Pit->Soil->GetLooseDensity());
+}
+
 double ADumpTruck::Overrun(const FVector& WorldPoint) const
 {
 	// Solid parts the arm must stay out of, in the model's space before scaling.

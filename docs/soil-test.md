@@ -80,8 +80,7 @@ Limits:
 
 - Cells are 10 cm, coarser than the 8 cm target, to keep the frame rate up with the larger bucket and pit.
 - Soil only exists inside a 10 x 16 m area up to 6 m high. The arm stops the bucket at its edges.
-- The teeth, stick and tracks pass through soil. Only the bucket shell pushes it.
-- The solver's bucket walls are 12.5 cm thick, about twice the visible steel.
+- The stick and tracks pass through soil. (The bucket's teeth and real wall thickness came later, see below.)
 - Payload counts soil inside the bucket up to the level of its rim, not the heap above.
 
 An earlier count missed soil touching the steel, about 370 kg here. The box bucket's figures above were taken before that fix.
@@ -252,6 +251,36 @@ Machine speeds and dirt now follow published figures. See [machine.md](machine.m
 - Its work cycle is about 30 s. It takes thin layers, so the bucket is about a third full on average.
 - When a bucket is nearly empty, the cycle timer misses the dump, and counts the next wait for the truck as digging. It happened once in that job.
 - Nobody has used a real controller on it yet.
+
+## Teeth, still ground and a truck that holds its load (2026-12-26)
+
+| Check | Result |
+|---|---|
+| Raking the ground with only the teeth | 3.5 kN, against 0.15 kN without teeth. Breaks the ground in their path, not beside or below |
+| Full-depth cut | 7.6 kN at first, then 9.8 kN on average. The textbook wedge formula gives 5.0 kN, and leaves out filling the bucket and drag |
+| Full bucket held 10 s, tipped 43 and 57 degrees | Loses nothing |
+| Ground shaking 0.25 s after the bucket stops | 0.6 mm/s, against 47 mm/s before |
+| Overfilled truck bed, 25 s, driven 3 m partway | 14.5 t stays. The load's middle height goes from 0.59 to 0.59 m |
+| Scripted job, 14 buckets, 639 s, truck never full | 3.3 cm RMS, 73% within ±3 cm, 0.15 m³ over-dug, 8.5 t moved, score 79 |
+| Buckets on that job | 1.05 t on average, 1.94 t at most |
+| Frame rate over that job, in 5-second averages | 71 fps typical, 48 fps lowest (was 86 and 57) |
+
+### Ground that shook like jello, found and fixed
+
+Undug soil is elastic and had nothing to stop it ringing. Motion in soil that is nearly at rest now dies out in a few hundredths of a second. Soil that is really falling or sliding is untouched.
+
+### A truck that dribbled forever, found and fixed
+
+Once the bed held about 6 t, dirt crept off the tail at about 20 kg/s and never stopped. The bed's walls are 12.5 cm thick in the solver, and grid points in their outer half only stopped soil coming from outside. Soil inside pressed into the wall there, and moving those grains back out packed the load tighter without its strain noticing. The over-packing correction then pushed it apart again, forever. Those points now hold both sides.
+
+A first fix only told the correction to ignore soil at rest. Nothing spilled in a 25 s test, but over minutes the load crushed to a third of its height, and in the game 5 t burst out at once. The test now checks how high and how tightly the load is packed, not just how much is left.
+
+Limits:
+
+- Cells are 10 cm, so teeth don't leave separate grooves.
+- The forces are checked against a formula, not a real machine.
+- Clods are drawn a few centimeters in from steel walls, so they don't show through. This changes only the picture.
+- The script misses the 80% goal. Most of the miss is at the far edge and the near corner of the dig.
 
 ## Still to test
 

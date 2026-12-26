@@ -131,6 +131,13 @@ bool FCycleTimerTest::RunTest(const FString&)
 	Run(1.0, 900, false, false, false);
 	Timer.Finish();
 	TestEqual(TEXT("Load never dumped"), Timer.GetFinished().Num(), 0);
+
+	// Came up too light to count, then the truck was away.
+	Timer.Reset();
+	Run(2.0, 100, true, false, false);
+	Run(5.0, 100, false, false, true);
+	TestNearlyEqual(TEXT("Waiting with a light bucket is not digging"), Timer.GetCurrent().Seconds[int32(ECyclePhase::Dig)], 2.0, 0.03);
+	TestNearlyEqual(TEXT("It is waiting"), Timer.GetCurrent().Seconds[int32(ECyclePhase::Wait)], 5.0, 0.03);
 	return true;
 }
 

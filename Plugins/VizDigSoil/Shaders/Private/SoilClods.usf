@@ -30,6 +30,13 @@ RWBuffer<uint> OutColors;
 // From each vertex to where it was last frame, in centimeters: two texture coordinates of two half floats. The material reads it.
 RWBuffer<uint> OutMotion;
 
+// The insides of the steel containers, in the solver's frame and in meters. Match the solver's limits.
+#define MAX_SHELLS 2
+#define MAX_SHELL_PLANES 16
+uint NumShells;
+float4 ShellPlanes[MAX_SHELLS * MAX_SHELL_PLANES];
+uint4 ShellCounts[MAX_SHELLS]; // number of walls, number of planes
+
 uint Hash(uint X)
 {
 	X ^= X >> 16; X *= 0x7feb352du;
@@ -49,6 +56,33 @@ uint PackSigned(float4 V)
 	return B.x | (B.y << 8) | (B.z << 16) | (B.w << 24);
 }
 
+// A clod is much bigger than the point that stands for its soil. Move one that lies in a container in from the walls,
+// so it doesn't show through the steel. Centimeters.
+float3 KeepInside(float3 PositionM, float3 Center, float Radius)
+{
+	for (uint S = 0; S < NumShells; ++S)
+	{
+		const uint First = S * MAX_SHELL_PLANES;
+		bool bInside = true;
+		for (uint I = 0; I < ShellCounts[S].y; ++I)
+		{
+			const float4 Plane = ShellPlanes[First + I];
+			// Soil resting on the steel sits exactly on the boundary, and a heap stands a little above the rim.
+			bInside = bInside && dot(PositionM, Plane.xyz) - Plane.w <= (I < ShellCounts[S].x ? 0.01 : 0.3);
+		}
+		if (bInside)
+		{
+			// Twice, because moving in from one wall can move it toward its neighbor.
+			for (uint J = 0; J < 2 * ShellCounts[S].x; ++J)
+			{
+				const float4 Plane = ShellPlanes[First + J % ShellCounts[S].x];
+				Center -= max(dot(Center, Plane.xyz) - 100.0 * Plane.w + Radius, 0.0) * Plane.xyz;
+			}
+		}
+	}
+	return Center;
+}
+
 void BuildClod(FSoilParticle P, uint Slot, uint Seed)
 {
 
@@ -59,6 +93,8 @@ void BuildClod(FSoilParticle P, uint Slot, uint Seed)
 	const float Roll = Random(Seed);
 	const float Size = SpacingCm * lerp(0.28, 0.75, Roll * Roll * Roll);
 	const float3 Offset = SpacingCm * 0.55 * (2.0 * float3(Random(Seed), Random(Seed), Random(Seed)) - 1.0);
+
+	const float3 Center = OriginCm + KeepInside(P.Position, P.Position * 100.0 + Offset, 1.3 * Size);
 
 	const float Shade = lerp(0.8, 1.15, Random(Seed));
 	const float3 Tint = lerp(float3(0.44, 0.35, 0.27), float3(0.29, 0.20, 0.14), saturate(P.Pad)) * Shade;
@@ -73,7 +109,7 @@ void BuildClod(FSoilParticle P, uint Slot, uint Seed)
 		float3 D = 0;
 		D[V >> 1] = (V & 1) ? 1.0 : -1.0;
 		D += 2.0 * cross(Q.xyz, cross(Q.xyz, D) + Q.w * D);
-		const float3 Corner = OriginCm + P.Position * 100.0 + Offset + D * Size * lerp(0.7, 1.3, Random(Seed));
+		const float3 Corner = Center + D * Size * lerp(0.7, 1.3, Random(Seed));
 		const uint Index = Slot * 6 + V;
 		OutPositions[Index * 3 + 0] = Corner.x;
 		OutPositions[Index * 3 + 1] = Corner.y;

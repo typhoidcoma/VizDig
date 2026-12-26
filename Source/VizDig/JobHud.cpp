@@ -36,9 +36,14 @@ namespace
 	const FLinearColor Graphite = Hex(TEXT("272A2D"));
 	const FLinearColor Bone = Hex(TEXT("E8E5DC"));
 	const FLinearColor NasaOrange = Hex(TEXT("FC6328"));
-	const FLinearColor ElectricBlue = Hex(TEXT("438BFF"));
+	const FLinearColor UtilityRed = Hex(TEXT("D74949"));
 	const FLinearColor SignalYellow = Hex(TEXT("EBC34C"));
 	const FLinearColor Steel = Hex(TEXT("858E96"));
+
+	/** Grade reads as a traffic light: yellow is still to cut, green is on grade, red is too deep. Green is only used for that, and isn't in the palette. */
+	const FLinearColor GoodGreen = Hex(TEXT("3DB66B"));
+	const FLinearColor MuchToCut = Hex(TEXT("B98A1F"));
+	const FLinearColor DeepRed = Hex(TEXT("A32A2A"));
 
 	const FLinearColor Line = Hex(TEXT("858E96"), 0.3f);
 	/** The phases come in order, so they are steps from Bone down through Steel. The accent marks the live one. */
@@ -205,7 +210,9 @@ static double TickEvery(double Span)
 FLinearColor UJobHud::GradeColor(double ErrorCm, double ToleranceCm)
 {
 	const double Off = FMath::Abs(ErrorCm) - ToleranceCm;
-	return Off <= 0.0 ? Bone : FMath::Lerp(Bone, ErrorCm > 0.0 ? NasaOrange : ElectricBlue, float(0.45 + 0.55 * FMath::Min(Off / 25.0, 1.0)));
+	// Darker is further off. M_GradeOverlay uses the same rule on the ground.
+	const float Far = float(FMath::Clamp(Off / 25.0, 0.0, 1.0));
+	return Off <= 0.0 ? GoodGreen : ErrorCm > 0.0 ? FMath::Lerp(SignalYellow, MuchToCut, Far) : FMath::Lerp(UtilityRed, DeepRed, Far);
 }
 
 static TAutoConsoleVariable<float> CVarShots(TEXT("VizDig.Hud.Shots"), 0.f, TEXT("Save a screenshot with the display on it every so many seconds, to Saved/Shots."));
@@ -364,8 +371,8 @@ void UJobHud::PaintGrade(FHudPainter& P) const
 		P.Label(Name, A + FVector2f(X + 17, 194));
 		P.Value(Number(M3, 2), TEXT("m\u00B3"), A + FVector2f(X, 214), 19.f, Bone);
 	};
-	Volume(Pad, NasaOrange, TEXT("Cut left"), Now.CutM3);
-	Volume(W * 0.5f + 10, ElectricBlue, TEXT("Over-dug"), Now.FillM3);
+	Volume(Pad, SignalYellow, TEXT("Cut left"), Now.CutM3);
+	Volume(W * 0.5f + 10, UtilityRed, TEXT("Too deep"), Now.FillM3);
 }
 
 void UJobHud::PaintLoad(FHudPainter& P) const
@@ -445,7 +452,7 @@ void UJobHud::PaintMapKey(FHudPainter& P, const FVector2f& At, float Width) cons
 	{
 		P.Box(At + FVector2f(I * Each, 0), FVector2f(Each + 0.5f, 8), GradeColor(FMath::Lerp(-Range, Range, double(I) / (Steps - 1)), Job->Tolerance));
 	}
-	P.Label(TEXT("30 cm over-dug"), At + FVector2f(0, 12));
+	P.Label(TEXT("30 cm too deep"), At + FVector2f(0, 12));
 	P.Label(TEXT("On grade"), At + FVector2f(0.5f * Width, 12), EAlign::Center);
 	P.Label(TEXT("30 cm to cut"), At + FVector2f(Width, 12), EAlign::Right);
 }
@@ -478,14 +485,14 @@ void UJobHud::PaintDepthGauge(FHudPainter& P) const
 	const bool bOnGrade = FMath::Abs(Now.BucketCm) <= Job->Tolerance;
 	const TCHAR* Word = !bOver ? TEXT("Not over the target") : bOnGrade ? TEXT("On grade") : Now.BucketCm > 0.0 ? TEXT("Above grade") : TEXT("Too deep");
 	P.Value(bOver ? Number(FMath::Abs(Now.BucketCm), 0) : FString(TEXT("\u2013")), TEXT("cm"), A + FVector2f(Pad, 46), 34.f, bOver ? Bone : Steel);
-	P.Label(Word, A + FVector2f(Pad, 100), EAlign::Left, bOver && !bOnGrade && Now.BucketCm < 0.0 ? SignalYellow : Steel);
+	P.Label(Word, A + FVector2f(Pad, 100), EAlign::Left, !bOver ? Steel : bOnGrade ? GoodGreen : Now.BucketCm < 0.0 ? UtilityRed : Steel);
 	P.Label(TEXT("Score"), A + FVector2f(Pad, 138));
 	P.Value(Number(Now.Score, 0), TEXT("/ 100"), A + FVector2f(Pad, 153), 19.f, Bone);
 
 	// A ruler with grade in the middle and the bucket as a pointer.
 	const FVector2f G = A + FVector2f(W - Pad - 150.f, 52);
 	const float Middle = G.Y + 0.5f * Tall, PerCm = 0.5f * Tall / Range;
-	P.Box(FVector2f(G.X, Middle - float(Job->Tolerance) * PerCm), FVector2f(110, 2.f * float(Job->Tolerance) * PerCm), Bone.CopyWithNewOpacity(0.35f));
+	P.Box(FVector2f(G.X, Middle - float(Job->Tolerance) * PerCm), FVector2f(110, 2.f * float(Job->Tolerance) * PerCm), GoodGreen.CopyWithNewOpacity(0.45f));
 	for (int32 Cm = -int32(Range); Cm <= int32(Range); Cm += 10)
 	{
 		P.Box(FVector2f(G.X, Middle - Cm * PerCm), FVector2f(Cm % 20 == 0 ? 16 : 9, 1), Steel);
@@ -498,7 +505,7 @@ void UJobHud::PaintDepthGauge(FHudPainter& P) const
 	{
 		const float Y = Middle - FMath::Clamp(float(Now.BucketCm), -Range, Range) * PerCm;
 		P.Layer += 2;
-		P.Box(FVector2f(G.X + 20, Y - 2), FVector2f(90, 4), bOnGrade ? Bone : Now.BucketCm > 0.0 ? P.Accent : SignalYellow);
+		P.Box(FVector2f(G.X + 20, Y - 2), FVector2f(90, 4), bOnGrade ? GoodGreen : Now.BucketCm > 0.0 ? SignalYellow : UtilityRed);
 		P.Layer -= 2;
 	}
 }
@@ -660,7 +667,7 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 		case ECyclePhase::Dump: Status = TEXT("Dumping into the truck"); break;
 		case ECyclePhase::Return: Status = TEXT("Returning to the pit"); break;
 		default:
-			Status = TEXT("Waiting for the truck to come back");
+			Status = AExcavator::IsShortDemo() ? TEXT("Short demo: the truck leaves after 2 buckets") : TEXT("Waiting for the truck to come back");
 			Dot = SignalYellow;
 			break;
 		}
@@ -725,7 +732,7 @@ void UJobHud::PaintDepths(FHudPainter& P) const
 		int32 ViewX = 1, ViewY = 1;
 		Player->GetViewportSize(ViewX, ViewY);
 		const FVector2f Spot(float(Screen.X / ViewX) * P.Width, float(Screen.Y / ViewY) * P.Height);
-		const FString Text = FMath::Abs(Error) <= Job->Tolerance ? FString(TEXT("On grade")) : FString::Printf(TEXT("%s %.0f cm"), Error > 0.0 ? TEXT("Cut") : TEXT("Fill"), FMath::Abs(Error));
+		const FString Text = FMath::Abs(Error) <= Job->Tolerance ? FString(TEXT("On grade")) : FString::Printf(TEXT("%s %.0f cm"), Error > 0.0 ? TEXT("Cut") : TEXT("Too deep"), FMath::Abs(Error));
 		const FSlateFontInfo Font = P.Words(12.f, true);
 		const float W = P.Measure(Text, Font).X + 32.f;
 		const FVector2f Tag = Spot + FVector2f(-0.5f * W, -46.f);
@@ -777,7 +784,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	};
 	Tile(0, TEXT("RMS grade error"), Number(Grade.RmsCm, 1), TEXT("cm"), FString::Printf(TEXT("from %.1f cm"), Job->GetStartRmsCm()));
 	Tile(1, TEXT("In tolerance"), Number(100.0 * Grade.InTolerance, 0), TEXT("%"), FString::Printf(TEXT("goal %.0f%% within \u00B1%.0f cm"), Job->Goal, Job->Tolerance));
-	Tile(2, TEXT("Over-dug"), Number(Grade.FillM3, 2), TEXT("m\u00B3"), FString::Printf(TEXT("%.2f m\u00B3 left to cut"), Grade.CutM3));
+	Tile(2, TEXT("Dug too deep"), Number(Grade.FillM3, 2), TEXT("m\u00B3"), FString::Printf(TEXT("%.2f m\u00B3 left to cut"), Grade.CutM3));
 	Tile(3, TEXT("Moved"), Tonnes(Job->GetMovedKg()), TEXT("t"), FString::Printf(TEXT("%.0f t/h"), Job->GetTonnesPerHour()));
 	Tile(4, TEXT("Average work cycle"), Number(Average.Working(), 1), TEXT("s"), FString::Printf(TEXT("%.0f%% bucket fill"), 100.0 * Job->FillFactor(Average.LoadKg)));
 	P.Box(A + FVector2f(Edge, 244), FVector2f(W - 2.f * Edge, 1), Line);

@@ -2,6 +2,24 @@
 
 #include "CoreMinimal.h"
 
+/**
+ * A row of identical teeth pointing along -X from the lip. Each is a block from Base to Shoulder that tapers to its tip.
+ * Meters, in the container's frame. X and Z are of the middle of a tooth.
+ */
+struct FSoilTeeth
+{
+	/** Matches the ToothY array in SoilMpm.usf. */
+	static constexpr int32 MaxTeeth = 8;
+	/** Middle of each tooth. */
+	TArray<float, TInlineAllocator<MaxTeeth>> Y;
+	float BaseX = 0.f;
+	FVector2f Shoulder = FVector2f::ZeroVector;
+	FVector2f Tip = FVector2f::ZeroVector;
+	/** Half of the width (X) and thickness (Y). */
+	FVector2f ShoulderHalf = FVector2f::ZeroVector;
+	FVector2f TipHalf = FVector2f::ZeroVector;
+};
+
 /** The inside of a steel container such as a bucket: a convex space bounded by planes. Meters, in the container's own frame. */
 struct VIZDIGSOIL_API FSoilBucketShape
 {
@@ -16,6 +34,12 @@ struct VIZDIGSOIL_API FSoilBucketShape
 	/** Longest distance from the origin to a corner of the space. */
 	float Radius = 0.f;
 	double VolumeM3 = 0.0;
+	FSoilTeeth Teeth;
+	/** Real thickness of the walls. Zero leaves it to the solver, which likes walls thicker than a cell. */
+	float SteelM = 0.f;
+	/** The steel thins to EdgeM at the mouth, over EdgeTaperM. No taper leaves the edge as thick as the walls. */
+	float EdgeM = 0.f;
+	float EdgeTaperM = 0.f;
 
 	/** Includes soil touching the steel, within Tolerance. */
 	bool Contains(const FVector& P, double Tolerance = 0.005) const;

@@ -28,6 +28,7 @@ float CellSize;
 float DeltaTime;
 float Mu;
 float Lambda;
+float GroundDamping;
 float Density;
 float FrictionAlpha;
 float CohesionStrain; // volume strain at which undisturbed soil tears
@@ -47,14 +48,21 @@ float4 PitRect;
 #define MAX_SHELL_PLANES 16
 uint NumShells;
 float4 ShellPlanes[MAX_SHELLS * MAX_SHELL_PLANES];
-float4 ShellSize[MAX_SHELLS]; // radius, wall thickness, friction, unused
-float4 ShellCounts[MAX_SHELLS]; // number of walls, number of planes
+float4 ShellSize[MAX_SHELLS]; // radius, wall thickness, friction, thickness at the mouth
+float4 ShellCounts[MAX_SHELLS]; // number of walls, number of planes, distance from the mouth where walls are full thickness, 1 if even those are thinner than a cell
 float4 ShellCenter[MAX_SHELLS];
 float4 ShellAxisX[MAX_SHELLS];
 float4 ShellAxisY[MAX_SHELLS];
 float4 ShellAxisZ[MAX_SHELLS];
 float4 ShellVelocity[MAX_SHELLS];
 float4 ShellSpin[MAX_SHELLS];
+
+// Teeth on the first shell, pointing along its -X. Each is a block that tapers from its shoulder to its tip.
+uint NumTeeth;
+float4 ToothLine; // shoulder X and Z, tip X and Z
+float4 ToothHalf; // half width and thickness at the shoulder, then at the tip
+float ToothBaseX;
+float4 ToothY[2];
 
 RWStructuredBuffer<FSoilParticle> Particles;
 StructuredBuffer<FSoilParticle> ParticlesIn;
@@ -133,10 +141,14 @@ float MouthDistance(uint S, float3 P, out float3 Normal)
 }
 
 // Distance to a shell's walls, negative inside the steel. Normal points toward the nearest free side.
-float ShellDistance(uint S, float3 Position, out float3 Normal)
+// Thin is 1 at the mouth's edge, where steel is a small part of a cell, and 0 where walls are full thickness.
+// Outer is true where the outside face is the nearest.
+float ShellDistance(uint S, float3 Position, out float3 Normal, out float Thin, out bool bOuter)
 {
+	bOuter = false;
 	Normal = float3(0, 0, 1);
-	const float Wall = ShellSize[S].y;
+	Thin = 0.0;
+	float Wall = ShellSize[S].y;
 	const float Away = length(Position - ShellCenter[S].xyz) - ShellSize[S].x - 2.0 * Wall;
 	if (Away > 0.0)
 	{
@@ -147,7 +159,13 @@ float ShellDistance(uint S, float3 Position, out float3 Normal)
 	const float Cavity = CavityDistance(S, P, N);
 	float3 MouthNormal;
 	const float Mouth = MouthDistance(S, P, MouthNormal);
+	if (ShellCounts[S].z > 0.0)
+	{
+		Thin = 1.0 - saturate(-Mouth / ShellCounts[S].z);
+		Wall = lerp(Wall, ShellSize[S].w, Thin);
+	}
 	float Outer = Cavity - Wall;
+	bOuter = Outer > -Cavity && Outer >= Mouth;
 	if (Mouth > Outer)
 	{
 		Outer = Mouth;
@@ -162,6 +180,56 @@ float ShellDistance(uint S, float3 Position, out float3 Normal)
 	}
 	Normal = N.x * ShellAxisX[S].xyz + N.y * ShellAxisY[S].xyz + N.z * ShellAxisZ[S].xyz;
 	return max(Outer, -Cavity);
+}
+
+// Distance to the nearest tooth, negative inside it.
+float ToothDistance(float3 Position, out float3 Normal)
+{
+	const float3 P = ToShell(0, Position);
+	Normal = float3(0, 0, 1);
+	const float Ahead = ToothLine.z - P.x, Behind = P.x - ToothBaseX;
+	if (max(Ahead, Behind) > 2.0 * CellSize)
+	{
+		return 1e6;
+	}
+	float Side = 1e6;
+	for (uint I = 0; I < NumTeeth; ++I)
+	{
+		const float D = P.y - ToothY[I >> 2][I & 3];
+		Side = abs(D) < abs(Side) ? D : Side;
+	}
+	const float Length = ToothLine.x - ToothLine.z;
+	const float Along = saturate((ToothLine.x - P.x) / Length);
+	const float2 Half = lerp(ToothHalf.xy, ToothHalf.zw, Along);
+	const float Up = P.z - lerp(ToothLine.y, ToothLine.w, Along);
+	// The sides close in toward the tip, so they push soil forward too.
+	const float2 Slope = Along > 0.0 ? (ToothHalf.xy - ToothHalf.zw) / Length : 0.0;
+	const float2 Scale = 1.0 / sqrt(1.0 + Slope * Slope);
+	const float2 D = (abs(float2(Side, Up)) - Half) * Scale;
+	float3 N;
+	float Distance;
+	if (D.x > D.y)
+	{
+		Distance = D.x;
+		N = float3(-Slope.x, Side < 0.0 ? -1.0 : 1.0, 0.0) * Scale.x;
+	}
+	else
+	{
+		Distance = D.y;
+		N = float3(-Slope.y, 0.0, Up < 0.0 ? -1.0 : 1.0) * Scale.y;
+	}
+	if (Ahead > Distance)
+	{
+		Distance = Ahead;
+		N = float3(-1, 0, 0);
+	}
+	if (Behind > Distance)
+	{
+		// The lip is behind it.
+		return 1e6;
+	}
+	Normal = N.x * ShellAxisX[0].xyz + N.y * ShellAxisY[0].xyz + N.z * ShellAxisZ[0].xyz;
+	return Distance;
 }
 
 // Open share of the space a particle samples near the cavity walls: one factor for each of the nearest walls,
@@ -338,6 +406,12 @@ void WakeBlocksCS(int3 Id : SV_DispatchThreadID)
 		// From the middle of a block to its corner, and a cell to spare.
 		float3 Unused;
 		bWake = PlanesDistance(S, ToShell(S, Middle), 0, uint(ShellCounts[S].y), Unused) < ShellSize[S].y + 4.5 * CellSize;
+	}
+	if (NumTeeth > 0)
+	{
+		const float3 L = ToShell(0, Middle);
+		const float3 Off = max(float3(max(ToothLine.z - L.x, L.x - ToothBaseX), abs(L.y) - ShellSize[0].x, abs(L.z - ToothLine.y) - ToothHalf.y), 0.0);
+		bWake = bWake || length(Off) < 4.5 * CellSize;
 	}
 	const uint Left = BlockWake[Block];
 	BlockWake[Block] = bWake ? WakeMs : Left - min(Left, FrameMs);
@@ -549,9 +623,35 @@ void UpdateGridCS(uint3 Group : SV_GroupID, uint3 Local : SV_GroupThreadID)
 		{
 			float3 Normal;
 			const float3 Position = float3(N) * CellSize;
-			if (ShellDistance(S, Position, Normal) < 0.0)
+			float Thin;
+			// Steel thinner than a cell can slip between nodes, so a node there is held by how much of its cell the steel fills.
+			bool bOuter;
+			const float Distance = ShellDistance(S, Position, Normal, Thin, bOuter);
+			// Walls a little thinner than a cell reach just far enough to always have a node.
+			const bool bNarrow = ShellCounts[S].w > 0.0;
+			const float Solid = bNarrow ? saturate(1.0 - 4.0 * Distance / CellSize) : Distance < 0.0 ? 1.0 : 0.0;
+			const float Held = lerp(Solid, saturate(0.5 - Distance / CellSize), Thin);
+			if (Held > 0.0)
 			{
-				V = CollideWithShell(S, Position, V, float(Sum.w) / FixedScale, Normal);
+				const float Mass = Held * float(Sum.w) / FixedScale;
+				float3 Stopped = CollideWithShell(S, Position, V, Mass, Normal);
+				if (Distance < 0.0 && (bNarrow || bOuter))
+				{
+					// Soil inside still feels a node nearer the outside face, so hold it on that side too. Otherwise it presses into the
+					// wall there, and moving those grains back out packs a load tighter and tighter without its strain noticing.
+					Stopped = CollideWithShell(S, Position, Stopped, Mass, -Normal);
+				}
+				V = lerp(V, Stopped, Held);
+			}
+		}
+		if (NumTeeth > 0)
+		{
+			float3 Normal;
+			const float3 Position = float3(N) * CellSize;
+			const float Held = saturate(0.5 - ToothDistance(Position, Normal) / CellSize);
+			if (Held > 0.0)
+			{
+				V = lerp(V, CollideWithShell(0, Position, V, Held * float(Sum.w) / FixedScale, Normal), Held);
 			}
 		}
 
@@ -666,11 +766,16 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 	float FreeSpace = 1.0;
 	// Slowest speed relative to a wall that is close enough to affect the packing estimate.
 	float Sliding = 1e6;
+	// How fast the steel under it moves, for soil in a shell.
+	float3 Carrier = 0;
+	bool bCarried = false;
 	for (uint S = 0; S < NumShells; ++S)
 	{
 		// The grid is too coarse to stop every grain at a thin wall, so finish the job per particle.
 		float3 Normal;
-		const float Distance = ShellDistance(S, P.Position, Normal);
+		float Thin;
+		bool bOuter;
+		const float Distance = ShellDistance(S, P.Position, Normal, Thin, bOuter);
 		if (Distance < 0.0)
 		{
 			P.Velocity = CollideWithShell(S, P.Position, P.Velocity, 1.0, Normal);
@@ -691,6 +796,8 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 				{
 					FreeSpace *= CavityFreeSpace(S, L, Reach);
 					InterlockedAdd(ShellLoad[S * 8 + 6], 1);
+					Carrier = ShellVelocity[S].xyz + cross(ShellSpin[S].xyz, R);
+					bCarried = true;
 				}
 			}
 			else
@@ -701,6 +808,16 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 			{
 				Sliding = min(Sliding, length(P.Velocity - ShellVelocity[S].xyz - cross(ShellSpin[S].xyz, R)));
 			}
+		}
+	}
+	if (NumTeeth > 0)
+	{
+		float3 Normal;
+		const float Distance = ToothDistance(P.Position, Normal);
+		if (Distance < 0.0)
+		{
+			P.Velocity = CollideWithShell(0, P.Position, P.Velocity, 1.0, Normal);
+			P.Position -= Distance * Normal;
 		}
 	}
 	if (HasPit != 0)
@@ -769,7 +886,13 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 
 	const float3x3 NewB = FromPrincipal(exp(2.0 * Strain), Axes);
 	const float3x3 Stress = FromPrincipal(2.0 * Mu * Strain + Lambda * (Strain.x + Strain.y + Strain.z), Axes);
-	const float3x3 A = C - (DeltaTime * InvD / Density) * Stress;
+	// Shaking dies out in soil that is nearly at rest, against the ground or the steel that carries it. Loose soil has to be
+	// slower for that than ground nobody has dug, so it still falls and slides freely.
+	const float Speed = length(P.Velocity - Carrier);
+	const float Calm = lerp(1.0 - smoothstep(0.05, 0.15, Speed), 1.0 - smoothstep(0.2, 0.5, Speed), Bond);
+	const float Keep = exp(-GroundDamping * DeltaTime * Calm);
+	P.Velocity = Carrier + Keep * (P.Velocity - Carrier);
+	const float3x3 A = (bCarried ? 1.0 : Keep) * C - (DeltaTime * InvD / Density) * Stress;
 	P.Affine0 = float4(A[0], NewB[0][0]);
 	P.Affine1 = float4(A[1], NewB[1][1]);
 	P.Affine2 = float4(A[2], NewB[2][2]);
