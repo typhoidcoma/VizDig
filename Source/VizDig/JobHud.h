@@ -61,6 +61,9 @@ private:
 		double TonnesPerHour = 0.0;
 		double Fps = 0.0;
 		double GpuMs = 0.0;
+		double Score = 0.0;
+		double BucketCm = 0.0;
+		bool bBucketOver = false;
 	};
 
 	void UpdateMap();
@@ -69,6 +72,8 @@ private:
 	void PaintMapPanel(FHudPainter& P) const;
 	void PaintMap(FHudPainter& P, const FVector2f& At, float Width) const;
 	void PaintMapKey(FHudPainter& P, const FVector2f& At, float Width) const;
+	void PaintDepthGauge(FHudPainter& P) const;
+	void PaintCompare(FHudPainter& P, const FVector2f& At, float Width) const;
 	void PaintCycle(FHudPainter& P) const;
 	void PaintStatus(FHudPainter& P) const;
 	void PaintDepths(FHudPainter& P) const;

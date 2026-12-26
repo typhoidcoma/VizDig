@@ -34,5 +34,21 @@ struct FGradeResult
 	double FillM3 = 0.0;
 };
 
+/** Points for a job, out of 100. */
+struct FJobScore
+{
+	/** Out of 70: half a point for each percent in tolerance, and up to 20 for how much of the starting error is gone. */
+	double Accuracy = 0.0;
+	/** Out of 10. Over-digging a quarter of the job's volume loses them all. */
+	double Care = 0.0;
+	/** Out of 20. All of them at par time or faster. */
+	double Speed = 0.0;
+
+	double Total() const { return Accuracy + Care + Speed; }
+};
+
+/** Care and speed only count for the share of the dirt that was dug, so doing nothing quickly scores nothing. */
+VIZDIG_API FJobScore ScoreJob(const FGradeResult& Start, const FGradeResult& End, double Seconds, double ParSeconds);
+
 /** Counts the cells whose centers are inside the target area. */
 VIZDIG_API FGradeResult EvaluateGrade(const FSoilHeightfield& Ground, const FGradeTarget& Target, double ToleranceCm);

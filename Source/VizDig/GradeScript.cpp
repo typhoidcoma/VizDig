@@ -8,8 +8,6 @@ namespace
 	/** Each pass goes this much deeper, in centimeters. */
 	constexpr double LayerCm = 20.0;
 	constexpr int32 MaxCleanUps = 2;
-	/** The solver's bucket walls are thicker than the steel you see, so it cuts this much below the teeth. */
-	constexpr double WallCm = 3.5;
 
 	/** Puts the bucket's lowest point at a height. As it curls, that is its back, not its teeth. */
 	bool SolveLowest(const FVector& Line, FVector& Out)
@@ -35,7 +33,7 @@ void FGradeScript::PlanBucket(const AExcavator& Machine, const AGradeJob& Job, c
 	LastSwing = Swing;
 	const FVector Middle = Machine.GetActorTransform().InverseTransformPosition(Job.GetActorLocation());
 	const double Near = Middle.X + Job.Center.X - Job.Size.X / 2, Far = Middle.X + Job.Center.X + Job.Size.X / 2;
-	const double Deep = FMath::Min((Buckets + 1) * LayerCm, Job.Depth) - WallCm;
+	const double Deep = FMath::Min((Buckets + 1) * LayerCm, Job.Depth) - AExcavator::CutsBelowCm;
 
 	const auto Bucket = [&](double Seconds, double Reach, double Height, double Pitch, bool bStraight = true)
 	{

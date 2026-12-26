@@ -21,6 +21,15 @@ enum class EJobStage : uint8
 	Done
 };
 
+/** A finished run of a job, read from its report. */
+struct FJobRun
+{
+	double Score = 0.0;
+	double RmsCm = 0.0;
+	double InTolerance = 0.0;
+	double Seconds = 0.0;
+};
+
 /**
  * A digging job: a target grade to reach, scored from the simulated ground as it changes.
  * Times every load cycle, colors the soil by how far it is from grade, and writes a report when the job ends.
@@ -50,7 +59,11 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "0.5", Units = "cm"))
 	double Tolerance = 3.0;
 
-	/** The job is done once this much of the area is within tolerance. */
+	/** Finishing in this time or less earns full points for speed. */
+	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", Units = "s"))
+	double ParTime = 120.0;
+
+	/** The grade is reached once this much of the area is within tolerance. A script stops there. A person decides when to stop. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", ClampMax = "100", Units = "percent"))
 	double Goal = 80.0;
 
@@ -67,10 +80,20 @@ public:
 	const ASoilPit* GetPit() const { return Pit.Get(); }
 	FGradeTarget GetTarget() const;
 	/** Error before any digging. */
-	double GetStartRmsCm() const { return StartRmsCm; }
+	double GetStartRmsCm() const { return StartResult.RmsCm; }
 	/** Soil put in the truck since the job began. */
 	double GetMovedKg() const;
 	double GetTonnesPerHour() const;
+	FJobScore GetScore() const { return ScoreJob(StartResult, Result, Timer.GetElapsed(), ParTime); }
+	/** This run, best earlier run by a person, and best run by the script. Unset if there isn't one. */
+	FJobRun GetRun() const;
+	const TOptional<FJobRun>& GetPersonBest() const { return PersonBest; }
+	const TOptional<FJobRun>& GetScriptBest() const { return ScriptBest; }
+	/** A script worked the levers for some of this run. */
+	bool WasScripted() const { return bScripted; }
+	bool HasReachedGoal() const { return 100.0 * Result.InTolerance >= Goal; }
+	/** How far the bucket's cut is above the target, in centimeters. False if the bucket isn't over the target area. */
+	bool GetBucketAboveTarget(double& OutCm) const;
 	/** Payload as a share of what the bucket holds level full. */
 	double FillFactor(double PayloadKg) const;
 	int32 GetSiteSeed() const;
@@ -90,6 +113,9 @@ public:
 private:
 	void UpdateOverlay();
 	void WriteReport();
+	/** Finds the best earlier runs of this same job among the saved reports. */
+	void ReadBestRuns();
+	void ReadRun(const FString& File);
 
 	UPROPERTY()
 	TObjectPtr<UDecalComponent> Overlay;
@@ -105,8 +131,11 @@ private:
 	FSoilHeightfield Ground;
 	FGradeResult Result;
 	FCycleTimer Timer;
-	/** Error when the first scan of the job came in. */
-	double StartRmsCm = -1.0;
+	/** The first scan of the job. */
+	FGradeResult StartResult;
+	bool bScripted = false;
+	TOptional<FJobRun> PersonBest;
+	TOptional<FJobRun> ScriptBest;
 	/** What the truck had moved before this job. */
 	double MovedAtEnd = 0.0;
 	FString ReportPath;

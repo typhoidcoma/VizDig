@@ -2,6 +2,17 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25: A game for a person first, with room for a brain later
+
+There is no autonomy planner. A person digs the job and is scored against their own best run and a scripted run. This replaces section 2.9 of the original plan.
+
+- The score is out of 100: 70 for accuracy, 10 for not over-digging, 20 for speed. Care and speed scale with how much of the dirt was dug, so finishing early with nothing done scores nothing.
+- A person decides when to stop. The script stops at the goal.
+- Reports record who drove. A run with any scripted time counts as the script's.
+- Best runs are only compared on the same site seed and target. `Content/VizDig/Data/ScriptRun.json` is a real saved run of the script, so there is always something to beat. Replace it if the soil, target or score changes.
+- Shift slows the keyboard levers to 30%. With the script's moves played through simulated key presses, one run each scored 53 with little Shift and 69 with Shift held near grade. With smooth levers the script scored 89.
+- A future brain would set the same four levers and read the same measurements as the script. Nothing has been built for it.
+
 ## 2026-12-25: Jobs are scored from the simulated ground
 
 `GradeJob` in the level holds a target grade, scores the pit against it about eight times a second, times each load cycle, and saves a report when the job ends.

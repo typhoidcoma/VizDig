@@ -11,7 +11,11 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Dom/JsonObject.h"
+#include "HAL/FileManager.h"
 #include "RenderingThread.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "SoilPit.h"
 #include "TextureResource.h"
@@ -58,6 +62,7 @@ void AGradeJob::BeginPlay()
 		// So it times the bucket where it is this frame.
 		AddTickPrerequisiteActor(Machine.Get());
 	}
+	ReadBestRuns();
 }
 
 void AGradeJob::EndPlay(const EEndPlayReason::Type Reason)
@@ -74,8 +79,11 @@ void AGradeJob::Restart()
 	Stage = EJobStage::Ready;
 	Timer.Reset();
 	Result = FGradeResult();
-	StartRmsCm = -1.0;
+	StartResult = FGradeResult();
+	bScripted = false;
 	ReportPath.Reset();
+	// The run that just ended may be the new best.
+	ReadBestRuns();
 }
 
 void AGradeJob::Finish()
@@ -106,6 +114,84 @@ double AGradeJob::FillFactor(double PayloadKg) const
 	return Pit.IsValid() ? PayloadKg / (LevelFullM3 * Pit->Soil->GetDensity()) : 0.0;
 }
 
+FJobRun AGradeJob::GetRun() const
+{
+	return { GetScore().Total(), Result.RmsCm, Result.InTolerance, Timer.GetElapsed() };
+}
+
+bool AGradeJob::GetBucketAboveTarget(double& OutCm) const
+{
+	if (!Pit.IsValid() || !Machine.IsValid())
+	{
+		return false;
+	}
+	const FGradeTarget Target = GetTarget();
+	const FVector2D At(Pit->Soil->GetComponentTransform().InverseTransformPosition(Machine->GetBucketLocation()) / 100.0);
+	OutCm = Machine->GetBucketHeight() - AExcavator::CutsBelowCm - 100.0 * Target.HeightAt(At);
+	// The middle of the bucket is behind its teeth, so allow for its length.
+	return Target.Area.ExpandBy(0.8).IsInside(At);
+}
+
+void AGradeJob::ReadBestRuns()
+{
+	PersonBest.Reset();
+	ScriptBest.Reset();
+	// A script run that ships with the project, so there is always something to beat.
+	ReadRun(FPaths::ProjectContentDir() / TEXT("VizDig/Data/ScriptRun.json"));
+	const FString Folder = FPaths::ProjectSavedDir() / TEXT("Reports");
+	TArray<FString> Files;
+	IFileManager::Get().FindFiles(Files, *(Folder / TEXT("Job_*.json")), true, false);
+	for (const FString& File : Files)
+	{
+		ReadRun(Folder / File);
+	}
+}
+
+void AGradeJob::ReadRun(const FString& File)
+{
+	FString Text;
+	TSharedPtr<FJsonObject> Root;
+	if (!FFileHelper::LoadFileToString(Text, *File) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) || !Root.IsValid())
+	{
+		return;
+	}
+	const TSharedPtr<FJsonObject>* Target = nullptr;
+	const TSharedPtr<FJsonObject>* Grade = nullptr;
+	const TSharedPtr<FJsonObject>* Production = nullptr;
+	const TSharedPtr<FJsonObject>* Score = nullptr;
+	FString Driver;
+	if (!Root->TryGetObjectField(TEXT("target"), Target) || !Root->TryGetObjectField(TEXT("grade"), Grade) || !Root->TryGetObjectField(TEXT("production"), Production)
+		|| !Root->TryGetObjectField(TEXT("score"), Score) || !Root->TryGetStringField(TEXT("driver"), Driver))
+	{
+		return;
+	}
+	// Only the same job on the same site is a fair comparison.
+	const auto Same = [](const TSharedPtr<FJsonObject>& Object, const TCHAR* Field, double Value)
+	{
+		double Found = 0.0;
+		return Object->TryGetNumberField(Field, Found) && FMath::IsNearlyEqual(Found, Value, 1.0e-3);
+	};
+	if (!Same(Root, TEXT("site_seed"), GetSiteSeed()) || !Same(*Target, TEXT("length_m"), Size.X / 100.0) || !Same(*Target, TEXT("width_m"), Size.Y / 100.0)
+		|| !Same(*Target, TEXT("center_x_m"), Center.X / 100.0) || !Same(*Target, TEXT("center_y_m"), Center.Y / 100.0) || !Same(*Target, TEXT("depth_m"), Depth / 100.0)
+		|| !Same(*Target, TEXT("slope_percent"), Slope) || !Same(*Target, TEXT("tolerance_cm"), Tolerance) || !Same(*Target, TEXT("par_s"), ParTime))
+	{
+		return;
+	}
+	FJobRun Run;
+	double Percent = 0.0;
+	if (!(*Score)->TryGetNumberField(TEXT("total"), Run.Score) || !(*Grade)->TryGetNumberField(TEXT("rms_cm"), Run.RmsCm)
+		|| !(*Grade)->TryGetNumberField(TEXT("in_tolerance_percent"), Percent) || !(*Production)->TryGetNumberField(TEXT("elapsed_s"), Run.Seconds))
+	{
+		return;
+	}
+	Run.InTolerance = Percent / 100.0;
+	TOptional<FJobRun>& Best = Driver == TEXT("script") ? ScriptBest : PersonBest;
+	if (!Best.IsSet() || Run.Score > Best->Score)
+	{
+		Best = Run;
+	}
+}
+
 int32 AGradeJob::GetSiteSeed() const
 {
 	const AJobSite* Site = FindFirst<AJobSite>(GetWorld());
@@ -127,7 +213,7 @@ void AGradeJob::Tick(float DeltaSeconds)
 	}
 	if (const APlayerController* Player = Cast<APlayerController>(Machine->GetController()))
 	{
-		if (Player->WasInputKeyJustPressed(EKeys::R)) { Restart(); }
+		if (Player->WasInputKeyJustPressed(EKeys::R) || Player->WasInputKeyJustPressed(EKeys::P)) { Restart(); }
 		if (Player->WasInputKeyJustPressed(EKeys::J)) { Finish(); }
 		if (Player->WasInputKeyJustPressed(EKeys::G)) { SetOverlayShown(!bShowOverlay); }
 	}
@@ -141,6 +227,7 @@ void AGradeJob::Tick(float DeltaSeconds)
 		// The same clamp as the machine and soil, so a slow frame doesn't add time that wasn't simulated.
 		Timer.Update(FMath::Min(double(DeltaSeconds), 1.0 / 30.0), Now);
 		Stage = Timer.HasStarted() ? EJobStage::Working : EJobStage::Ready;
+		bScripted |= AExcavator::IsScripted();
 	}
 	if (Pit->Soil->GetSurface(Ground))
 	{
@@ -148,9 +235,12 @@ void AGradeJob::Tick(float DeltaSeconds)
 		if (Stage != EJobStage::Done)
 		{
 			Result = Latest;
-			StartRmsCm = StartRmsCm < 0.0 ? Result.RmsCm : StartRmsCm;
+			if (StartResult.NumCells == 0)
+			{
+				StartResult = Result;
+			}
 			// Only between loads, once the last dirt has landed in the truck.
-			if (Stage == EJobStage::Working && Timer.GetCurrent().Seconds[int32(ECyclePhase::Return)] > 1.5 && Result.InTolerance * 100.0 >= Goal)
+			if (Stage == EJobStage::Working && bScripted && Timer.GetCurrent().Seconds[int32(ECyclePhase::Return)] > 1.5 && HasReachedGoal())
 			{
 				Finish();
 			}
@@ -232,6 +322,14 @@ void AGradeJob::WriteReport()
 	Json->WriteValue(TEXT("format"), 1);
 	Json->WriteValue(TEXT("finished"), Time.ToIso8601());
 	Json->WriteValue(TEXT("site_seed"), GetSiteSeed());
+	Json->WriteValue(TEXT("driver"), bScripted ? TEXT("script") : TEXT("person"));
+	const FJobScore Score = GetScore();
+	Json->WriteObjectStart(TEXT("score"));
+	Json->WriteValue(TEXT("total"), Round(Score.Total(), 0.1));
+	Json->WriteValue(TEXT("accuracy"), Round(Score.Accuracy, 0.1));
+	Json->WriteValue(TEXT("care"), Round(Score.Care, 0.1));
+	Json->WriteValue(TEXT("speed"), Round(Score.Speed, 0.1));
+	Json->WriteObjectEnd();
 	Json->WriteObjectStart(TEXT("soil"));
 	Json->WriteValue(TEXT("friction_deg"), double(Pit->Soil->FrictionAngle));
 	Json->WriteValue(TEXT("density_kg_m3"), Pit->Soil->GetDensity());
@@ -240,14 +338,17 @@ void AGradeJob::WriteReport()
 	Json->WriteObjectStart(TEXT("target"));
 	Json->WriteValue(TEXT("length_m"), Size.X / 100.0);
 	Json->WriteValue(TEXT("width_m"), Size.Y / 100.0);
+	Json->WriteValue(TEXT("center_x_m"), Center.X / 100.0);
+	Json->WriteValue(TEXT("center_y_m"), Center.Y / 100.0);
 	Json->WriteValue(TEXT("depth_m"), Target.Depth);
+	Json->WriteValue(TEXT("par_s"), ParTime);
 	Json->WriteValue(TEXT("slope_percent"), Slope);
 	Json->WriteValue(TEXT("tolerance_cm"), Tolerance);
 	Json->WriteValue(TEXT("goal_percent"), Goal);
 	Json->WriteObjectEnd();
 	Json->WriteObjectStart(TEXT("grade"));
-	Json->WriteValue(TEXT("met_goal"), Result.InTolerance * 100.0 >= Goal);
-	Json->WriteValue(TEXT("rms_start_cm"), Round(StartRmsCm, 0.01));
+	Json->WriteValue(TEXT("met_goal"), HasReachedGoal());
+	Json->WriteValue(TEXT("rms_start_cm"), Round(StartResult.RmsCm, 0.01));
 	Json->WriteValue(TEXT("rms_cm"), Round(Result.RmsCm, 0.01));
 	Json->WriteValue(TEXT("in_tolerance_percent"), Round(Result.InTolerance * 100.0, 0.1));
 	Json->WriteValue(TEXT("cut_left_m3"), Round(Result.CutM3, 0.001));
@@ -285,8 +386,8 @@ void AGradeJob::WriteReport()
 	Json->Close();
 	ReportPath = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Reports") / FString::Printf(TEXT("Job_Site%d_%s.json"), GetSiteSeed(), *Time.ToString(TEXT("%Y%m%d_%H%M%S"))));
 	const bool bSaved = FFileHelper::SaveStringToFile(Text, *ReportPath);
-	UE_LOG(LogTemp, Display, TEXT("JOB rms_cm=%.2f in_tolerance=%.1f%% cut_m3=%.3f fill_m3=%.3f moved_kg=%.0f cycles=%d elapsed_s=%.1f report=%s"),
-		Result.RmsCm, 100.0 * Result.InTolerance, Result.CutM3, Result.FillM3, GetMovedKg(), Timer.GetFinished().Num(), Timer.GetElapsed(), bSaved ? *ReportPath : TEXT("could not be saved"));
+	UE_LOG(LogTemp, Display, TEXT("JOB driver=%s score=%.1f rms_cm=%.2f in_tolerance=%.1f%% cut_m3=%.3f fill_m3=%.3f moved_kg=%.0f cycles=%d elapsed_s=%.1f report=%s"),
+		bScripted ? TEXT("script") : TEXT("person"), GetScore().Total(), Result.RmsCm, 100.0 * Result.InTolerance, Result.CutM3, Result.FillM3, GetMovedKg(), Timer.GetFinished().Num(), Timer.GetElapsed(), bSaved ? *ReportPath : TEXT("could not be saved"));
 	if (!bSaved)
 	{
 		ReportPath.Reset();

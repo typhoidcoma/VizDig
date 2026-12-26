@@ -34,3 +34,18 @@ FGradeResult EvaluateGrade(const FSoilHeightfield& Ground, const FGradeTarget& T
 	}
 	return Out;
 }
+
+FJobScore ScoreJob(const FGradeResult& Start, const FGradeResult& End, double Seconds, double ParSeconds)
+{
+	FJobScore Out;
+	if (Start.CutM3 <= 0.0 || Start.RmsCm <= 0.0 || Seconds <= 0.0)
+	{
+		return Out;
+	}
+	const double Dug = FMath::Clamp(1.0 - End.CutM3 / Start.CutM3, 0.0, 1.0);
+	const double Improvement = FMath::Clamp(1.0 - End.RmsCm / Start.RmsCm, 0.0, 1.0);
+	Out.Accuracy = 50.0 * End.InTolerance + 20.0 * Improvement;
+	Out.Care = 10.0 * Dug * FMath::Clamp(1.0 - End.FillM3 / (0.25 * Start.CutM3), 0.0, 1.0);
+	Out.Speed = 20.0 * Dug * FMath::Min(1.0, ParSeconds / Seconds);
+	return Out;
+}

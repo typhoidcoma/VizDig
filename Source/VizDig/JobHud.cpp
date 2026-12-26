@@ -253,7 +253,10 @@ void UJobHud::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 		Now.TruckKg = Machine->GetTruck() ? Machine->GetTruck()->GetLoadKg() : 0.0;
 		Now.MovedKg = Job->GetMovedKg();
 		Now.TonnesPerHour = Job->GetTonnesPerHour();
+		Now.Score = Job->GetScore().Total();
 	}
+	// Every frame, because the operator steers by it.
+	Now.bBucketOver = Job->GetBucketAboveTarget(Now.BucketCm);
 	if (FrameSeconds >= 1.0)
 	{
 		Now.Fps = Frames / FrameSeconds;
@@ -316,6 +319,7 @@ int32 UJobHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, co
 		PaintGrade(P);
 		PaintLoad(P);
 		PaintMapPanel(P);
+		PaintDepthGauge(P);
 		PaintCycle(P);
 	}
 	PaintStatus(P);
@@ -441,6 +445,77 @@ void UJobHud::PaintMapPanel(FHudPainter& P) const
 	PaintMapKey(P, A + FVector2f(Pad, 46 + (W - 2.f * Pad) * 0.72f + 14), W - 2.f * Pad);
 }
 
+void UJobHud::PaintDepthGauge(FHudPainter& P) const
+{
+	constexpr float W = 400.f, H = 196.f, Range = 40.f, Tall = 124.f;
+	const FVector2f A(P.Width - Margin - W, Margin + 372 + 14);
+	P.Panel(A, FVector2f(W, H));
+	P.Title(TEXT("BUCKET"), A + FVector2f(Pad, 14), W - 2.f * Pad);
+	const bool bOver = Now.bBucketOver;
+	const bool bOnGrade = FMath::Abs(Now.BucketCm) <= Job->Tolerance;
+	const TCHAR* Word = !bOver ? TEXT("Not over the target") : bOnGrade ? TEXT("On grade") : Now.BucketCm > 0.0 ? TEXT("Above grade") : TEXT("Too deep");
+	P.Value(bOver ? Number(FMath::Abs(Now.BucketCm), 0) : FString(TEXT("\u2013")), TEXT("cm"), A + FVector2f(Pad, 46), 34.f, bOver ? Bone : Steel);
+	P.Label(Word, A + FVector2f(Pad, 100), EAlign::Left, bOver && !bOnGrade && Now.BucketCm < 0.0 ? SignalYellow : Steel);
+	P.Label(TEXT("Score"), A + FVector2f(Pad, 138));
+	P.Value(Number(Now.Score, 0), TEXT("/ 100"), A + FVector2f(Pad, 153), 19.f, Bone);
+
+	// A ruler with grade in the middle and the bucket as a pointer.
+	const FVector2f G = A + FVector2f(W - Pad - 150.f, 52);
+	const float Middle = G.Y + 0.5f * Tall, PerCm = 0.5f * Tall / Range;
+	P.Box(FVector2f(G.X, Middle - float(Job->Tolerance) * PerCm), FVector2f(110, 2.f * float(Job->Tolerance) * PerCm), Bone.CopyWithNewOpacity(0.35f));
+	for (int32 Cm = -int32(Range); Cm <= int32(Range); Cm += 10)
+	{
+		P.Box(FVector2f(G.X, Middle - Cm * PerCm), FVector2f(Cm % 20 == 0 ? 16 : 9, 1), Steel);
+		if (Cm % 20 == 0)
+		{
+			P.Text(Cm > 0 ? FString::Printf(TEXT("+%d"), Cm) : FString::FromInt(Cm), FVector2f(G.X - 8, Middle - Cm * PerCm - 8), P.Words(10.f), Steel, EAlign::Right);
+		}
+	}
+	if (bOver)
+	{
+		const float Y = Middle - FMath::Clamp(float(Now.BucketCm), -Range, Range) * PerCm;
+		P.Layer += 2;
+		P.Box(FVector2f(G.X + 20, Y - 2), FVector2f(90, 4), bOnGrade ? Bone : Now.BucketCm > 0.0 ? P.Accent : SignalYellow);
+		P.Layer -= 2;
+	}
+}
+
+void UJobHud::PaintCompare(FHudPainter& P, const FVector2f& At, float Width) const
+{
+	const FJobRun Run = Job->GetRun();
+	struct FRow { const TCHAR* Name; TOptional<FJobRun> Run; bool bThis; };
+	const FRow Rows[] = {
+		{ Job->WasScripted() ? TEXT("This run (script)") : TEXT("You, this run"), Run, true },
+		{ TEXT("Your best before"), Job->GetPersonBest(), false },
+		{ TEXT("Script's best"), Job->GetScriptBest(), false } };
+	P.Title(TEXT("SCORE"), At);
+	P.Label(TEXT("Error"), At + FVector2f(Width - 190, 0), EAlign::Right);
+	P.Label(TEXT("In tol."), At + FVector2f(Width - 95, 0), EAlign::Right);
+	P.Label(TEXT("Time"), At + FVector2f(Width, 0), EAlign::Right);
+	float Y = 28.f;
+	for (const FRow& Row : Rows)
+	{
+		const FVector2f A = At + FVector2f(0, Y);
+		P.Label(Row.Name, A + FVector2f(0, 2), EAlign::Left, Row.bThis ? Bone : Steel);
+		if (Row.Run.IsSet())
+		{
+			const FJobRun& R = *Row.Run;
+			P.Bar(A + FVector2f(150, 6), 150, float(R.Score / 100.0), Row.bThis ? P.Accent : Steel);
+			P.Text(Number(R.Score, 0), A + FVector2f(334, 0), P.Digits(13.f), Bone, EAlign::Right);
+			P.Text(Number(R.RmsCm, 1) + TEXT(" cm"), A + FVector2f(Width - 190, 0), P.Digits(12.f), Bone, EAlign::Right);
+			P.Text(Number(100.0 * R.InTolerance, 0) + TEXT("%"), A + FVector2f(Width - 95, 0), P.Digits(12.f), Bone, EAlign::Right);
+			P.Text(Number(R.Seconds, 0) + TEXT(" s"), A + FVector2f(Width, 0), P.Digits(12.f), Bone, EAlign::Right);
+		}
+		else
+		{
+			P.Label(TEXT("No run yet"), A + FVector2f(150, 2));
+		}
+		Y += 26.f;
+	}
+	const FJobScore S = Job->GetScore();
+	P.Label(FString::Printf(TEXT("Accuracy %.0f / 70     Care %.0f / 10     Speed %.0f / 20"), S.Accuracy, S.Care, S.Speed), At + FVector2f(0, Y + 4));
+}
+
 float UJobHud::PaintCycleBar(FHudPainter& P, const FCycleRecord& Cycle, const FVector2f& At, float Height, float PerSecond, int32 Live, bool bNames) const
 {
 	float X = At.X;
@@ -533,14 +608,15 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 	}
 	else if (Job.IsValid() && Job->GetStage() == EJobStage::Ready)
 	{
-		Status = TEXT("Ready. The clock starts when the bucket enters the ground.");
+		Status = TEXT("Dig the marked area to grade. The clock starts when the bucket enters the ground");
 	}
 	else if (Job.IsValid() && Job->GetStage() == EJobStage::Working)
 	{
 		Dot = P.Accent;
+		const bool bScript = Job->WasScripted();
 		switch (Job->GetTimer().GetPhase())
 		{
-		case ECyclePhase::Dig: Status = TEXT("Digging to grade"); break;
+		case ECyclePhase::Dig: Status = !bScript && Job->HasReachedGoal() ? TEXT("Grade reached. J to finish, or keep improving") : TEXT("Digging to grade"); break;
 		case ECyclePhase::Swing: Status = TEXT("Loaded, swinging to the truck"); break;
 		case ECyclePhase::Dump: Status = TEXT("Dumping into the truck"); break;
 		case ECyclePhase::Return: Status = TEXT("Returning to the pit"); break;
@@ -563,7 +639,7 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 		P.Text(Status, A + FVector2f(38, 10), Font, Bone);
 	}
 	const float Y = P.Height - Margin - 20.f;
-	const FString Keys = TEXT("W/S stick     A/D swing     Up/Down boom     Left/Right bucket     T truck     G overlay     J finish     R restart     1 2 3 views");
+	const FString Keys = TEXT("W/S stick     A/D swing     Up/Down boom     Left/Right bucket     Shift slow     T truck     G overlay     J finish     R restart     P watch the script     1 2 3 views");
 	const FSlateFontInfo Font = P.Words(12.f);
 	const float W = P.Measure(Keys, Font).X + 36.f;
 	P.Panel(FVector2f(0.5f * (P.Width - W), Y - 7.f), FVector2f(W, 30));
@@ -636,7 +712,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	constexpr float W = 1180.f, H = 760.f, Edge = 36.f;
 	const FVector2f A(0.5f * (P.Width - W), 0.5f * (P.Height - H) - 10.f);
 	P.Panel(A, FVector2f(W, H), 0.93f);
-	const bool bMet = 100.0 * Grade.InTolerance >= Job->Goal;
+	const bool bMet = Job->HasReachedGoal();
 	P.Title(TEXT("JOB REPORT"), A + FVector2f(Edge, 30));
 	const float TitleWidth = P.Text(bMet ? TEXT("GRADE REACHED") : TEXT("STOPPED SHORT OF GOAL"), A + FVector2f(Edge, 50), P.Words(30.f, true), Bone);
 	if (bMet)
@@ -676,7 +752,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 		KeyX += 16.f + P.Label(PhaseNames[I], C + FVector2f(KeyX + 16, 0)) + 18.f;
 	}
 	P.Label(TEXT("Load"), C + FVector2f(ChartW, 0), EAlign::Right);
-	constexpr int32 MaxRows = 8;
+	constexpr int32 MaxRows = 4;
 	const int32 First = FMath::Max(0, Cycles.Num() - MaxRows);
 	double Longest = 10.0;
 	for (int32 I = First; I < Cycles.Num(); ++I)
@@ -706,6 +782,8 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	}
 	P.Layer -= 2;
 
+	PaintCompare(P, A + FVector2f(Edge, 554), ChartW);
+
 	// The finished ground.
 	const float MapW = W - 2.f * Edge - ChartW - 44.f;
 	const FVector2f M(A.X + W - Edge - MapW, C.Y);
@@ -716,7 +794,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	P.Box(A + FVector2f(Edge, H - 58), FVector2f(W - 2.f * Edge, 1), Line);
 	const FString Saved = Job->GetReportPath().IsEmpty() ? FString(TEXT("The report could not be saved.")) : FString::Printf(TEXT("Saved as %s"), *FPaths::GetCleanFilename(Job->GetReportPath()));
 	P.Text(Saved, A + FVector2f(Edge, H - 41), P.Words(12.f), Steel);
-	P.Text(TEXT("R to dig again"), A + FVector2f(W - Edge, H - 41), P.Words(13.f, true), Bone, EAlign::Right);
+	P.Text(TEXT("R to dig again     P to watch the script"), A + FVector2f(W - Edge, H - 41), P.Words(13.f, true), Bone, EAlign::Right);
 	P.Layer -= 4;
 }
 

@@ -60,6 +60,28 @@ bool FGradeKnownDigTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FJobScoreTest, "VizDig.Grade.ScoreIsFair", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FJobScoreTest::RunTest(const FString&)
+{
+	const auto Make = [](double Rms, double InTolerance, double Cut, double Fill)
+	{
+		FGradeResult R;
+		R.RmsCm = Rms;
+		R.InTolerance = InTolerance;
+		R.CutM3 = Cut;
+		R.FillM3 = Fill;
+		return R;
+	};
+	const FGradeResult Start = Make(30, 0, 1, 0);
+	TestNearlyEqual(TEXT("Perfect"), ScoreJob(Start, Make(0, 1, 0, 0), 100, 120).Total(), 100.0, 1e-6);
+	TestNearlyEqual(TEXT("Nothing done, instantly"), ScoreJob(Start, Start, 1, 120).Total(), 0.0, 1e-6);
+	TestNearlyEqual(TEXT("Twice par time costs 10"), ScoreJob(Start, Make(0, 1, 0, 0), 240, 120).Total(), 90.0, 1e-6);
+	const FJobScore Hole = ScoreJob(Start, Make(60, 0, 0, 2), 60, 120);
+	TestNearlyEqual(TEXT("A deep hole earns speed only"), Hole.Total(), 20.0, 1e-6);
+	TestTrue(TEXT("Over-digging costs points"), ScoreJob(Start, Make(5, 0.5, 0, 0.1), 60, 120).Total() < ScoreJob(Start, Make(5, 0.5, 0, 0), 60, 120).Total());
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCycleTimerTest, "VizDig.Grade.CyclesTimedByPhase", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FCycleTimerTest::RunTest(const FString&)
 {

@@ -110,6 +110,12 @@ public:
 	const FExcavatorLevers& GetLevers() const { return LastLevers; }
 	/** Part of the bucket is below ground level. */
 	bool IsBucketInGround() const { return LowestPoint(BoomLength, StickLength, BucketLength) < 0.0; }
+	/** Lowest point of the bucket above the ground, in centimeters. Negative when it is in the ground. */
+	double GetBucketHeight() const { return LowestPoint(BoomLength, StickLength, BucketLength); }
+	/** The solver's bucket walls are thicker than the steel you see, so it leaves the ground this much below the bucket. Measured. */
+	static constexpr double CutsBelowCm = 3.5;
+	/** A script is working the levers. */
+	static bool IsScripted();
 	/** The middle of the bucket, in world space. */
 	FVector GetBucketLocation() const { return BucketFrame().GetLocation(); }
 

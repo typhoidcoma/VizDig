@@ -109,6 +109,11 @@ namespace
 	}
 }
 
+bool AExcavator::IsScripted()
+{
+	return CVarMachineDemo.GetValueOnGameThread() != 0;
+}
+
 double AExcavator::LowestPoint(double Boom, double Stick, double Bucket)
 {
 	double Lowest = UE_BIG_NUMBER;
@@ -385,7 +390,9 @@ void AExcavator::PoseCylinder(const FHydraulicLinkage& Linkage, double Angle, US
 
 FExcavatorLevers AExcavator::ReadLevers(const APlayerController& Player) const
 {
-	const auto Keys = [&](const FKey& Plus, const FKey& Minus) { return double(Player.IsInputKeyDown(Plus)) - double(Player.IsInputKeyDown(Minus)); };
+	// A key is all or nothing, which is too coarse to finish a grade. Shift eases the levers.
+	const double KeyLever = Player.IsInputKeyDown(EKeys::LeftShift) || Player.IsInputKeyDown(EKeys::RightShift) ? 0.3 : 1.0;
+	const auto Keys = [&](const FKey& Plus, const FKey& Minus) { return KeyLever * (double(Player.IsInputKeyDown(Plus)) - double(Player.IsInputKeyDown(Minus))); };
 	const auto Pad = [&](const FKey& Key)
 	{
 		constexpr double DeadZone = 0.15;
@@ -411,7 +418,13 @@ void AExcavator::Tick(float DeltaSeconds)
 	FExcavatorLevers Levers;
 	if (const APlayerController* Player = Cast<APlayerController>(GetController()))
 	{
-		if (Player->WasInputKeyJustPressed(EKeys::R))
+		const bool bSwap = Player->WasInputKeyJustPressed(EKeys::P);
+		if (bSwap)
+		{
+			// Watch the script do the job, or take the levers back.
+			CVarMachineDemo->Set(IsScripted() ? 0 : 3, ECVF_SetByConsole);
+		}
+		if (bSwap || Player->WasInputKeyJustPressed(EKeys::R))
 		{
 			LoadStart();
 			DemoTime = 0.0;
