@@ -32,6 +32,10 @@ struct FSoilMpmSettings
 	float YoungsModulusPa = 1.0e6f;
 	float PoissonRatio = 0.25f;
 	float FrictionAngleDeg = 35.f;
+	/** How well undisturbed soil sticks together. Digging breaks the bond. */
+	float CohesionPa = 0.f;
+	/** Volume of dug soil over its volume in the ground. */
+	float SwellFactor = 1.f;
 	float FloorFriction = 0.7f;
 	float GravityMS2 = 9.81f;
 	/** Solid ground below GroundM, except inside the pit from PitMinM to PitMaxM (X, Y). */

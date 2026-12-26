@@ -1,0 +1,53 @@
+#pragma once
+
+#include "HydraulicLinkage.h"
+
+/**
+ * The machine's numbers. Unless marked as an estimate, they are from Caterpillar's sheet for the 336 with a reach boom and
+ * 2.27 m3 bucket, the class ours is modeled on. Sources are in docs/machine.md.
+ */
+namespace MachineSpec
+{
+	/** Two main pumps of 279 L/min, in cubic centimeters per second. */
+	constexpr double PumpFlow = 2.0 * 279000.0 / 60.0;
+	/** 232 kW at the engine. The share that reaches the oil is an estimate. */
+	constexpr double HydraulicWatts = 232000.0 * 0.85;
+	constexpr double PressureMPa = 35.0;
+	constexpr double SwingPressureMPa = 29.4;
+	constexpr double SwingTorqueKNm = 144.0;
+
+	/**
+	 * Boom, stick, bucket. Rods are estimates.
+	 * The model's boom cylinders are shorter than the real ones, on shorter lever arms. A 150 mm bore becomes 166 mm so that a full
+	 * stroke takes the same oil and lifts as much. The bucket's 150 mm becomes 142 mm to match its digging force, as the model
+	 * has no four-bar linkage.
+	 */
+	constexpr FCylinderStrength Cylinders[3] = { { 0.166, 0.115, 2 }, { 0.170, 0.120, 1 }, { 0.142, 0.100, 1 } };
+
+	/** Oil the swing motor takes for each radian of swing: torque divided by pressure, in cubic centimeters. */
+	constexpr double SwingOilPerRadian = SwingTorqueKNm * 1000.0 / SwingPressureMPa;
+	/** The boom comes down mostly on its own weight, with oil passed from one end of the cylinder to the other. Estimate. */
+	constexpr double BoomDownOil = 0.3;
+
+	/** Boom with its lines, pins and stick cylinder, plus half of the boom cylinders. Stick with bucket cylinder. Bucket. Kilograms. */
+	constexpr double ArmKg[3] = { 3220.0 + 335.0, 1800.0, 1590.0 };
+	constexpr double CounterweightKg = 7560.0;
+	/** The rest of the machine above the tracks: base machine less counterweight and undercarriage. */
+	constexpr double HouseKg = 25390.0 - 7560.0 - 8400.0;
+	/** How far from the swing center these sit on average, in meters. Estimates from the drawing. */
+	constexpr double CounterweightM = 3.0;
+	constexpr double HouseM = 1.7;
+
+	/**
+	 * How much of what the cylinders are asked for the pumps can give. Asked is in cm/s, positive for longer. Shares are how much of
+	 * its strength each cylinder is using. Swing is in radians per second. It is served first.
+	 */
+	VIZDIG_API double PumpShare(const FVector& Asked, const FVector& Shares, double Swing, bool bSwingSpeedingUp);
+
+	/** Speed left at a load, given as a share of strength. Oil escapes over the relief valve near the limit, down to a stall. */
+	inline double Relief(double Share)
+	{
+		constexpr double Opens = 0.7;
+		return FMath::Clamp((1.0 - Share) / (1.0 - Opens), 0.0, 1.0);
+	}
+}

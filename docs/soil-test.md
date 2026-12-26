@@ -233,6 +233,26 @@ Limits:
 - The scripted job was run once with this layout.
 - No person has driven it yet, and the gamepad is untested.
 
+## Realistic machine and loam (2026-12-25)
+
+Machine speeds and dirt now follow published figures. See [machine.md](machine.md).
+
+| Check | Result |
+|---|---|
+| Undisturbed 1 m block of loam, 4 s | Stands, 0.98 m tall |
+| The same block, already broken up | Slumps to 0.71 m, at about 26° |
+| Broken soil dropped 0.8 m, with and without swell | Takes up 1.22 times the space (set to 1.23) |
+| How level the bucket runs on a scripted pull | Within about 1.5 cm once in the cut. Before, it sagged up to 6 cm at the end |
+| Scripted job, 17 buckets, 590 s with two truck trips | 3.0 cm RMS, 78% within ±3 cm, 0.15 m³ over-dug, 12.3 t moved, score 84 |
+| Frame rate over that job, in 5-second averages | 86 fps typical, 57 fps lowest (was 91 and 65) |
+| Teeth pushed too deep | Stalls at 105 to 180 kN, after a 426 kN jolt on contact, then lifts out with 2.7 t |
+| Every Xbox control, with simulated input | Works |
+
+- The script just misses the 80% goal now. Three runs with small changes to its settings gave 76 to 80%. Loosened dirt left at the edges is the main cause.
+- Its work cycle is about 30 s. It takes thin layers, so the bucket is about a third full on average.
+- When a bucket is nearly empty, the cycle timer misses the dump, and counts the next wait for the truck as digging. It happened once in that job.
+- Nobody has used a real controller on it yet.
+
 ## Still to test
 
 - c. Heightfield and hand-off, with exact volume accounting

@@ -2,6 +2,18 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25: Realism comes before easy play
+
+The machine and dirt follow published figures for a 36 t excavator and loam, even where that makes the game slower. Every number and its source is in [machine.md](machine.md).
+
+- **Speed comes from a pump budget.** The old boom speed needed 763 L/min, and the real pumps give 558. Now levers share the oil, heavy work slows the arm, and the relief valve stalls it. This replaces "speed times the strength it has left" below.
+- **The arm has weight, and the swing has inertia.** The machine coasts well past where the lever is let go, so the operator has to plan the stop.
+- **Ground sticks together until it is dug.** Undisturbed, a 1 m block stands. Broken up, it slumps to a slope of about 26 degrees and can take up 1.23 times the space.
+- **Bucket fill is measured against loose dirt**, as bucket ratings are. It used to be against dirt as dense as the ground.
+- **On a gamepad, each stick drives one track**, like the travel levers in a cab. That is harder than one stick for both, on purpose.
+- Restart, finish and watch-script need a one-second hold on the gamepad, so a slip can't throw away a job.
+- There is no tutorial. The controls are in [controls.md](controls.md).
+
 ## 2026-12-25: Driving effects are cheap by design
 
 The tracks turn, tracks and tires leave marks, and driving, dumping and tipping raise dust.

@@ -478,6 +478,9 @@ FSoilMpmSettings USoilComponent::MakeSettings() const
 	FSoilMpmSettings Settings;
 	Settings.CellSizeM = CellSize / 100.f;
 	Settings.FrictionAngleDeg = FrictionAngle;
+	Settings.DensityKgM3 = BankDensity;
+	Settings.CohesionPa = 1000.f * Cohesion;
+	Settings.SwellFactor = SwellFactor;
 	const FVector Size(Area.GetSize(), PitSize.Z + Headroom);
 	// Nodes at both ends, plus the border.
 	const auto Cells = [&](double Length) { return FMath::RoundToInt(Length / CellSize) + 2 * FSoilMpmSolver::Border + 1; };
@@ -583,11 +586,6 @@ FSoilLoad USoilComponent::GetLoad() const
 		Load.Torque = GetComponentQuat().RotateVector(Load.Torque);
 	}
 	return Load;
-}
-
-double USoilComponent::GetDensity() const
-{
-	return MakeSettings().DensityKgM3;
 }
 
 bool USoilComponent::GetSurface(FSoilHeightfield& Out) const

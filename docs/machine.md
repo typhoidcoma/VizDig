@@ -1,0 +1,91 @@
+# The machine's numbers
+
+Our excavator is modeled on the 36 t class, using Caterpillar's sheet for the 336 with a 6.5 m reach boom. This page says where each number comes from. The values live in `Source/VizDig/MachineSpec.h` and on the excavator itself.
+
+## From Caterpillar's 336 sheet
+
+| Figure | Value |
+|---|---|
+| Operating weight | 36,600 kg |
+| Net engine power | 232 kW |
+| Main pumps | 2 x 279 L/min |
+| Pressure, boom, stick and bucket | 35 MPa |
+| Pressure, swing | 29.4 MPa |
+| Swing speed | 8.75 rpm (52.5°/s) |
+| Swing torque | 144 kN.m |
+| Travel speed | 4.7 km/h (130 cm/s) |
+| Boom cylinders | 2 x 150 mm bore, 1,440 mm stroke |
+| Stick cylinder | 170 mm bore, 1,738 mm stroke |
+| Bucket cylinder | 150 mm bore, 1,151 mm stroke |
+| Reach boom with stick cylinder; 2.8 m stick with bucket cylinder; 2.27 m³ bucket | 3,220; 1,800; 1,590 kg |
+| Counterweight | 7,560 kg |
+
+Our 3D model isn't an exact 336. Its cylinder strokes are shorter, its stick is 2.35 m, and its bucket has no four-bar linkage. So two bores are adjusted: the boom's to 166 mm, so a full stroke takes the same oil and lifts as much, and the bucket's to 142 mm, to match the digging force.
+
+## How speed is worked out
+
+Every move costs oil: cylinder area times speed. The pumps have a fixed amount to give.
+
+- **Working several levers at once slows them.** Boom, stick and bucket all at full lever get 38% of their full speeds.
+- **Heavy work slows the arm.** The engine can't supply full flow at full pressure, so flow drops as pressure climbs.
+- **Near 35 MPa the relief valve opens** and the joint stalls.
+- **The swing is served first**, as the boom, stick and bucket share what is left.
+- **The arm's own weight counts.** Reaching out at ground level, holding it up takes 27% of the boom's strength.
+- **Swing starts and stops depend on what is turning**: motor torque over the inertia of the house, counterweight, arm and load. Tucked in and empty it gains 51°/s each second. Reaching out with 2.5 t it gains 15°/s, so letting go of the lever at full speed coasts much further.
+
+## Checks against figures we didn't set
+
+| Figure | Ours | Published |
+|---|---|---|
+| Boom from ground to full height | 3.5 s | 3.3 to 4.1 s, Komatsu PC350-7 shop manual |
+| Bucket curl, full stroke | 3.3 s | 2.9 to 3.5 s, Komatsu PC350-8 shop manual |
+| Stick digging force | 165 kN | 144 to 185 kN by stick length, Cat 336 (ISO) |
+| Bucket digging force (bore adjusted to match) | 209 kN | 210 kN, Cat 336 (ISO) |
+
+The two shop manual times came from search extracts. We have not seen the full manuals, and the extracts did not say exactly which copy each came from.
+
+`VizDig.Machine.MatchesPublishedFigures` checks these on every test run.
+
+## Before and after
+
+| Full lever | Before | Now |
+|---|---|---|
+| Boom up | 36 cm/s, which needs 763 L/min | 21.5 cm/s |
+| Boom down | 36 | 30 |
+| Stick in / out | 48 / 48 | 41 / 48 |
+| Bucket curl / dump | 46 / 46 | 36 / 43 |
+| Swing | 50°/s | 52.5°/s |
+| Travel | 110 cm/s | 130 cm/s |
+
+## The dirt
+
+| Figure | Value | Source |
+|---|---|---|
+| Weight in the ground | 1,540 kg/m³ | Caterpillar, loam |
+| Weight once dug | 1,250 kg/m³ | Caterpillar, loam |
+| Swell | 1.23 times the volume | Follows from the two above |
+| Cohesion in the ground | 8 kPa | Friable moist sandy loam is 5 to 15 kPa |
+| Cohesion once broken up | None | Simplified |
+| Friction angle | 35° | Compact sandy loam is about 40°, loose sand 25 to 30° |
+
+## Still estimates
+
+- Rod diameters, so the speed and strength of cylinders pulling in
+- Boom-down, stick-out and bucket-dump speeds
+- The share of engine power that reaches the oil (85%), and the boom coming down on 30% of the usual oil
+- Where each part's weight sits
+- Track turning speed (20°/s)
+- How fast levers take effect (0.4 s to full cylinder speed, 0.25 s to stop)
+
+## What it still can't do
+
+- The tracks never lift or slide, however hard the arm pushes. A real machine would rise off its front idlers.
+- Loose dirt doesn't pack down again when pressed.
+- Soil is much softer than real ground when squeezed, so that it can run live.
+
+## Sources
+
+- [Caterpillar 336 specifications](https://www.hawthornecat.com/wp-content/uploads/2021/03/336-Specs.pdf)
+- [Caterpillar earthwork reference tables](https://www.cat.com/en_US/articles/ci-articles/earthwork-volumes-reference-tables.html)
+- [Komatsu PC300/350-7 testing and adjusting](https://www.scribd.com/document/545957290/PC300-Testing-Adjustments) and [PC350-8](https://www.scribd.com/document/575357900/PM-Clinic-350-8), via search extracts
+- [Guidelines for soil values in earthmoving](https://www.scribd.com/doc/283911219/Guidelines-for-Spreadsheets), via a search extract

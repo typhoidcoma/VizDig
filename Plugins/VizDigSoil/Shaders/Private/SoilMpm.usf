@@ -13,8 +13,14 @@ struct FSoilParticle
 	float4 Affine0; // xyz: row of the combined APIC and stress matrix. w: b.xx
 	float4 Affine1; // w: b.yy
 	float4 Affine2; // w: b.zz
-	float4 Shear;   // b.xy, b.xz, b.yz, unused
+	float4 Shear;   // b.xy, b.xz, b.yz. w: how far digging has broken it up, see Broken and Swell
 };
+
+// Undisturbed soil sticks together. Shearing breaks that bond, and soil that has come apart settles looser than it was.
+// Both are kept in one number: Broken from 0 to 1 in steps of 1/4096, plus Swell, which is always under 1.
+float Broken(FSoilParticle P) { return floor(P.Shear.w) / 4096.0; }
+// Log of the space it takes up now over what it took undisturbed.
+float Swell(FSoilParticle P) { return frac(P.Shear.w); }
 
 int3 GridSize;
 uint NumParticles;
@@ -24,6 +30,8 @@ float Mu;
 float Lambda;
 float Density;
 float FrictionAlpha;
+float CohesionStrain; // volume strain at which undisturbed soil tears
+float MaxSwell;
 float FloorFriction;
 float Gravity;
 
@@ -244,6 +252,7 @@ void ScanSurfaceCS(uint Id : SV_DispatchThreadID)
 		return;
 	}
 	const float3 Position = ParticlesIn[Id].Position;
+	const float Space = 1024.0 * exp(Swell(ParticlesIn[Id]));
 	int3 Cell = int3(floor(Position / CellSize)) - SurfaceMin;
 	Cell.z = max(Cell.z, 0);
 	// Grains against a wall can round to either side of it.
@@ -271,7 +280,7 @@ void ScanSurfaceCS(uint Id : SV_DispatchThreadID)
 	for (int I = 0; I < 3; ++I)
 	{
 		const int2 Column = clamp(Base.xy + int2(I, J) - SurfaceMin.xy, 0, SurfaceSize.xy - 1);
-		InterlockedAdd(Surface[Column.x + SurfaceSize.x * (Column.y + SurfaceSize.y * Cell.z)], uint(round(W[I].x * W[J].y * 1024.0)));
+		InterlockedAdd(Surface[Column.x + SurfaceSize.x * (Column.y + SurfaceSize.y * Cell.z)], uint(round(W[I].x * W[J].y * Space)));
 	}
 }
 
@@ -722,7 +731,9 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 
 	// Strain can't see particles that were pushed together at a wall. Where the grid measures
 	// more soil than the strain accounts for, ease in the missing compression.
-	Packing /= max(FreeSpace, 0.1);
+	float Bond = 1.0 - Broken(P);
+	float Loosened = Swell(P);
+	Packing *= exp(Loosened) / max(FreeSpace, 0.1);
 	// Near steel the estimate is rough, so allow more there, and much more for soil at rest. Otherwise a held load
 	// is stirred forever and creeps out over the lip.
 	const float Allowed = 1.03 + lerp(0.9, 0.2, smoothstep(0.05, 0.3, Sliding)) * (1.0 - FreeSpace);
@@ -732,10 +743,14 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 		Strain -= 0.05 * Missing / 3.0;
 		Trace -= 0.05 * Missing;
 	}
-	if (Trace >= 0.0)
+	const float Tears = CohesionStrain * Bond;
+	if (Trace >= Tears)
 	{
-		// Pulled apart: no stress. Remember the expansion so it must close before soil pushes back.
-		P.VolumeCorrection = Trace;
+		// Pulled apart: no stress. Remember the expansion so it must close before soil pushes back, except for what it keeps as swell.
+		Bond = 0.0;
+		const float Keeps = clamp(MaxSwell - Loosened, 0.0, max(Trace, 0.0));
+		Loosened += Keeps;
+		P.VolumeCorrection = max(Trace, 0.0) - Keeps;
 		Strain = 0;
 	}
 	else
@@ -743,10 +758,12 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 		P.VolumeCorrection = 0;
 		const float3 Deviator = Strain - Trace / 3.0;
 		const float Size = length(Deviator);
-		const float Excess = Size + (3.0 * Lambda + 2.0 * Mu) / (2.0 * Mu) * Trace * FrictionAlpha;
+		const float Excess = Size + (3.0 * Lambda + 2.0 * Mu) / (2.0 * Mu) * (Trace - Tears) * FrictionAlpha;
 		if (Excess > 0.0)
 		{
 			Strain -= Excess * Deviator / max(Size, 1e-12);
+			// A tenth of shear breaks the bond completely.
+			Bond = max(0.0, Bond - 10.0 * Excess);
 		}
 	}
 
@@ -756,6 +773,6 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 	P.Affine0 = float4(A[0], NewB[0][0]);
 	P.Affine1 = float4(A[1], NewB[1][1]);
 	P.Affine2 = float4(A[2], NewB[2][2]);
-	P.Shear = float4(NewB[0][1], NewB[0][2], NewB[1][2], 0);
+	P.Shear = float4(NewB[0][1], NewB[0][2], NewB[1][2], round((1.0 - Bond) * 4096.0) + Loosened);
 	Particles[Id] = P;
 }

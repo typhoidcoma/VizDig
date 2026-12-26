@@ -1,5 +1,6 @@
 #include "DumpTruck.h"
 #include "Excavator.h"
+#include "MachineSpec.h"
 #include "SoilBucket.h"
 #include "SoilSimulation.h"
 
@@ -79,7 +80,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigAssistTest, "VizDig.Machine.AssistHoldsG
 bool FVizDigAssistTest::RunTest(const FString& Parameters)
 {
 	const FHydraulicLinkage* Linkages[] = { &AExcavator::BoomLinkage, &AExcavator::StickLinkage, &AExcavator::BucketLinkage };
-	const FVector Speeds(36.0, 48.0, 46.0);
+	const FCylinderSpeeds Speeds = GetDefault<AExcavator>()->GetSpeeds();
 	constexpr double Grade = -30.0;
 	for (const double Dt : { 1.0 / 60.0, 1.0 / 30.0 })
 	{
@@ -95,7 +96,8 @@ bool FVizDigAssistTest::RunTest(const FString& Parameters)
 				const double Levers[3] = { Out.BoomUp, -Out.StickOut, Out.BucketCurl };
 				for (int32 I = 0; I < 3; ++I)
 				{
-					L[I] = Axes[I].Step(L[I], Levers[I], Speeds[I], Speeds[I] / 0.4, Speeds[I] / 0.25, Linkages[I]->MinLength, Linkages[I]->MaxLength, Dt);
+					const double Full = Speeds.At(I, Levers[I]);
+					L[I] = Axes[I].Step(L[I], Levers[I], Full, Full / 0.4, Full / 0.25, Linkages[I]->MinLength, Linkages[I]->MaxLength, Dt);
 				}
 				const double Above = AExcavator::LowestPoint(L.X, L.Y, L.Z) - Grade;
 				Lowest = FMath::Min(Lowest, Above);
@@ -144,6 +146,64 @@ bool FVizDigLoadTest::RunTest(const FString& Parameters)
 		AddInfo(FString::Printf(TEXT("MACHINE load joint=%d newtons=%.0f by_moments=%.0f"), I, Loads[I], WeightMoment / PushMoment));
 	}
 	TestTrue(TEXT("Weight in the bucket resists raising the boom"), Loads.X < 0.0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSpecTest, "VizDig.Machine.MatchesPublishedFigures", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSpecTest::RunTest(const FString& Parameters)
+{
+	using namespace MachineSpec;
+	const FHydraulicLinkage* Linkages[] = { &AExcavator::BoomLinkage, &AExcavator::StickLinkage, &AExcavator::BucketLinkage };
+	const FCylinderSpeeds Speeds = GetDefault<AExcavator>()->GetSpeeds();
+	// Digging force: the most a cylinder can push at the teeth, square to a line from the joint.
+	const FVector2D Teeth(364, -224);
+	double Dig[3] = {};
+	for (int32 I = 1; I < 3; ++I)
+	{
+		const FHydraulicLinkage& L = *Linkages[I];
+		for (double Length = L.MinLength + 1.0; Length < L.MaxLength; Length += 1.0)
+		{
+			const double Arm = 0.02 / FMath::Abs(L.AngleAt(Length + 0.01) - L.AngleAt(Length - 0.01));
+			Dig[I] = FMath::Max(Dig[I], Cylinders[I].Force(PressureMPa * 1.0e6, true) * Arm / (Teeth - L.Joint).Size() / 1000.0);
+		}
+	}
+	TestNearlyEqual(TEXT("Bucket digging force, kN (sheet: 210)"), Dig[2], 210.0, 10.0);
+	TestTrue(TEXT("Stick digging force, kN (sheet: 144 to 185 by stick length)"), Dig[1] > 144.0 && Dig[1] < 185.0);
+
+	// No lever asks for more oil than the pumps have.
+	const auto Alone = [&](int32 I, double Way)
+	{
+		FVector Asked = FVector::ZeroVector;
+		Asked[I] = Way * Speeds.At(I, Way);
+		return PumpShare(Asked, FVector::ZeroVector, 0.0, false);
+	};
+	for (int32 I = 0; I < 3; ++I)
+	{
+		TestTrue(TEXT("Pumps can run each cylinder flat out alone"), FMath::Min(Alone(I, 1.0), Alone(I, -1.0)) > 0.99);
+	}
+	const FVector All(Speeds.Longer);
+	const double Together = PumpShare(All, FVector::ZeroVector, 0.0, false);
+	TestTrue(TEXT("Everything at once is much slower"), Together < 0.5);
+	TestTrue(TEXT("Heavy loads slow it further"), PumpShare(FVector(All.X, 0, 0), FVector(0.9, 0, 0), 0.0, false) < 0.7);
+
+	// Ground to full height, against a shop manual's 3.3 to 4.1 s for a machine this size.
+	const FHydraulicLinkage& B = AExcavator::BoomLinkage;
+	FVector Reach;
+	TestTrue(TEXT("Arm reaches 7.4 m at ground level"), AExcavator::SolveTeeth(740.0, 0.0, 8.0, Reach));
+	const double RaiseSeconds = (B.MaxLength - Reach.X) / Speeds.Longer.X + 0.3;
+	TestTrue(TEXT("Time to raise the boom, s"), RaiseSeconds > 2.8 && RaiseSeconds < 4.3);
+	const double CurlSeconds = (Linkages[2]->MaxLength - Linkages[2]->MinLength) / Speeds.Longer.Z + 0.3;
+	TestTrue(TEXT("Time to curl the bucket, s (shop manual: 2.9 to 3.5)"), CurlSeconds > 2.9 && CurlSeconds < 3.5);
+
+	const FVector Weight = AExcavator::WeightLoads(Reach.X, Reach.Y, Reach.Z);
+	const double Held = -Weight.X / Cylinders[0].Force(PressureMPa * 1.0e6, true);
+	TestTrue(TEXT("Holding up the empty arm takes a fair part of the boom's strength"), Held > 0.1 && Held < 0.45);
+	const auto Accel = [&](const FVector& L, double Kg) { return FMath::RadiansToDegrees(SwingTorqueKNm * 1000.0 / AExcavator::SwingInertia(L.X, L.Y, L.Z, Kg)); };
+	const FVector Tucked(347, 385, 326);
+	TestTrue(TEXT("Swings more slowly reaching out with a load"), Accel(Reach, 2500.0) < 0.75 * Accel(Tucked, 0.0));
+	AddInfo(FString::Printf(TEXT("MACHINE spec bucket_kN=%.0f stick_kN=%.0f all_levers=%.2f boom_up_s=%.2f curl_s=%.2f arm_weight_share=%.2f swing_accel_tucked=%.1f swing_accel_out_loaded=%.1f"),
+		Dig[2], Dig[1], Together, RaiseSeconds, CurlSeconds, Held, Accel(Tucked, 0.0), Accel(Reach, 2500.0)));
 	return true;
 }
 

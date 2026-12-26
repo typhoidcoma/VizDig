@@ -87,6 +87,7 @@ namespace VizDigSoilTests
 		double PeakM = 0.0;
 		/** Median particles per cell below the surface, relative to the 8 it started with. */
 		double Packing = 0.0;
+		double MeanPacking = 0.0;
 	};
 
 	FPile Measure(const FSoilMpmSettings& Settings, const TArray<FSoilParticle>& Particles)
@@ -153,6 +154,9 @@ namespace VizDigSoilTests
 			Pile.AngleDeg = FMath::RadiansToDegrees(FMath::Atan(-(K * Srz - Sr * Sz) / (K * Srr - Sr * Sr)));
 		}
 		Interior.Sort();
+		double Inside = 0.0;
+		for (const int32 Count : Interior) { Inside += Count / (8.0 * Interior.Num()); }
+		Pile.MeanPacking = Inside;
 		Pile.Packing = Interior.Num() ? Interior[Interior.Num() / 2] / 8.0 : 0.0;
 		return Pile;
 	}
@@ -724,6 +728,51 @@ void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 	Test.TestTrue(TEXT("Force is steady while held"), Noise < 0.05 * WeightN);
 	Test.TestTrue(TEXT("Digging pushes back"), PeakDrag > 500.0);
 	Test.TestTrue(TEXT("Bucket empties"), PayloadKg(NumFrames - 1) < 0.05 * PayloadKg(HoldLast));
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilBankTest, "VizDig.Soil.BankStandsLooseSlumps", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilBankTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	// The pit's soil, as a freestanding block 1 m tall. Undisturbed it should stand, and broken up it should slump and take up more space.
+	FSoilMpmSettings Settings;
+	Settings.CellSizeM = 0.1f;
+	Settings.GridSize = FIntVector(64, 64, 32);
+	Settings.DensityKgM3 = 1540.f;
+	Settings.CohesionPa = 8000.f;
+	Settings.SwellFactor = 1.23f;
+	TArray<FSoilParticle> Block = MakeBlock(Settings, FVector3f(1.6f, 1.6f, 1.f));
+	SettleUnderWeight(Settings, FSoilMpmSolver::Border * Settings.CellSizeM + 1.f, Block);
+	double Highest[4] = {}, Swell[4] = {}, Angle[4] = {}, Packing[4] = {};
+	for (int32 Case = 0; Case < 4; ++Case)
+	{
+		// Undisturbed, the same soil already broken, broken soil dropped from 0.8 m, which pulls it apart, and the same drop without swell.
+		Settings.SwellFactor = Case == 3 ? 1.f : 1.23f;
+		TArray<FSoilParticle> Start = Block;
+		for (FSoilParticle& P : Start)
+		{
+			P.Shear.W = Case > 0 ? 4096.f : 0.f;
+			P.Position.Z += Case >= 2 ? 0.8f : 0.f;
+		}
+		const FRun Run = Simulate(Settings, Start, 240, 0);
+		const FPile Pile = Measure(Settings, Run.Particles);
+		Highest[Case] = Pile.PeakM;
+		Angle[Case] = Pile.AngleDeg;
+		Packing[Case] = Pile.MeanPacking;
+		for (const FSoilParticle& P : Run.Particles)
+		{
+			Swell[Case] += FMath::Exp(FMath::Frac(P.Shear.W)) / Run.Particles.Num();
+		}
+		TestEqual(TEXT("Invalid particles"), Pile.NumBad, 0);
+		AddInfo(FString::Printf(TEXT("SOIL bank case=%d peak_m=%.2f angle=%.1f swell=%.3f packing=%.2f speed=%.3f"), Case, Pile.PeakM, Pile.AngleDeg, Swell[Case], Pile.MeanPacking, Pile.MeanSpeed));
+	}
+	TestTrue(TEXT("Undisturbed soil stands"), Highest[0] > 0.93);
+	TestTrue(TEXT("Undisturbed soil doesn't swell by itself"), Swell[0] < 1.01);
+	TestTrue(TEXT("Broken soil slumps to a natural slope"), Angle[1] > 15.0 && Angle[1] < 38.0);
+	TestTrue(TEXT("Tumbled soil takes up more space, up to the swell factor"), Swell[2] > 1.1 && Swell[2] < 1.24);
+	TestTrue(TEXT("Swollen soil really takes up the extra space"), Packing[3] / Packing[2] > 1.1 && Packing[3] / Packing[2] < 1.35);
+	return true;
 }
 
 #endif

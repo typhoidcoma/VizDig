@@ -2,6 +2,7 @@
 
 #include "DumpTruck.h"
 #include "GradeJob.h"
+#include "MachineSpec.h"
 #include "Algo/MaxElement.h"
 #include "Algo/MinElement.h"
 #include "SoilPit.h"
@@ -17,7 +18,7 @@ namespace
 	constexpr double SpareCm = 2.5;
 	constexpr int32 MaxFinalPasses = 2;
 	constexpr int32 MaxBuckets = 60;
-	constexpr int32 BucketsPerTruck = 4;
+	constexpr int32 BucketsPerTruck = 8;
 	/** Half the width a pass can be trusted to clear, in centimeters. The bucket's sides reach a little further. */
 	constexpr double LaneHalfWidth = 66.0;
 	/** The bucket hangs this far to the right of the machine's swing center. */
@@ -150,6 +151,20 @@ bool FGradeScript::PlanBucket(const AExcavator& Machine, const AGradeJob& Job, c
 	Lane->FinalPasses += bFinal;
 	const double Deep = (bFinal ? Job.Depth - SpareCm : -Height + LayerCm) - AExcavator::CutsBelowCm;
 
+	const FCylinderSpeeds Speeds = Machine.GetSpeeds();
+	// No faster than the cylinders and pumps can go. Eased moves peak at 1.5 times their average speed.
+	const auto Fastest = [&](const FVector& To, double Peak)
+	{
+		const FVector Travel = To - (Keys.Num() > 0 ? Keys.Last().Lengths : Lengths);
+		double Seconds = 0.0, Oil = 0.0;
+		for (int32 I = 0; I < 3; ++I)
+		{
+			Seconds = FMath::Max(Seconds, FMath::Abs(Travel[I]) / Speeds.At(I, Travel[I]));
+			Oil += FMath::Abs(Travel[I]) * 1.0e4 * MachineSpec::Cylinders[I].Force(1.0, Travel[I] > 0.0);
+		}
+		constexpr double Spare = 1.1;
+		return Spare * Peak * FMath::Max(Seconds, Oil / MachineSpec::PumpFlow);
+	};
 	const auto Bucket = [&](double Seconds, double Reach, double Height, double Pitch, bool bStraight = true)
 	{
 		// The ends of some lanes are just past what the arm can do at this pitch. Go as far as it can.
@@ -161,7 +176,7 @@ bool FGradeScript::PlanBucket(const AExcavator& Machine, const AGradeJob& Job, c
 				FVector Solved;
 				if (SolveLowest(FVector(Try, Height, Pitch), Solved))
 				{
-					Keys.Add({ Seconds, Solved, At, bStraight, FVector(Try, Height, Pitch) });
+					Keys.Add({ FMath::Max(Seconds, Fastest(Solved, bStraight ? 1.0 : 1.5)), Solved, At, bStraight, FVector(Try, Height, Pitch) });
 					bSolved = true;
 					break;
 				}
@@ -172,20 +187,26 @@ bool FGradeScript::PlanBucket(const AExcavator& Machine, const AGradeJob& Job, c
 			UE_LOG(LogTemp, Warning, TEXT("Grade script can't put the bucket %.0f cm out and %.0f cm up at %.0f degrees."), Reach, Height, Pitch);
 		}
 	};
-	const auto Pose = [&](double Seconds, const FVector& To, double ToSwing) { Keys.Add({ Seconds, To, ToSwing, false, FVector::ZeroVector }); };
+	const auto Pose = [&](double Seconds, const FVector& To, double ToSwing) { Keys.Add({ FMath::Max(Seconds, Fastest(To, 1.5)), To, ToSwing, false, FVector::ZeroVector }); };
 
 	// Longer swings take longer.
-	const double SwingSeconds = 3.4 * FMath::Abs(TruckSwing - At) / 60.0;
-	Pose(FMath::Max(0.3, 3.4 * FMath::Abs(Swing - At) / 60.0), Lengths, At);
-	Bucket(2.0, Far + 5, 30, 25, false);
-	Bucket(1.2, Far + 5, -Deep, 25);
+	const auto SwingTime = [](double Degrees)
+	{
+		// What a full bucket at arm's length allows, in deg/s2, with a little to spare. Eased moves peak at 6 times distance over time squared.
+		constexpr double Accel = 15.0;
+		return FMath::Max(0.3, FMath::Sqrt(6.0 * FMath::Abs(Degrees) / Accel));
+	};
+	const double SwingSeconds = SwingTime(TruckSwing - At);
+	Bucket(FMath::Max(2.0, SwingTime(Swing - At)), Far + 12, 30, 25, false);
+	Bucket(1.2, Far + 12, -Deep, 25);
 	Bucket(1.0, Far - 5, -Deep, 14);
 	Bucket(0.7, Far - 45, -Deep, 7);
 	Bucket(3.3, Near - 46, -Deep, 6);
 	Bucket(1.8, Near - 72, -Deep + 2, -30);
 	Bucket(1.0, Near - 75, 30, -40);
 	Lifted = Keys.Num();
-	Pose(2.4, Carry, At);
+	// Clear the ground, then swing while the boom keeps rising, as operators do.
+	Pose(1.0, FVector(338, 384, 323), At);
 	Pose(SwingSeconds, Carry, TruckSwing);
 	Pose(2.2, Emptied, TruckSwing);
 	Pose(0.9, Emptied, TruckSwing);
@@ -262,11 +283,16 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 	const double Behind = FMath::Max((Target - Lengths).GetAbsMax() / 6.0, FMath::Abs(TargetSwing - Swing) / 14.0);
 	const double Rate = FMath::Clamp(1.6 - Behind, 0.0, 1.0);
 
-	const auto Follow = [&](double To, double Soon, double Now, double MaxSpeed) { return FMath::Clamp((Rate * (Soon - To) / Dt + 6.0 * (To - Now)) / MaxSpeed, -1.0, 1.0); };
-	Out.BoomUp = Follow(Target.X, Ahead.X, Lengths.X, Machine.BoomSpeed);
-	Out.StickOut = -Follow(Target.Y, Ahead.Y, Lengths.Y, Machine.StickSpeed);
-	Out.BucketCurl = Follow(Target.Z, Ahead.Z, Lengths.Z, Machine.BucketSpeed);
-	Out.SwingRight = Follow(TargetSwing, AheadSwing, Swing, Machine.SwingSpeed);
+	const FCylinderSpeeds Speeds = Machine.GetSpeeds();
+	const auto Follow = [&](double To, double Soon, double Now, double Up, double Down)
+	{
+		const double Speed = Rate * (Soon - To) / Dt + 6.0 * (To - Now);
+		return FMath::Clamp(Speed / (Speed > 0.0 ? Up : Down), -1.0, 1.0);
+	};
+	Out.BoomUp = Follow(Target.X, Ahead.X, Lengths.X, Speeds.Longer.X, Speeds.Shorter.X);
+	Out.StickOut = -Follow(Target.Y, Ahead.Y, Lengths.Y, Speeds.Longer.Y, Speeds.Shorter.Y);
+	Out.BucketCurl = Follow(Target.Z, Ahead.Z, Lengths.Z, Speeds.Longer.Z, Speeds.Shorter.Z);
+	Out.SwingRight = Follow(TargetSwing, AheadSwing, Swing, Machine.SwingSpeed, Machine.SwingSpeed);
 
 	Time += Dt * Rate;
 	Stalled = Behind >= 1.0 ? Stalled + Dt : 0.0;

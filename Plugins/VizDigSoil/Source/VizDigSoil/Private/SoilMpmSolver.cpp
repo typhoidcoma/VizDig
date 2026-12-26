@@ -17,6 +17,8 @@ BEGIN_SHADER_PARAMETER_STRUCT(FSoilMpmParameters, )
 	SHADER_PARAMETER(float, Lambda)
 	SHADER_PARAMETER(float, Density)
 	SHADER_PARAMETER(float, FrictionAlpha)
+	SHADER_PARAMETER(float, CohesionStrain)
+	SHADER_PARAMETER(float, MaxSwell)
 	SHADER_PARAMETER(float, FloorFriction)
 	SHADER_PARAMETER(float, Gravity)
 	SHADER_PARAMETER(uint32, HasPit)
@@ -377,6 +379,9 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 	Common.Lambda = Settings.YoungsModulusPa * Settings.PoissonRatio / ((1.f + Settings.PoissonRatio) * (1.f - 2.f * Settings.PoissonRatio));
 	Common.Density = Settings.DensityKgM3;
 	Common.FrictionAlpha = FMath::Sqrt(2.f / 3.f) * 2.f * SinPhi / (3.f - SinPhi);
+	// Where the friction cone, moved over by the cohesion, comes to a point.
+	Common.CohesionStrain = Settings.CohesionPa / (FMath::Tan(FMath::DegreesToRadians(Settings.FrictionAngleDeg)) * (Common.Lambda + 2.f / 3.f * Common.Mu));
+	Common.MaxSwell = FMath::Loge(Settings.SwellFactor);
 	Common.FloorFriction = Settings.FloorFriction;
 	Common.Gravity = Settings.GravityMS2;
 	Common.HasPit = Settings.bHasPit ? 1 : 0;

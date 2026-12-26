@@ -16,6 +16,18 @@ struct FExcavatorLevers
 	double TurnRight = 0.0;
 };
 
+/** Things an operator asks for that aren't levers. */
+enum class EOperatorCommand : uint8
+{
+	Restart,
+	WatchScript,
+	Finish,
+	Overlay,
+	Truck,
+	Assist,
+	NextView
+};
+
 UENUM()
 enum class EExcavatorView : uint8
 {
@@ -56,22 +68,34 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Machine|Start", meta = (Units = "deg"))
 	double SwingDegrees = 0.0;
 
-	/** Cylinder speeds at full lever. */
+	/** Cylinder speeds at full lever with nothing else moving. See docs/machine.md. */
 	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (Units = "cm/s"))
-	double BoomSpeed = 36.0;
+	double BoomUpSpeed = 21.5;
 
 	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (Units = "cm/s"))
-	double StickSpeed = 48.0;
+	double BoomDownSpeed = 30.0;
 
 	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (Units = "cm/s"))
-	double BucketSpeed = 46.0;
+	double StickInSpeed = 41.0;
 
+	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (Units = "cm/s"))
+	double StickOutSpeed = 48.0;
+
+	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (Units = "cm/s"))
+	double BucketCurlSpeed = 36.0;
+
+	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (Units = "cm/s"))
+	double BucketDumpSpeed = 43.0;
+
+	FCylinderSpeeds GetSpeeds() const { return { { BoomUpSpeed, StickInSpeed, BucketCurlSpeed }, { BoomDownSpeed, StickOutSpeed, BucketDumpSpeed } }; }
+
+	/** 8.75 rpm. */
 	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (Units = "deg/s"))
-	double SwingSpeed = 50.0;
+	double SwingSpeed = 52.5;
 
-	/** Track speed at full lever. */
+	/** Track speed at full lever, 4.7 km/h. */
 	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (ClampMin = "1", ForceUnits = "cm/s"))
-	double DriveSpeed = 110.0;
+	double DriveSpeed = 130.0;
 
 	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (ClampMin = "1", Units = "deg/s"))
 	double TurnSpeed = 20.0;
@@ -90,18 +114,21 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Machine|Strength")
 	bool bSoilPushesBack = true;
 
-	/** Hydraulic pressure at stall. 35 MPa is typical for this class of machine. */
-	UPROPERTY(EditAnywhere, Category = "Machine|Strength", meta = (ClampMin = "1", ForceUnits = "MPa"))
-	double PressureMPa = 35.0;
-
-	UPROPERTY(EditAnywhere, Category = "Machine|Strength", meta = (ClampMin = "1", ForceUnits = "kN.m"))
-	double SwingTorqueKNm = 140.0;
-
 	/**
 	 * Force along each cylinder (boom, stick, bucket) from a load on the bucket, in newtons. Positive pushes the cylinder longer.
 	 * Force is forward and up; Torque turns forward toward up, in newton-meters about the origin of the soil's bucket frame.
 	 */
 	static FVector CylinderLoads(double Boom, double Stick, double Bucket, const FVector2D& Force, double Torque);
+
+	/** The same, from the weight of the boom, stick and empty bucket. */
+	static FVector WeightLoads(double Boom, double Stick, double Bucket);
+	/** What the swing has to turn, in kg m2. Grows as the arm reaches out and the bucket fills. */
+	static double SwingInertia(double Boom, double Stick, double Bucket, double PayloadKg);
+
+	/** The operator asked for this just now, by key or by gamepad. Commands that throw work away need a button held for a second. */
+	static bool IsAsked(const class APlayerController& Player, EOperatorCommand Command);
+	/** The operator last used a gamepad, not the keyboard. */
+	bool IsOnGamepad() const { return bOnGamepad; }
 
 	/** The hardest-working joint's load, as a share of what it can push. 1 is a stall. */
 	double GetEffort() const { return Effort; }
@@ -141,7 +168,7 @@ public:
 	 * Lengths and Speeds are for the boom, stick and bucket cylinders. Speeds are what they are doing now, not what was asked
 	 * of them, because soil or the end of a cylinder's travel can hold them back.
 	 */
-	static FExcavatorLevers AssistLevers(const FExcavatorLevers& Wanted, const FVector& Lengths, const FVector& Speeds, const FVector& MaxSpeeds, double AboveCm);
+	static FExcavatorLevers AssistLevers(const FExcavatorLevers& Wanted, const FVector& Lengths, const FVector& Speeds, const FCylinderSpeeds& MaxSpeeds, double AboveCm);
 	bool IsAssistOn() const { return bAssist; }
 	/** Grade assist changed the levers this frame. */
 	bool IsAssisting() const { return bAssisting; }
@@ -171,7 +198,7 @@ private:
 	void ApplyPose();
 	void PoseCylinder(const FHydraulicLinkage& Linkage, double Angle, USceneComponent* Parent, USceneComponent* Joint, const FVector& ParentPivot, int32 FirstPart, int32 NumParts);
 	FExcavatorLevers ReadLevers(const class APlayerController& Player) const;
-	void ReadView(const APlayerController& Player);
+	void ReadView(const APlayerController& Player, double Dt);
 
 	TMap<FName, TWeakObjectPtr<USceneComponent>> Parts;
 	double BoomLength = 0.0;
@@ -198,6 +225,7 @@ private:
 	bool bTrackLimit = false;
 	FExcavatorLevers LastLevers;
 	bool bAssist = false;
+	bool bOnGamepad = false;
 	bool bAssisting = false;
 	TSharedPtr<class FGradeScript> GradeScript;
 	double DemoTime = 0.0;

@@ -9,6 +9,7 @@
 #include "HAL/IConsoleManager.h"
 #include "InputCoreTypes.h"
 #include "JobHud.h"
+#include "MachineSpec.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "SiteEffects.h"
@@ -44,8 +45,6 @@ namespace
 		{ TEXT("SM_polySurface815"), { 475.3, 249.1 }, 9.20, true },
 		{ TEXT("SM_polySurface820"), { 520.7, 214.6 }, 267.30, false },
 		{ TEXT("SM_polySurface816"), { 508.1, -97.5 }, 268.10, true } };
-
-	const FCylinderStrength Strengths[3] = { { 0.150, 0.105, 2 }, { 0.170, 0.120, 1 }, { 0.150, 0.105, 1 } };
 
 	FVector2D Side(const FVector& V) { return FVector2D(V.Y, V.Z); }
 	FVector2D Turn(const FVector2D& V, double Radians)
@@ -116,7 +115,7 @@ bool AExcavator::IsScripted()
 	return CVarMachineDemo.GetValueOnGameThread() != 0;
 }
 
-FExcavatorLevers AExcavator::AssistLevers(const FExcavatorLevers& Wanted, const FVector& Lengths, const FVector& Speeds, const FVector& MaxSpeeds, double AboveCm)
+FExcavatorLevers AExcavator::AssistLevers(const FExcavatorLevers& Wanted, const FVector& Lengths, const FVector& Speeds, const FCylinderSpeeds& MaxSpeeds, double AboveCm)
 {
 	constexpr double FollowWithin = 15.0;
 	FExcavatorLevers Out = Wanted;
@@ -148,14 +147,15 @@ FExcavatorLevers AExcavator::AssistLevers(const FExcavatorLevers& Wanted, const 
 	// Closes a share of the gap each second. Going down, slowly enough that the cylinders can stop in time.
 	const double Rate = AboveCm > 0.0 ? 2.5 : 9.0;
 	const double ToGrade = -Rate * AboveCm;
-	const double PerLever = MaxSpeeds.X * Rise.X;
+	// The boom comes down faster than it goes up.
+	const double PerLever = MaxSpeeds.At(0, bFollow ? ToGrade - Others : FMath::Min(ToGrade - Others, Wanted.BoomUp)) * Rise.X;
 	if ((!bFollow && Others + Wanted.BoomUp * PerLever >= ToGrade) || PerLever < 1.0)
 	{
 		return Out;
 	}
 	Out.BoomUp = FMath::Clamp((ToGrade - Others) / PerLever, -1.0, 1.0);
 	// Where the boom couldn't keep up with the other levers, slow them down to match it.
-	const double Ahead = -Wanted.StickOut * MaxSpeeds.Y * Rise.Y + Wanted.BucketCurl * MaxSpeeds.Z * Rise.Z;
+	const double Ahead = -Wanted.StickOut * MaxSpeeds.At(1, -Wanted.StickOut) * Rise.Y + Wanted.BucketCurl * MaxSpeeds.At(2, Wanted.BucketCurl) * Rise.Z;
 	const double Needed = FMath::Abs(Ahead / PerLever);
 	constexpr double Most = 0.3;
 	if (Needed > Most)
@@ -498,9 +498,68 @@ FVector AExcavator::CylinderLoads(double Boom, double Stick, double Bucket, cons
 	return Out;
 }
 
+namespace
+{
+	/** Where the boom, stick and bucket balance, in the rest pose of the machine's side plane. Estimates. */
+	const FVector2D BalancePoints[3] = { { 110, 140 }, { 455, 80 }, { 470, -165 } };
+
+	/** Where they are now. Payload goes with the bucket. */
+	void PlaceBalancePoints(double Boom, double Stick, double Bucket, FVector2D (&Out)[3])
+	{
+		const double Angles[3] = { AExcavator::BoomLinkage.AngleAt(Boom), AExcavator::StickLinkage.AngleAt(Stick), AExcavator::BucketLinkage.AngleAt(Bucket) };
+		const FVector2D Joints[3] = { AExcavator::BoomLinkage.Joint, AExcavator::StickLinkage.Joint, AExcavator::BucketLinkage.Joint };
+		for (int32 Part = 0; Part < 3; ++Part)
+		{
+			Out[Part] = BalancePoints[Part];
+			for (int32 I = Part; I >= 0; --I)
+			{
+				Out[Part] = Joints[I] + Turn(Out[Part] - Joints[I], Angles[I]);
+			}
+		}
+	}
+}
+
+FVector AExcavator::WeightLoads(double Boom, double Stick, double Bucket)
+{
+	// How the arm's height energy changes with each cylinder's length.
+	constexpr double Small = 0.01, Gravity = 9.81;
+	FVector Out = FVector::ZeroVector;
+	for (int32 I = 0; I < 3; ++I)
+	{
+		FVector Low(Boom, Stick, Bucket), High = Low;
+		Low[I] -= Small;
+		High[I] += Small;
+		FVector2D Below[3], Above[3];
+		PlaceBalancePoints(Low.X, Low.Y, Low.Z, Below);
+		PlaceBalancePoints(High.X, High.Y, High.Z, Above);
+		for (int32 Part = 0; Part < 3; ++Part)
+		{
+			Out[I] -= MachineSpec::ArmKg[Part] * Gravity * (Above[Part].Y - Below[Part].Y) / (2.0 * Small);
+		}
+	}
+	return Out;
+}
+
+double AExcavator::SwingInertia(double Boom, double Stick, double Bucket, double PayloadKg)
+{
+	using namespace MachineSpec;
+	FVector2D At[3];
+	PlaceBalancePoints(Boom, Stick, Bucket, At);
+	double Sum = CounterweightKg * FMath::Square(CounterweightM) + HouseKg * FMath::Square(HouseM);
+	for (int32 Part = 0; Part < 3; ++Part)
+	{
+		const double Kg = ArmKg[Part] + (Part == 2 ? FMath::Max(0.0, PayloadKg) : 0.0);
+		Sum += Kg * FMath::Square((At[Part].X - HousePivot.Y) / 100.0);
+	}
+	// The boom is long enough that its own length counts.
+	const double Level = 6.5 * FMath::Cos(BoomLinkage.AngleAt(Boom) + 0.36);
+	return Sum + ArmKg[0] * Level * Level / 12.0;
+}
+
 void AExcavator::UpdateLoads(double Dt)
 {
-	double Now[4] = {};
+	const FVector Weight = WeightLoads(BoomLength, StickLength, BucketLength);
+	double Now[4] = { Weight.X, Weight.Y, Weight.Z, 0.0 };
 	SoilForce = 0.0;
 	if (bSoilPushesBack && Pit.IsValid())
 	{
@@ -512,9 +571,9 @@ void AExcavator::UpdateLoads(double Dt)
 		const FVector Cylinders = CylinderLoads(BoomLength, StickLength, BucketLength,
 			FVector2D(Load.Force | Forward, Load.Force | Up), Load.Torque | (Forward ^ Up));
 		const FVector Arm = (BucketFrame().GetLocation() - House->GetComponentLocation()) / 100.0;
-		Now[0] = Cylinders.X;
-		Now[1] = Cylinders.Y;
-		Now[2] = Cylinders.Z;
+		Now[0] += Cylinders.X;
+		Now[1] += Cylinders.Y;
+		Now[2] += Cylinders.Z;
 		Now[3] = ((Arm ^ Load.Force) + Load.Torque) | Up;
 	}
 	// Soil force is noisy from frame to frame.
@@ -577,6 +636,27 @@ void AExcavator::PoseCylinder(const FHydraulicLinkage& Linkage, double Angle, US
 	}
 }
 
+bool AExcavator::IsAsked(const APlayerController& Player, EOperatorCommand Command)
+{
+	const auto Pressed = [&](const FKey& Key, const FKey& Button) { return Player.WasInputKeyJustPressed(Key) || Player.WasInputKeyJustPressed(Button); };
+	const auto Held = [&](const FKey& Key, const FKey& Button)
+	{
+		constexpr float HoldSeconds = 1.f;
+		const float Down = Player.IsInputKeyDown(Button) ? Player.GetInputKeyTimeDown(Button) : 0.f;
+		return Player.WasInputKeyJustPressed(Key) || (Down >= HoldSeconds && Down - Player.GetWorld()->DeltaRealTimeSeconds < HoldSeconds);
+	};
+	switch (Command)
+	{
+	case EOperatorCommand::Restart: return Held(EKeys::R, EKeys::Gamepad_Special_Right);
+	case EOperatorCommand::WatchScript: return Held(EKeys::P, EKeys::Gamepad_RightShoulder);
+	case EOperatorCommand::Finish: return Held(EKeys::J, EKeys::Gamepad_Special_Left);
+	case EOperatorCommand::Overlay: return Pressed(EKeys::G, EKeys::Gamepad_FaceButton_Left);
+	case EOperatorCommand::Truck: return Pressed(EKeys::T, EKeys::Gamepad_FaceButton_Bottom);
+	case EOperatorCommand::Assist: return Pressed(EKeys::F, EKeys::Gamepad_FaceButton_Right);
+	default: return Player.WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top);
+	}
+}
+
 FExcavatorLevers AExcavator::ReadLevers(const APlayerController& Player) const
 {
 	// A key is all or nothing, which is too coarse to finish a grade. Shift eases the levers.
@@ -594,8 +674,15 @@ FExcavatorLevers AExcavator::ReadLevers(const APlayerController& Player) const
 	// ISO layout. On a gamepad, pushing the right stick forward lowers the boom, as in a real cab.
 	const double Across = Mix(Keys(EKeys::D, EKeys::A), Pad(EKeys::Gamepad_LeftX));
 	const double Ahead = Mix(Keys(EKeys::W, EKeys::S), Pad(EKeys::Gamepad_LeftY));
-	// Holding this puts the left hand on the tracks.
-	const bool bTracks = Player.IsInputKeyDown(EKeys::SpaceBar) || Player.IsInputKeyDown(EKeys::Gamepad_LeftShoulder);
+	if (Player.IsInputKeyDown(EKeys::Gamepad_LeftShoulder))
+	{
+		// Both hands on the travel levers, one for each track.
+		const double Left = Pad(EKeys::Gamepad_LeftY), Right = Pad(EKeys::Gamepad_RightY);
+		Out.Drive = 0.5 * (Left + Right);
+		Out.TurnRight = 0.5 * (Left - Right);
+		return Out;
+	}
+	const bool bTracks = Player.IsInputKeyDown(EKeys::SpaceBar);
 	(bTracks ? Out.TurnRight : Out.SwingRight) = Across;
 	(bTracks ? Out.Drive : Out.StickOut) = Ahead;
 	Out.BoomUp = Mix(Keys(EKeys::Up, EKeys::Down), -Pad(EKeys::Gamepad_RightY));
@@ -611,13 +698,13 @@ void AExcavator::Tick(float DeltaSeconds)
 	FExcavatorLevers Levers;
 	if (const APlayerController* Player = Cast<APlayerController>(GetController()))
 	{
-		const bool bSwap = Player->WasInputKeyJustPressed(EKeys::P);
+		const bool bSwap = IsAsked(*Player, EOperatorCommand::WatchScript);
 		if (bSwap)
 		{
 			// Watch the script do the job, or take the levers back.
 			CVarMachineDemo->Set(IsScripted() ? 0 : 3, ECVF_SetByConsole);
 		}
-		if (bSwap || Player->WasInputKeyJustPressed(EKeys::R))
+		if (bSwap || IsAsked(*Player, EOperatorCommand::Restart))
 		{
 			SetActorTransform(Home);
 			LoadStart();
@@ -637,13 +724,26 @@ void AExcavator::Tick(float DeltaSeconds)
 				Truck->Reset();
 			}
 		}
-		if (Truck.IsValid() && (Player->WasInputKeyJustPressed(EKeys::T) || Player->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom)))
+		if (Truck.IsValid() && IsAsked(*Player, EOperatorCommand::Truck))
 		{
 			Truck->StartTrip();
 		}
-		ReadView(*Player);
+		ReadView(*Player, Dt);
 		Levers = ReadLevers(*Player);
-		if (Player->WasInputKeyJustPressed(EKeys::F) || Player->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Right))
+		// The help shows the controls that were last used.
+		for (const FKey& Key : { EKeys::W, EKeys::A, EKeys::S, EKeys::D, EKeys::Up, EKeys::Down, EKeys::Left, EKeys::Right, EKeys::SpaceBar })
+		{
+			bOnGamepad &= !Player->IsInputKeyDown(Key);
+		}
+		for (const FKey& Key : { EKeys::Gamepad_LeftX, EKeys::Gamepad_LeftY, EKeys::Gamepad_RightX, EKeys::Gamepad_RightY })
+		{
+			bOnGamepad |= FMath::Abs(Player->GetInputAnalogKeyState(Key)) > 0.3;
+		}
+		for (const FKey& Key : { EKeys::Gamepad_FaceButton_Bottom, EKeys::Gamepad_FaceButton_Top, EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_Special_Right, EKeys::Gamepad_Special_Left })
+		{
+			bOnGamepad |= Player->IsInputKeyDown(Key);
+		}
+		if (IsAsked(*Player, EOperatorCommand::Assist))
 		{
 			bAssist = !bAssist;
 		}
@@ -653,7 +753,7 @@ void AExcavator::Tick(float DeltaSeconds)
 	if (bAssist && !IsScripted() && Job.IsValid() && Job->GetBucketAboveTarget(AboveGrade))
 	{
 		const FExcavatorLevers Wanted = Levers;
-		Levers = AssistLevers(Wanted, FVector(BoomLength, StickLength, BucketLength), FVector(BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed), FVector(BoomSpeed, StickSpeed, BucketSpeed), AboveGrade);
+		Levers = AssistLevers(Wanted, FVector(BoomLength, StickLength, BucketLength), FVector(BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed), GetSpeeds(), AboveGrade);
 		bAssisting = Levers.BoomUp != Wanted.BoomUp || Levers.StickOut != Wanted.StickOut;
 	}
 	if (CVarMachineDemo.GetValueOnGameThread() == 3 && Job.IsValid())
@@ -704,7 +804,7 @@ void AExcavator::Tick(float DeltaSeconds)
 	{
 		for (int32 Way = 0; Way < 2; ++Way)
 		{
-			const double Strength = Joint < 3 ? Strengths[Joint].Force(PressureMPa * 1.0e6, Way == 1) : SwingTorqueKNm * 1000.0;
+			const double Strength = Joint < 3 ? MachineSpec::Cylinders[Joint].Force(MachineSpec::PressureMPa * 1.0e6, Way == 1) : MachineSpec::SwingTorqueKNm * 1000.0;
 			const double Now = FMath::Clamp((Way == 1 ? -1.0 : 1.0) * Loads[Joint] / Strength, 0.0, 1.0);
 			double& Share = Shares[Joint][Way];
 			Share = Now + (Share - Now) * (Now > Share ? Rise : Fall);
@@ -747,29 +847,33 @@ void AExcavator::Tick(float DeltaSeconds)
 			Axis.Speed = 0.0;
 		}
 	};
-	const auto Move = [&](int32 Joint, FMachineAxis& Axis, double& Length, const FHydraulicLinkage& Linkage, double Lever, double MaxSpeed)
+	const FCylinderSpeeds Speeds = GetSpeeds();
+	// Extending the stick cylinder pulls the stick in.
+	const FVector Asked(Levers.BoomUp, -Levers.StickOut, Levers.BucketCurl);
+	FVector AskedSpeed, AskedShare;
+	for (int32 I = 0; I < 3; ++I)
 	{
-		// Pushing harder leaves less speed, down to a stall. Soil also stops the arm faster than its own brakes.
+		AskedSpeed[I] = Asked[I] * Speeds.At(I, Asked[I]);
+		AskedShare[I] = Shares[I][Asked[I] > 0.0 ? 1 : 0];
+	}
+	const bool bSwingSpeedingUp = Levers.SwingRight * SwingAxis.Speed > 0.0 && FMath::Abs(SwingAxis.Speed) < 0.95 * FMath::Abs(Levers.SwingRight) * SwingSpeed;
+	const double Pumps = MachineSpec::PumpShare(AskedSpeed, AskedShare, Levers.SwingRight != 0.0 ? FMath::DegreesToRadians(SwingAxis.Speed) : 0.0, bSwingSpeedingUp);
+	const auto Move = [&](int32 Joint, FMachineAxis& Axis, double& Length, const FHydraulicLinkage& Linkage)
+	{
+		const double Lever = Asked[Joint], MaxSpeed = Speeds.At(Joint, Lever != 0.0 ? Lever : Axis.Speed);
+		// Soil also stops the arm faster than its own brakes.
 		const double Share = Resistance(Joint, Lever);
 		// About 0.4 s to full speed and 0.25 s to stop.
-		MoveWithin(Axis, Length, Lever * (1.0 - Share), MaxSpeed, MaxSpeed / 0.4, MaxSpeed / 0.25 * (1.0 + 4.0 * Share), Linkage.MinLength, Linkage.MaxLength);
+		MoveWithin(Axis, Length, Lever * Pumps * MachineSpec::Relief(Share), MaxSpeed, MaxSpeed / 0.4, MaxSpeed / 0.25 * (1.0 + 4.0 * Share), Linkage.MinLength, Linkage.MaxLength);
 	};
-	Move(0, BoomAxis, BoomLength, BoomLinkage, Levers.BoomUp, BoomSpeed);
-	// Extending the stick cylinder pulls the stick in.
-	Move(1, StickAxis, StickLength, StickLinkage, -Levers.StickOut, StickSpeed);
-	Move(2, BucketAxis, BucketLength, BucketLinkage, Levers.BucketCurl, BucketSpeed);
+	Move(0, BoomAxis, BoomLength, BoomLinkage);
+	Move(1, StickAxis, StickLength, StickLinkage);
+	Move(2, BucketAxis, BucketLength, BucketLinkage);
 
-	// The further out the bucket is, the harder the machine is to swing.
-	double Reach = 600.0;
-	const USceneComponent* House = FindPart(TEXT("House"));
-	const USceneComponent* Bucket = FindPart(TEXT("Bucket"));
-	if (House && Bucket)
-	{
-		Reach = FVector::Dist2D(House->GetComponentLocation(), Bucket->GetComponentLocation());
-	}
-	const double Inertia = 0.5 + 0.5 * FMath::Square(Reach / 600.0);
+	// The motor's torque against everything it has to turn, starting and stopping.
+	const double SwingAccel = FMath::RadiansToDegrees(MachineSpec::SwingTorqueKNm * 1000.0 / SwingInertia(BoomLength, StickLength, BucketLength, GetPayloadKg()));
 	const double SwingShare = Resistance(3, Levers.SwingRight);
-	MoveWithin(SwingAxis, Swing, Levers.SwingRight * (1.0 - SwingShare), SwingSpeed, SwingSpeed / (1.6 * Inertia), SwingSpeed / (1.1 * Inertia) * (1.0 + 4.0 * SwingShare), -1.0e9, 1.0e9);
+	MoveWithin(SwingAxis, Swing, Levers.SwingRight * MachineSpec::Relief(SwingShare), SwingSpeed, SwingAccel * (1.0 - 0.8 * SwingShare), SwingAccel * (1.0 + 4.0 * SwingShare), -1.0e9, 1.0e9);
 	ApplyPose();
 	DriveTracks(Dt, Levers);
 	DustFromBucket();
@@ -802,19 +906,24 @@ void AExcavator::SetView(EExcavatorView NewView)
 	OrbitDistance = View == EExcavatorView::Machine ? 1700.0 : 650.0;
 }
 
-void AExcavator::ReadView(const APlayerController& Player)
+void AExcavator::ReadView(const APlayerController& Player, double Dt)
 {
 	if (Player.WasInputKeyJustPressed(EKeys::One)) { SetView(EExcavatorView::Machine); }
 	if (Player.WasInputKeyJustPressed(EKeys::Two)) { SetView(EExcavatorView::Operator); }
 	if (Player.WasInputKeyJustPressed(EKeys::Three)) { SetView(EExcavatorView::Bucket); }
-	if (Player.WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top)) { SetView(EExcavatorView((uint8(View) + 1) % 3)); }
+	if (IsAsked(Player, EOperatorCommand::NextView)) { SetView(EExcavatorView((uint8(View) + 1) % 3)); }
 
 	float X = 0.f, Y = 0.f;
 	Player.GetInputMouseDelta(X, Y);
-	Orbit.Yaw += X * 2.5;
-	Orbit.Pitch = FMath::Clamp(Orbit.Pitch + Y * 2.5, -80.0, View == EExcavatorView::Operator ? 45.0 : 5.0);
+	// The sticks are the machine's levers, so the D-pad looks around and the triggers zoom.
+	constexpr double LookSpeed = 70.0;
+	const auto Pad = [&](const FKey& Plus, const FKey& Minus) { return LookSpeed * Dt * (double(Player.IsInputKeyDown(Plus)) - double(Player.IsInputKeyDown(Minus))); };
+	Orbit.Yaw += X * 2.5 + Pad(EKeys::Gamepad_DPad_Right, EKeys::Gamepad_DPad_Left);
+	Orbit.Pitch = FMath::Clamp(Orbit.Pitch + Y * 2.5 + Pad(EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Down), -80.0, View == EExcavatorView::Operator ? 45.0 : 5.0);
 	if (Player.WasInputKeyJustPressed(EKeys::MouseScrollUp)) { OrbitDistance = FMath::Max(250.0, OrbitDistance * 0.9); }
 	if (Player.WasInputKeyJustPressed(EKeys::MouseScrollDown)) { OrbitDistance = FMath::Min(4000.0, OrbitDistance / 0.9); }
+	const double Zoom = Player.GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis) - Player.GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis);
+	if (FMath::Abs(Zoom) > 0.1) { OrbitDistance = FMath::Clamp(OrbitDistance * FMath::Exp(-1.2 * Zoom * Dt), 250.0, 4000.0); }
 }
 
 void AExcavator::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)

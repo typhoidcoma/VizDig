@@ -650,7 +650,7 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 		const bool bScript = Job->WasScripted();
 		switch (Job->GetTimer().GetPhase())
 		{
-		case ECyclePhase::Dig: Status = !bScript && Job->HasReachedGoal() ? TEXT("Grade reached. J to finish, or keep improving") : TEXT("Digging to grade"); break;
+		case ECyclePhase::Dig: Status = !bScript && Job->HasReachedGoal() ? Machine->IsOnGamepad() ? TEXT("Grade reached. Hold View to finish, or keep improving") : TEXT("Grade reached. J to finish, or keep improving") : TEXT("Digging to grade"); break;
 		case ECyclePhase::Swing: Status = TEXT("Loaded, swinging to the truck"); break;
 		case ECyclePhase::Dump: Status = TEXT("Dumping into the truck"); break;
 		case ECyclePhase::Return: Status = TEXT("Returning to the pit"); break;
@@ -673,7 +673,9 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 		P.Text(Status, A + FVector2f(38, 10), Font, Bone);
 	}
 	const float Y = P.Height - Margin - 20.f;
-	const FString Keys = TEXT("W/S stick    A/D swing    Up/Down boom    Left/Right bucket    Space + WASD drive    Shift slow    F grade assist    T truck    G overlay    J finish    R restart    P watch script    1 2 3 views");
+	const FString Keys = Machine->IsOnGamepad()
+		? TEXT("L stick: stick, swing    R stick: boom, bucket    LB + sticks: tracks    A truck    B grade assist    X overlay    Y view    D-pad look    LT/RT zoom    Hold: View finish, Menu restart, RB script")
+		: TEXT("W/S stick    A/D swing    Up/Down boom    Left/Right bucket    Space + WASD drive    Shift slow    F grade assist    T truck    G overlay    J finish    R restart    P watch script    1 2 3 views");
 	const FSlateFontInfo Font = P.Words(12.f);
 	const float W = P.Measure(Keys, Font).X + 36.f;
 	P.Panel(FVector2f(Margin, Y - 7.f), FVector2f(W, 30));
@@ -829,7 +831,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	P.Box(A + FVector2f(Edge, H - 58), FVector2f(W - 2.f * Edge, 1), Line);
 	const FString Saved = Job->GetReportPath().IsEmpty() ? FString(TEXT("The report could not be saved.")) : FString::Printf(TEXT("Saved as %s"), *FPaths::GetCleanFilename(Job->GetReportPath()));
 	P.Text(Saved, A + FVector2f(Edge, H - 41), P.Words(12.f), Steel);
-	P.Text(TEXT("R to dig again     P to watch the script"), A + FVector2f(W - Edge, H - 41), P.Words(13.f, true), Bone, EAlign::Right);
+	P.Text(Machine->IsOnGamepad() ? TEXT("Hold Menu to dig again     Hold RB to watch the script") : TEXT("R to dig again     P to watch the script"), A + FVector2f(W - Edge, H - 41), P.Words(13.f, true), Bone, EAlign::Right);
 	P.Layer -= 4;
 }
 

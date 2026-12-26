@@ -61,7 +61,7 @@ public:
 
 	/** Finishing in this time or less earns full points for speed. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", Units = "s"))
-	double ParTime = 400.0;
+	double ParTime = 550.0;
 
 	/** The grade is reached once this much of the area is within tolerance. A script stops there. A person decides when to stop. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", ClampMax = "100", Units = "percent"))

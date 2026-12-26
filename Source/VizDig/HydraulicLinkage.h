@@ -28,6 +28,15 @@ struct FHydraulicLinkage
 	}
 };
 
+/** Full-lever speeds of the boom, stick and bucket cylinders, in cm/s. */
+struct FCylinderSpeeds
+{
+	FVector Longer;
+	FVector Shorter;
+
+	double At(int32 Cylinder, double Way) const { return Way > 0.0 ? Longer[Cylinder] : Shorter[Cylinder]; }
+};
+
 /** A cylinder's strength, in meters and pascals. */
 struct FCylinderStrength
 {
@@ -36,7 +45,7 @@ struct FCylinderStrength
 	int32 Count;
 
 	/** Newtons. Retracting is weaker because the rod takes up part of the piston. */
-	double Force(double Pressure, bool bExtending) const
+	constexpr double Force(double Pressure, bool bExtending) const
 	{
 		return Count * Pressure * UE_DOUBLE_PI * 0.25 * (Bore * Bore - (bExtending ? 0.0 : Rod * Rod));
 	}

@@ -44,6 +44,18 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "5", ClampMax = "50", Units = "deg"))
 	float FrictionAngle = 35.f;
 
+	/** Weight of undisturbed ground. The default is Caterpillar's figure for loam, 1250 once dug. */
+	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "800", ClampMax = "2500"))
+	float BankDensity = 1540.f;
+
+	/** Volume of dug soil over its volume in the ground. */
+	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "1", ClampMax = "1.6"))
+	float SwellFactor = 1.23f;
+
+	/** How well undisturbed soil sticks together, which lets it stand in a steep cut. Moist sandy loam is 5 to 15 kPa. */
+	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "0", ClampMax = "30", ForceUnits = "kPa"))
+	float Cohesion = 8.f;
+
 	/** Grid cell size. Halving it costs about sixteen times as much. */
 	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "5", ClampMax = "20", Units = "cm"))
 	float CellSize = 10.f;
@@ -73,7 +85,9 @@ public:
 	void ResetSoil();
 
 	FSoilLoad GetLoad() const;
-	double GetDensity() const;
+	/** In the ground, and once dug. kg/m3. */
+	double GetDensity() const { return BankDensity; }
+	double GetLooseDensity() const { return BankDensity / SwellFactor; }
 	/**
 	 * The ground in the pit as last scanned, about eight times a second. Meters, from this component's origin.
 	 * Does nothing and returns false if Out already holds the latest scan.

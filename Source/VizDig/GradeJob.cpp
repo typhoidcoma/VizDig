@@ -111,7 +111,7 @@ double AGradeJob::GetTonnesPerHour() const
 double AGradeJob::FillFactor(double PayloadKg) const
 {
 	static const double LevelFullM3 = FSoilBucketShape::Excavator().VolumeM3;
-	return Pit.IsValid() ? PayloadKg / (LevelFullM3 * Pit->Soil->GetDensity()) : 0.0;
+	return Pit.IsValid() ? PayloadKg / (LevelFullM3 * Pit->Soil->GetLooseDensity()) : 0.0;
 }
 
 FJobRun AGradeJob::GetRun() const
@@ -216,9 +216,9 @@ void AGradeJob::Tick(float DeltaSeconds)
 	}
 	if (const APlayerController* Player = Cast<APlayerController>(Machine->GetController()))
 	{
-		if (Player->WasInputKeyJustPressed(EKeys::R) || Player->WasInputKeyJustPressed(EKeys::P)) { Restart(); }
-		if (Player->WasInputKeyJustPressed(EKeys::J)) { Finish(); }
-		if (Player->WasInputKeyJustPressed(EKeys::G)) { SetOverlayShown(!bShowOverlay); }
+		if (AExcavator::IsAsked(*Player, EOperatorCommand::Restart) || AExcavator::IsAsked(*Player, EOperatorCommand::WatchScript)) { Restart(); }
+		if (AExcavator::IsAsked(*Player, EOperatorCommand::Finish)) { Finish(); }
+		if (AExcavator::IsAsked(*Player, EOperatorCommand::Overlay)) { SetOverlayShown(!bShowOverlay); }
 	}
 	if (Stage != EJobStage::Done)
 	{
@@ -338,6 +338,7 @@ void AGradeJob::WriteReport()
 	Json->WriteObjectStart(TEXT("soil"));
 	Json->WriteValue(TEXT("friction_deg"), double(Pit->Soil->FrictionAngle));
 	Json->WriteValue(TEXT("density_kg_m3"), Pit->Soil->GetDensity());
+	Json->WriteValue(TEXT("loose_density_kg_m3"), Pit->Soil->GetLooseDensity());
 	Json->WriteValue(TEXT("cell_cm"), double(Pit->Soil->CellSize));
 	Json->WriteObjectEnd();
 	Json->WriteObjectStart(TEXT("target"));
