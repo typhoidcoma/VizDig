@@ -451,6 +451,8 @@ void UJobHud::PaintDepthGauge(FHudPainter& P) const
 	const FVector2f A(P.Width - Margin - W, Margin + 372 + 14);
 	P.Panel(A, FVector2f(W, H));
 	P.Title(TEXT("BUCKET"), A + FVector2f(Pad, 14), W - 2.f * Pad);
+	const bool bAssistOn = Machine->IsAssistOn();
+	P.Label(bAssistOn ? TEXT("Grade assist on") : TEXT("Grade assist off"), A + FVector2f(W - Pad, 16), EAlign::Right, bAssistOn ? P.Accent : Steel);
 	const bool bOver = Now.bBucketOver;
 	const bool bOnGrade = FMath::Abs(Now.BucketCm) <= Job->Tolerance;
 	const TCHAR* Word = !bOver ? TEXT("Not over the target") : bOnGrade ? TEXT("On grade") : Now.BucketCm > 0.0 ? TEXT("Above grade") : TEXT("Too deep");
@@ -485,8 +487,9 @@ void UJobHud::PaintCompare(FHudPainter& P, const FVector2f& At, float Width) con
 	const FJobRun Run = Job->GetRun();
 	struct FRow { const TCHAR* Name; TOptional<FJobRun> Run; bool bThis; };
 	const FRow Rows[] = {
-		{ Job->WasScripted() ? TEXT("This run (script)") : TEXT("You, this run"), Run, true },
+		{ Job->WasScripted() ? TEXT("This run (script)") : Job->WasAssisted() ? TEXT("You, with assist") : TEXT("You, this run"), Run, true },
 		{ TEXT("Your best before"), Job->GetPersonBest(), false },
+		{ TEXT("Best with assist"), Job->GetAssistBest(), false },
 		{ TEXT("Script's best"), Job->GetScriptBest(), false } };
 	P.Title(TEXT("SCORE"), At);
 	P.Label(TEXT("Error"), At + FVector2f(Width - 190, 0), EAlign::Right);
@@ -639,7 +642,7 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 		P.Text(Status, A + FVector2f(38, 10), Font, Bone);
 	}
 	const float Y = P.Height - Margin - 20.f;
-	const FString Keys = TEXT("W/S stick     A/D swing     Up/Down boom     Left/Right bucket     Shift slow     T truck     G overlay     J finish     R restart     P watch the script     1 2 3 views");
+	const FString Keys = TEXT("W/S stick     A/D swing     Up/Down boom     Left/Right bucket     Shift slow     F grade assist     T truck     G overlay     J finish     R restart     P watch the script     1 2 3 views");
 	const FSlateFontInfo Font = P.Words(12.f);
 	const float W = P.Measure(Keys, Font).X + 36.f;
 	P.Panel(FVector2f(0.5f * (P.Width - W), Y - 7.f), FVector2f(W, 30));
@@ -782,7 +785,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	}
 	P.Layer -= 2;
 
-	PaintCompare(P, A + FVector2f(Edge, 554), ChartW);
+	PaintCompare(P, A + FVector2f(Edge, 530), ChartW);
 
 	// The finished ground.
 	const float MapW = W - 2.f * Edge - ChartW - 44.f;

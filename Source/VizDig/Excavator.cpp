@@ -114,6 +114,56 @@ bool AExcavator::IsScripted()
 	return CVarMachineDemo.GetValueOnGameThread() != 0;
 }
 
+FExcavatorLevers AExcavator::AssistLevers(const FExcavatorLevers& Wanted, const FVector& Lengths, const FVector& Speeds, const FVector& MaxSpeeds, double AboveCm)
+{
+	constexpr double FollowWithin = 15.0;
+	FExcavatorLevers Out = Wanted;
+	if (Wanted.BoomUp == 0.0 && Wanted.StickOut == 0.0 && Wanted.BucketCurl == 0.0)
+	{
+		return Out;
+	}
+	const bool bFollow = Wanted.BoomUp == 0.0 && Wanted.StickOut != 0.0 && FMath::Abs(AboveCm) < FollowWithin;
+	// Look a moment ahead. The lowest point can jump from the teeth to the back of the bucket, and the boom needs time to react.
+	constexpr double LookAhead = 0.05;
+	FVector Soon = Lengths + Speeds * LookAhead;
+	const FHydraulicLinkage* Linkages[3] = { &BoomLinkage, &StickLinkage, &BucketLinkage };
+	for (int32 I = 0; I < 3; ++I)
+	{
+		Soon[I] = FMath::Clamp(Soon[I], Linkages[I]->MinLength, Linkages[I]->MaxLength);
+	}
+	AboveCm = FMath::Min(AboveCm, AboveCm + LowestPoint(Soon.X, Soon.Y, Soon.Z) - LowestPoint(Lengths.X, Lengths.Y, Lengths.Z));
+	// How the bucket's lowest point moves for each centimeter of each cylinder.
+	constexpr double Small = 0.05;
+	FVector Rise;
+	for (int32 I = 0; I < 3; ++I)
+	{
+		FVector Low = Soon, High = Soon;
+		Low[I] -= Small;
+		High[I] += Small;
+		Rise[I] = (LowestPoint(High.X, High.Y, High.Z) - LowestPoint(Low.X, Low.Y, Low.Z)) / (2.0 * Small);
+	}
+	const double Others = Speeds.Y * Rise.Y + Speeds.Z * Rise.Z;
+	// Closes a share of the gap each second. Going down, slowly enough that the cylinders can stop in time.
+	const double Rate = AboveCm > 0.0 ? 2.5 : 9.0;
+	const double ToGrade = -Rate * AboveCm;
+	const double PerLever = MaxSpeeds.X * Rise.X;
+	if ((!bFollow && Others + Wanted.BoomUp * PerLever >= ToGrade) || PerLever < 1.0)
+	{
+		return Out;
+	}
+	Out.BoomUp = FMath::Clamp((ToGrade - Others) / PerLever, -1.0, 1.0);
+	// Where the boom couldn't keep up with the other levers, slow them down to match it.
+	const double Ahead = -Wanted.StickOut * MaxSpeeds.Y * Rise.Y + Wanted.BucketCurl * MaxSpeeds.Z * Rise.Z;
+	const double Needed = FMath::Abs(Ahead / PerLever);
+	constexpr double Most = 0.3;
+	if (Needed > Most)
+	{
+		Out.StickOut *= Most / Needed;
+		Out.BucketCurl *= Most / Needed;
+	}
+	return Out;
+}
+
 double AExcavator::LowestPoint(double Boom, double Stick, double Bucket)
 {
 	double Lowest = UE_BIG_NUMBER;
@@ -445,6 +495,18 @@ void AExcavator::Tick(float DeltaSeconds)
 		}
 		ReadView(*Player);
 		Levers = ReadLevers(*Player);
+		if (Player->WasInputKeyJustPressed(EKeys::F) || Player->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Right))
+		{
+			bAssist = !bAssist;
+		}
+	}
+	bAssisting = false;
+	double AboveGrade = 0.0;
+	if (bAssist && !IsScripted() && Job.IsValid() && Job->GetBucketAboveTarget(AboveGrade))
+	{
+		const FExcavatorLevers Wanted = Levers;
+		Levers = AssistLevers(Wanted, FVector(BoomLength, StickLength, BucketLength), FVector(BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed), FVector(BoomSpeed, StickSpeed, BucketSpeed), AboveGrade);
+		bAssisting = Levers.BoomUp != Wanted.BoomUp || Levers.StickOut != Wanted.StickOut;
 	}
 	if (CVarMachineDemo.GetValueOnGameThread() == 3 && Job.IsValid())
 	{

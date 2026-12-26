@@ -73,6 +73,58 @@ bool FVizDigTeethTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigAssistTest, "VizDig.Machine.AssistHoldsGrade", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigAssistTest::RunTest(const FString& Parameters)
+{
+	const FHydraulicLinkage* Linkages[] = { &AExcavator::BoomLinkage, &AExcavator::StickLinkage, &AExcavator::BucketLinkage };
+	const FVector Speeds(36.0, 48.0, 46.0);
+	constexpr double Grade = -30.0;
+	for (const double Dt : { 1.0 / 60.0, 1.0 / 30.0 })
+	{
+		FVector L;
+		TestTrue(TEXT("Starts above the far end"), AExcavator::SolveTeeth(720.0, 40.0, 20.0, L));
+		FMachineAxis Axes[3];
+		double Lowest = 1.0e9, WorstPull = 0.0;
+		const auto Run = [&](const FExcavatorLevers& Wanted, double Seconds, double MeasureAfter)
+		{
+			for (double T = 0.0; T < Seconds; T += Dt)
+			{
+				const FExcavatorLevers Out = AExcavator::AssistLevers(Wanted, L, FVector(Axes[0].Speed, Axes[1].Speed, Axes[2].Speed), Speeds, AExcavator::LowestPoint(L.X, L.Y, L.Z) - Grade);
+				const double Levers[3] = { Out.BoomUp, -Out.StickOut, Out.BucketCurl };
+				for (int32 I = 0; I < 3; ++I)
+				{
+					L[I] = Axes[I].Step(L[I], Levers[I], Speeds[I], Speeds[I] / 0.4, Speeds[I] / 0.25, Linkages[I]->MinLength, Linkages[I]->MaxLength, Dt);
+				}
+				const double Above = AExcavator::LowestPoint(L.X, L.Y, L.Z) - Grade;
+				Lowest = FMath::Min(Lowest, Above);
+				WorstPull = T > MeasureAfter ? FMath::Max(WorstPull, FMath::Abs(Above)) : WorstPull;
+			}
+		};
+		// Hold the boom down hard, then only pull the stick.
+		FExcavatorLevers Levers;
+		Levers.BoomUp = -1.0;
+		Run(Levers, 3.0, 2.0);
+		const double Deepest = Lowest;
+		Levers.BoomUp = 0.0;
+		Levers.StickOut = -1.0;
+		Run(Levers, 3.5, 0.5);
+		TestTrue(TEXT("Still lets the stick come all the way in"), L.Y > 390.0);
+		AddInfo(FString::Printf(TEXT("MACHINE assist dt=%.3f boom_down_lowest_cm=%.2f pull_worst_cm=%.2f lowest_cm=%.2f"), Dt, Deepest, WorstPull, Lowest));
+		TestTrue(TEXT("Boom held down doesn't cut below grade"), Deepest > -1.0);
+		TestTrue(TEXT("Pulling the stick alone stays inside the job's 3 cm tolerance"), WorstPull < 2.5);
+		TestTrue(TEXT("Never cuts deeper than the tolerance"), Lowest > -2.5);
+	}
+	// Out of the way when it isn't needed.
+	FExcavatorLevers Up;
+	Up.BoomUp = 0.7;
+	FVector L;
+	AExcavator::SolveTeeth(600.0, 40.0, 10.0, L);
+	TestEqual(TEXT("Raising the boom is untouched"), AExcavator::AssistLevers(Up, L, FVector::ZeroVector, Speeds, 70.0).BoomUp, 0.7);
+	TestEqual(TEXT("Does nothing by itself"), AExcavator::AssistLevers(FExcavatorLevers(), L, FVector::ZeroVector, Speeds, -10.0).BoomUp, 0.0);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigLoadTest, "VizDig.Machine.SoilLoadReachesCylinders", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FVizDigLoadTest::RunTest(const FString& Parameters)

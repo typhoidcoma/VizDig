@@ -114,6 +114,16 @@ public:
 	double GetBucketHeight() const { return LowestPoint(BoomLength, StickLength, BucketLength); }
 	/** The solver's bucket walls are thicker than the steel you see, so it leaves the ground this much below the bucket. Measured. */
 	static constexpr double CutsBelowCm = 3.5;
+	/**
+	 * Grade assist, as on a real machine. Works the boom so the bucket can't cut below grade, and while the stick moves
+	 * with the boom lever at rest near grade, follows the grade. AboveCm is how far the bucket's cut is above grade now.
+	 * Lengths and Speeds are for the boom, stick and bucket cylinders. Speeds are what they are doing now, not what was asked
+	 * of them, because soil or the end of a cylinder's travel can hold them back.
+	 */
+	static FExcavatorLevers AssistLevers(const FExcavatorLevers& Wanted, const FVector& Lengths, const FVector& Speeds, const FVector& MaxSpeeds, double AboveCm);
+	bool IsAssistOn() const { return bAssist; }
+	/** Grade assist changed the levers this frame. */
+	bool IsAssisting() const { return bAssisting; }
 	/** A script is working the levers. */
 	static bool IsScripted();
 	/** The middle of the bucket, in world space. */
@@ -145,6 +155,8 @@ private:
 	FMachineAxis BucketAxis;
 	FMachineAxis SwingAxis;
 	FExcavatorLevers LastLevers;
+	bool bAssist = false;
+	bool bAssisting = false;
 	TSharedPtr<class FGradeScript> GradeScript;
 	double DemoTime = 0.0;
 	int32 DemoLoads = 0;

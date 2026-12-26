@@ -85,12 +85,15 @@ public:
 	double GetMovedKg() const;
 	double GetTonnesPerHour() const;
 	FJobScore GetScore() const { return ScoreJob(StartResult, Result, Timer.GetElapsed(), ParTime); }
-	/** This run, best earlier run by a person, and best run by the script. Unset if there isn't one. */
+	/** This run, best earlier run by a person without grade assist, and best run by the script. Unset if there isn't one. */
 	FJobRun GetRun() const;
 	const TOptional<FJobRun>& GetPersonBest() const { return PersonBest; }
 	const TOptional<FJobRun>& GetScriptBest() const { return ScriptBest; }
 	/** A script worked the levers for some of this run. */
 	bool WasScripted() const { return bScripted; }
+	/** Grade assist worked the boom for some of this run. */
+	bool WasAssisted() const { return bAssisted; }
+	const TOptional<FJobRun>& GetAssistBest() const { return AssistBest; }
 	bool HasReachedGoal() const { return 100.0 * Result.InTolerance >= Goal; }
 	/** How far the bucket's cut is above the target, in centimeters. False if the bucket isn't over the target area. */
 	bool GetBucketAboveTarget(double& OutCm) const;
@@ -134,6 +137,8 @@ private:
 	/** The first scan of the job. */
 	FGradeResult StartResult;
 	bool bScripted = false;
+	bool bAssisted = false;
+	TOptional<FJobRun> AssistBest;
 	TOptional<FJobRun> PersonBest;
 	TOptional<FJobRun> ScriptBest;
 	/** What the truck had moved before this job. */

@@ -80,7 +80,7 @@ void AGradeJob::Restart()
 	Timer.Reset();
 	Result = FGradeResult();
 	StartResult = FGradeResult();
-	bScripted = false;
+	bScripted = bAssisted = false;
 	ReportPath.Reset();
 	// The run that just ended may be the new best.
 	ReadBestRuns();
@@ -135,6 +135,7 @@ bool AGradeJob::GetBucketAboveTarget(double& OutCm) const
 void AGradeJob::ReadBestRuns()
 {
 	PersonBest.Reset();
+	AssistBest.Reset();
 	ScriptBest.Reset();
 	// A script run that ships with the project, so there is always something to beat.
 	ReadRun(FPaths::ProjectContentDir() / TEXT("VizDig/Data/ScriptRun.json"));
@@ -185,7 +186,9 @@ void AGradeJob::ReadRun(const FString& File)
 		return;
 	}
 	Run.InTolerance = Percent / 100.0;
-	TOptional<FJobRun>& Best = Driver == TEXT("script") ? ScriptBest : PersonBest;
+	bool bWithAssist = false;
+	Root->TryGetBoolField(TEXT("grade_assist"), bWithAssist);
+	TOptional<FJobRun>& Best = Driver == TEXT("script") ? ScriptBest : bWithAssist ? AssistBest : PersonBest;
 	if (!Best.IsSet() || Run.Score > Best->Score)
 	{
 		Best = Run;
@@ -228,6 +231,7 @@ void AGradeJob::Tick(float DeltaSeconds)
 		Timer.Update(FMath::Min(double(DeltaSeconds), 1.0 / 30.0), Now);
 		Stage = Timer.HasStarted() ? EJobStage::Working : EJobStage::Ready;
 		bScripted |= AExcavator::IsScripted();
+		bAssisted |= Stage == EJobStage::Working && Machine->IsAssisting();
 	}
 	if (Pit->Soil->GetSurface(Ground))
 	{
@@ -323,6 +327,7 @@ void AGradeJob::WriteReport()
 	Json->WriteValue(TEXT("finished"), Time.ToIso8601());
 	Json->WriteValue(TEXT("site_seed"), GetSiteSeed());
 	Json->WriteValue(TEXT("driver"), bScripted ? TEXT("script") : TEXT("person"));
+	Json->WriteValue(TEXT("grade_assist"), bAssisted);
 	const FJobScore Score = GetScore();
 	Json->WriteObjectStart(TEXT("score"));
 	Json->WriteValue(TEXT("total"), Round(Score.Total(), 0.1));
@@ -386,8 +391,8 @@ void AGradeJob::WriteReport()
 	Json->Close();
 	ReportPath = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Reports") / FString::Printf(TEXT("Job_Site%d_%s.json"), GetSiteSeed(), *Time.ToString(TEXT("%Y%m%d_%H%M%S"))));
 	const bool bSaved = FFileHelper::SaveStringToFile(Text, *ReportPath);
-	UE_LOG(LogTemp, Display, TEXT("JOB driver=%s score=%.1f rms_cm=%.2f in_tolerance=%.1f%% cut_m3=%.3f fill_m3=%.3f moved_kg=%.0f cycles=%d elapsed_s=%.1f report=%s"),
-		bScripted ? TEXT("script") : TEXT("person"), GetScore().Total(), Result.RmsCm, 100.0 * Result.InTolerance, Result.CutM3, Result.FillM3, GetMovedKg(), Timer.GetFinished().Num(), Timer.GetElapsed(), bSaved ? *ReportPath : TEXT("could not be saved"));
+	UE_LOG(LogTemp, Display, TEXT("JOB driver=%s assist=%d score=%.1f rms_cm=%.2f in_tolerance=%.1f%% cut_m3=%.3f fill_m3=%.3f moved_kg=%.0f cycles=%d elapsed_s=%.1f report=%s"),
+		bScripted ? TEXT("script") : TEXT("person"), bAssisted ? 1 : 0, GetScore().Total(), Result.RmsCm, 100.0 * Result.InTolerance, Result.CutM3, Result.FillM3, GetMovedKg(), Timer.GetFinished().Num(), Timer.GetElapsed(), bSaved ? *ReportPath : TEXT("could not be saved"));
 	if (!bSaved)
 	{
 		ReportPath.Reset();
