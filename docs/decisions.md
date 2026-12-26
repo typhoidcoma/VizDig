@@ -2,6 +2,17 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25: One permanent site, built by PCG
+
+The demo always runs on site 1001: red clay, one cut bank, a spoil pile and a job trailer. It never changes during play. PCG is the authoring tool. In the editor, select `JobSite` and press New Site, or type a seed, then save the level to make another site permanent. The console command `VizDig.Site 1234` does the same for a look.
+
+- **Constraints first, then randomness.** `FSiteLayout` turns a seed into the pad, road, cut banks, spoil piles, soil color, sun and placed props. The truck lane, swing circle and the soil's whole area stay flat and clear.
+- `PCG_JobSite` dresses the layout. Two custom nodes, Site Pieces and Site Ground, feed the engine's own grid, jitter and mesh spawner nodes.
+- Only the seed is saved with the level. The ground and about 25,000 dressing instances are rebuilt from it on load, in about two seconds.
+- One soil color drives the ground, the pit walls and the live dirt, so dug dirt matches the site.
+- Height fog is off. It drew a dark blue strip along the horizon, and the sky atmosphere already adds haze.
+- Trailer, toilet, silt fence, cones, stakes, pipes, tank and light tower are our own Blender models with no branding (`SourceAssets/site/build_site_props.py`).
+
 ## 2026-12-25: Dump truck is a real-class hauler with no branding
 
 The truck is TG13730's articulated hauler from Sketchfab (CC Attribution). It replaces the blocky CC0 stand-in. Machines keep real proportions and real class figures, but carry no logos, badges or model numbers.

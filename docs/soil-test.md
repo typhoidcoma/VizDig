@@ -161,10 +161,25 @@ Limits:
 - Only the bed holds soil. The wheels and cab pass through it.
 - The T key and gamepad button that send the truck use the same call as the demo, but have not been tried by hand.
 
+## On the job site (2026-12-25)
+
+| Check | Result |
+|---|---|
+| Sites tested for a flat work area, clear swing and truck lane, no overlapping props, a trailer, and a road no steeper than 10% | 400 of 400 pass |
+| Same seed built again, in the editor and in `-game` | Identical layout and dressing |
+| Frame rate at 1920 x 1080 in `-game` mode, digging and loading | about 58 fps, 16.7 ms of GPU time |
+
+The site costs about 2 ms of GPU time per frame over the empty checkerboard.
+
+Limits:
+
+- The live soil still sits on perfectly flat ground. The banks and spoil piles are scenery and can't be dug.
+- Tires and tracks leave no marks, and nothing raises dust yet.
+- The ground has no collision.
+
 ## Still to test
 
 - c. Heightfield and hand-off, with exact volume accounting
-- d. Speed with a full site scene (terrain, truck) rendering on the same GPU
 
 ## Rerun
 

@@ -1,0 +1,124 @@
+#include "Async/ParallelFor.h"
+#include "Misc/AutomationTest.h"
+#include "SiteLayout.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSiteSameSeedTest, "VizDig.Site.SameSeedSameSite", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FSiteSameSeedTest::RunTest(const FString&)
+{
+	TSet<uint32> Seen;
+	for (int32 Seed = 1; Seed <= 24; ++Seed)
+	{
+		const uint32 First = FSiteLayout(Seed).Hash();
+		TestEqual(FString::Printf(TEXT("Seed %d built twice"), Seed), FSiteLayout(Seed).Hash(), First);
+		Seen.Add(First);
+	}
+	TestEqual(TEXT("Different sites from 24 seeds"), Seen.Num(), 24);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSiteDiggableTest, "VizDig.Site.EverySiteWorks", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FSiteDiggableTest::RunTest(const FString&)
+{
+	constexpr int32 NumSeeds = 400;
+	TArray<FString> Problems;
+	Problems.SetNum(NumSeeds);
+	TArray<int32> Counts[int32(ESitePiece::Count)];
+	for (TArray<int32>& Count : Counts)
+	{
+		Count.SetNumZeroed(NumSeeds);
+	}
+	ParallelFor(NumSeeds, [&](int32 I)
+	{
+		const FSiteLayout Site(1000 + I * 7);
+		FString& Problem = Problems[I];
+		const auto Fail = [&](const FString& Text) { if (Problem.IsEmpty()) { Problem = FString::Printf(TEXT("Seed %d: %s"), Site.Seed, *Text); } };
+		// The solver's ground is flat, so the site's must be too.
+		for (double X = FSiteLayout::WorkArea.Min.X; X <= FSiteLayout::WorkArea.Max.X; X += 50)
+		{
+			for (double Y = FSiteLayout::WorkArea.Min.Y; Y <= FSiteLayout::WorkArea.Max.Y; Y += 50)
+			{
+				const FSiteGround G = Site.Sample(FVector2D(X, Y));
+				if (FMath::Abs(G.Height) > 0.01 || G.Loose > 0.f || G.Cut > 0.f || G.Field > 0.f)
+				{
+					Fail(FString::Printf(TEXT("work area not flat and clear at %.0f, %.0f (%.2f cm)"), X, Y, G.Height));
+				}
+			}
+		}
+		for (double Angle = 0; Angle < 360; Angle += 5)
+		{
+			for (double R = 0; R <= FSiteLayout::SwingRadius; R += 125)
+			{
+				const double H = Site.Height(FVector2D(R, 0).GetRotated(Angle));
+				if (FMath::Abs(H) > 5.0)
+				{
+					Fail(FString::Printf(TEXT("ground is %.1f cm high inside the swing circle"), H));
+				}
+			}
+		}
+		TArray<FSitePlaced> Solid;
+		for (int32 Kind = 0; Kind < int32(ESitePiece::Count); ++Kind)
+		{
+			const TArray<FSitePlaced>& Pieces = Site.GetPieces(ESitePiece(Kind));
+			Counts[Kind][I] = Pieces.Num();
+			for (const FSitePlaced& Piece : Pieces)
+			{
+				const FVector At = Piece.Transform.GetLocation();
+				const FVector2D P(At);
+				if (FSiteLayout::WorkClearance(P) < Piece.Radius)
+				{
+					Fail(FString::Printf(TEXT("piece kind %d stands where the machines work"), Kind));
+				}
+				if (Kind != int32(ESitePiece::Wire) && FMath::Abs(At.Z - Site.Height(P)) > 1.0)
+				{
+					Fail(FString::Printf(TEXT("piece kind %d is %.1f cm off the ground"), Kind, At.Z - Site.Height(P)));
+				}
+				if (Piece.Radius > 100.0)
+				{
+					for (const FSitePlaced& Other : Solid)
+					{
+						if (FVector2D::Distance(P, FVector2D(Other.Transform.GetLocation())) < Piece.Radius + Other.Radius - 1.0)
+						{
+							Fail(FString::Printf(TEXT("piece kind %d overlaps another"), Kind));
+						}
+					}
+					Solid.Add(Piece);
+				}
+			}
+		}
+		if (Site.GetPieces(ESitePiece::Trailer).IsEmpty())
+		{
+			Fail(TEXT("no room for the trailer"));
+		}
+		if (Site.Road.Num() < 20)
+		{
+			Fail(TEXT("no road out"));
+		}
+		for (int32 R = 0; R + 1 < Site.Road.Num(); ++R)
+		{
+			const double Run = FVector2D::Distance(FVector2D(Site.Road[R]), FVector2D(Site.Road[R + 1]));
+			if (FMath::Abs(Site.Road[R + 1].Z - Site.Road[R].Z) > 0.101 * Run)
+			{
+				Fail(FString::Printf(TEXT("road climbs %.0f%%"), 100.0 * FMath::Abs(Site.Road[R + 1].Z - Site.Road[R].Z) / Run));
+			}
+		}
+	});
+	int32 NumBad = 0;
+	for (const FString& Problem : Problems)
+	{
+		if (!Problem.IsEmpty() && ++NumBad <= 8)
+		{
+			AddError(Problem);
+		}
+	}
+	FString Totals;
+	for (const TArray<int32>& Count : Counts)
+	{
+		Totals += FString::Printf(TEXT(" %d-%d"), FMath::Min(Count), FMath::Max(Count));
+	}
+	AddInfo(FString::Printf(TEXT("SITE checked=%d bad=%d pieces per site by kind:%s"), NumSeeds, NumBad, *Totals));
+	return true;
+}
+
+#endif

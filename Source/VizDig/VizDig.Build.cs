@@ -5,6 +5,6 @@ public class VizDig : ModuleRules
 	public VizDig(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
-		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore", "VizDigSoil" });
+		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore", "PCG", "ProceduralMeshComponent", "VizDigSoil" });
 	}
 }
