@@ -20,6 +20,9 @@ namespace
 	}
 
 	constexpr double LaneY = 465.0;
+	/** Squares the solid things on the pad are mapped in, and that a machine's way is searched in. */
+	constexpr double ObstacleCell = 20.0;
+	constexpr double MachineStep = 50.0;
 
 	const FSiteSoil Soils[] = {
 		{ TEXT("Blackland clay"), FLinearColor(0.095f, 0.070f, 0.050f), FLinearColor(0.200f, 0.150f, 0.100f) },
@@ -30,6 +33,7 @@ namespace
 
 // The truck's whole trip and the soil's area, with a margin.
 const FBox2D FSiteLayout::WorkArea(FVector2D(-650, -850), FVector2D(2100, 920));
+const FBox2D FSiteLayout::MarksArea(FVector2D(-3300, -2800), FVector2D(4400, 2700));
 const FBox2D FSiteLayout::ViewArea(FVector2D(-300, -2300), FVector2D(3300, -850));
 
 FSiteLayout::FSiteLayout(int32 InSeed)
@@ -41,14 +45,17 @@ FSiteLayout::FSiteLayout(int32 InSeed)
 	Pad = FBox2D(FVector2D(-2300 - Random.FRandRange(0.f, 1000.f), -2300 - Random.FRandRange(0.f, 500.f)),
 		FVector2D(3200 + Random.FRandRange(0.f, 1200.f), 2000 + Random.FRandRange(0.f, 700.f)));
 	Soil = Soils[Random.RandHelper(UE_ARRAY_COUNT(Soils))];
-	// From a low evening sun to mid-afternoon, never straight into the usual camera.
-	Sun = FRotator(-Random.FRandRange(16.f, 48.f), Random.FRandRange(95.f, 215.f), 0.0);
+	// Mid to late afternoon in a Texas fall. It rakes across the usual view from the left, so everything has a lit side and a long shadow.
+	Sun = FRotator(-Random.FRandRange(24.f, 38.f), Random.FRandRange(35.f, 65.f), 0.0);
 
 	MakeBanks(Random);
 	MakeRoad(Random);
 	MakePlant(Random);
 	MakeEdges(Random);
 	MakePowerLine(Random);
+	MakeYard();
+	MakeFence();
+	MapObstacles();
 }
 
 double FSiteLayout::Noise(const FVector2D& P, double Size, int32 Layer) const
@@ -319,29 +326,36 @@ double FSiteLayout::ZoneShare(ESiteZone Zone, const FVector2D& P) const
 	return 0.0;
 }
 
-bool FSiteLayout::FindSpot(FRandomStream& Random, const FBox2D& Where, double Radius, bool bNeedsFlat, FVector2D& Out) const
+bool FSiteLayout::IsFree(const FVector2D& P, double Radius, bool bNeedsFlat, bool bLow) const
+{
+	double RoadHeight = 0.0;
+	if (Clearance(P) < Radius || (!bLow && BoxDistance(ViewArea, P) < Radius) || RoadDistance(P, RoadHeight) < RoadHalfWidth + Radius)
+	{
+		return false;
+	}
+	for (const FPile& Pile : Piles)
+	{
+		if (FVector2D::Distance(P, Pile.Center) <= Pile.Radius * Pile.Stretch + Radius)
+		{
+			return false;
+		}
+	}
+	double Low = UE_BIG_NUMBER, High = -UE_BIG_NUMBER;
+	for (int32 I = 0; I < 12 && bNeedsFlat; ++I)
+	{
+		const double H = Height(P + Heading(I * 30.0) * Radius);
+		Low = FMath::Min(Low, H);
+		High = FMath::Max(High, H);
+	}
+	return !bNeedsFlat || High - Low < 18.0;
+}
+
+bool FSiteLayout::FindSpot(FRandomStream& Random, const FBox2D& Where, double Radius, bool bNeedsFlat, FVector2D& Out, bool bLow) const
 {
 	for (int32 Try = 0; Try < 400; ++Try)
 	{
 		const FVector2D P(FMath::Lerp(Where.Min.X, Where.Max.X, double(Random.FRand())), FMath::Lerp(Where.Min.Y, Where.Max.Y, double(Random.FRand())));
-		double RoadHeight = 0.0;
-		if (Clearance(P) < Radius || BoxDistance(ViewArea, P) < Radius || RoadDistance(P, RoadHeight) < RoadHalfWidth + Radius)
-		{
-			continue;
-		}
-		bool bClear = true;
-		for (const FPile& Pile : Piles)
-		{
-			bClear &= FVector2D::Distance(P, Pile.Center) > Pile.Radius * Pile.Stretch + Radius;
-		}
-		double Low = UE_BIG_NUMBER, High = -UE_BIG_NUMBER;
-		for (int32 I = 0; I < 12 && bNeedsFlat && bClear; ++I)
-		{
-			const double H = Height(P + Heading(I * 30.0) * Radius);
-			Low = FMath::Min(Low, H);
-			High = FMath::Max(High, H);
-		}
-		if (bClear && (!bNeedsFlat || High - Low < 18.0))
+		if (IsFree(P, Radius, bNeedsFlat, bLow))
 		{
 			Out = P;
 			return true;
@@ -459,19 +473,8 @@ void FSiteLayout::MakeEdges(FRandomStream& Random)
 	const auto Fence = [&](const FVector2D& From, const FVector2D& To)
 	{
 		const FVector2D Dir = (To - From).GetSafeNormal(), Across(-Dir.Y, Dir.X);
-		const auto Point = [&](double T) { const FVector2D P = From + Dir * T; return P + Across * 130.0 * Noise(P, 1300, 18); };
-		for (double T = 0.0; T + 200.0 < FVector2D::Distance(From, To); T += 198.0)
-		{
-			const FVector2D A = Point(T), B = Point(T + 198.0);
-			const FSiteGround GA = Sample(A), GB = Sample(B);
-			if (RoadDistance(A, RoadHeight) < RoadHalfWidth + 220.0 || RoadDistance(B, RoadHeight) < RoadHalfWidth + 220.0 || GA.Loose + GB.Loose > 0.f || GA.Cut + GB.Cut > 0.1f)
-			{
-				continue;
-			}
-			const FVector Run(B - A, GB.Height - GA.Height);
-			FSitePlaced& Panel = Pieces[int32(ESitePiece::SiltFence)].AddDefaulted_GetRef();
-			Panel.Transform = FTransform(Run.Rotation(), FVector(A, GA.Height), FVector(Run.Size() / 200.0, 1, 1));
-		}
+		PlacePanels(ESitePiece::SiltFence, From, To, 198.0, [&](const FVector2D& P) { return P + Across * 130.0 * Noise(P, 1300, 18); },
+			[&](const FVector2D& P, const FSiteGround& G) { return RoadDistance(P, RoadHeight) >= RoadHalfWidth + 220.0 && G.Loose <= 0.f && G.Cut <= 0.05f; });
 	};
 	Fence(Line.Min, FVector2D(Line.Max.X, Line.Min.Y));
 	Fence(FVector2D(Line.Max.X, Line.Min.Y), FVector2D(Line.Max.X, Pad.Max.Y));
@@ -513,6 +516,292 @@ void FSiteLayout::MakePowerLine(FRandomStream& Random)
 			// The mesh is 1 m long, 1 m wide and sags 1 m.
 			Wire.Transform = FTransform(Run.Rotation(), Tops[I] + Across * Side + FVector(0, 0, 950), FVector(Run.Size() / 100.0, 0.03, 0.9));
 		}
+	}
+}
+
+void FSiteLayout::PlacePanels(ESitePiece Piece, const FVector2D& From, const FVector2D& To, double Length, TFunctionRef<FVector2D(const FVector2D&)> Bend, TFunctionRef<bool(const FVector2D&, const FSiteGround&)> Allowed)
+{
+	const FVector2D Dir = (To - From).GetSafeNormal();
+	for (double T = 0.0; T + Length + 2.0 < FVector2D::Distance(From, To); T += Length)
+	{
+		const FVector2D A = Bend(From + Dir * T), B = Bend(From + Dir * (T + Length));
+		const FSiteGround GA = Sample(A), GB = Sample(B);
+		if (!Allowed(A, GA) || !Allowed(B, GB))
+		{
+			continue;
+		}
+		const FVector Run(B - A, GB.Height - GA.Height);
+		if (Piece == ESitePiece::Fence && FMath::Abs(Run.Z) > 0.3 * Length)
+		{
+			// Framed panels can't follow ground this steep.
+			continue;
+		}
+		FSitePlaced& Panel = Pieces[int32(Piece)].AddDefaulted_GetRef();
+		Panel.Transform = FTransform(Run.Rotation(), FVector(A, GA.Height), FVector(Run.Size() / 200.0, 1, 1));
+	}
+}
+
+void FSiteLayout::MakeYard()
+{
+	// Its own numbers, so adding to the yard never moves what was already on a site.
+	FRandomStream Random(HashCombine(GetTypeHash(Seed), 0x7A2D1u));
+	const FBox2D OnPad(Pad.Min + FVector2D(100, 100), Pad.Max - FVector2D(100, 100));
+	const FBox2D Back(FVector2D(OnPad.Min.X, 900), OnPad.Max), FarEnd(FVector2D(2100, OnPad.Min.Y), OnPad.Max);
+	// Crews line things up with the work, never quite exactly.
+	const double Square = Random.FRandRange(-5.f, 5.f);
+	const auto Turn = [&](double Loose) { return Square + Random.FRandRange(-float(Loose), float(Loose)) + (Random.FRand() < 0.5f ? 180.0 : 0.0); };
+	const auto Set = [&](ESitePiece Piece, const FBox2D& First, double Radius, double Yaw, FVector2D& Out, bool bLow = false)
+	{
+		// The first choice is only as good as the part of it that is on the pad.
+		const FBox2D Here(FVector2D::Max(First.Min, OnPad.Min), FVector2D::Min(First.Max, OnPad.Max));
+		if (!FindSpot(Random, Here, Radius, true, Out, bLow) && !FindSpot(Random, OnPad, Radius, true, Out, bLow))
+		{
+			return false;
+		}
+		Place(Piece, Out, Yaw, Radius);
+		return true;
+	};
+	const auto Around = [](const FVector2D& P, double Reach) { return FBox2D(P - FVector2D(Reach), P + FVector2D(Reach)); };
+	const auto Beside = [&](const TArray<FSitePlaced>& Placed, double Reach) { return Placed.IsEmpty() ? OnPad : Around(FVector2D(Placed[0].Transform.GetLocation()), Reach); };
+
+	// Biggest first. The building the dig is for stands low, so it may be in view of the camera.
+	FVector2D Building, P;
+	const bool bBuilding = Set(ESitePiece::Foundation, FarEnd, 580.0, Square + 90.0, Building, true);
+	Set(ESitePiece::ParkedTruck, FarEnd, 515.0, Turn(6.0) + 90.0, P);
+	Set(ESitePiece::ParkedExcavator, Back, 585.0, Turn(18.0), P);
+	FVector2D Store;
+	const bool bStore = Set(ESitePiece::Container, Back, 335.0, Turn(4.0), Store);
+	Set(ESitePiece::Dumpster, Beside(GetPieces(ESitePiece::Trailer), 1500.0), 320.0, Turn(10.0), P);
+
+	// Building materials beside what they are for.
+	const FBox2D ByBuilding = bBuilding ? Around(Building, 1250.0) : OnPad;
+	Set(ESitePiece::Rebar, ByBuilding, 330.0, Turn(8.0), P, true);
+	Set(ESitePiece::Lumber, ByBuilding, 330.0, Turn(8.0), P, true);
+	const FBox2D ByPipes = Beside(GetPieces(ESitePiece::Pipes), 1000.0);
+	Set(ESitePiece::Manholes, ByPipes, 220.0, Turn(20.0), P);
+	Set(ESitePiece::TrenchBox, ByPipes, 260.0, Turn(12.0), P);
+
+	const FBox2D ByStore = bStore ? Around(Store, 700.0) : OnPad;
+	for (int32 I = 0, Num = Random.RandRange(1, 3); I < Num; ++I)
+	{
+		Set(ESitePiece::CementPallet, ByStore, 95.0, Turn(6.0), P);
+	}
+	Set(ESitePiece::Pallets, ByStore, 95.0, Turn(12.0), P);
+	Set(ESitePiece::Generator, bBuilding ? Around(Building, 800.0) : ByStore, 60.0, Random.FRandRange(0.f, 360.f), P, true);
+	Set(ESitePiece::Drums, Beside(GetPieces(ESitePiece::FuelTank), 500.0), 150.0, Random.FRandRange(0.f, 360.f), P, true);
+	Set(ESitePiece::Tires, Beside(GetPieces(ESitePiece::ParkedTruck), 900.0), 120.0, Random.FRandRange(0.f, 360.f), P);
+	Set(ESitePiece::SurveyBase, FBox2D(FVector2D(-1900, 900), FVector2D(2100, 1500)), 70.0, Random.FRandRange(0.f, 360.f), P);
+
+	// Cones keep traffic off the building's corners.
+	for (int32 I = 0; I < 4 && bBuilding; ++I)
+	{
+		const FVector2D Corner = Building + FVector2D(I & 1 ? 420.0 : -420.0, I & 2 ? 560.0 : -560.0).GetRotated(Square);
+		double RoadHeight = 0.0;
+		if (WorkClearance(Corner) > 40.0 && RoadDistance(Corner, RoadHeight) > RoadHalfWidth + 40.0 && PadDistance(Corner) < 0.0 && Sample(Corner).Loose < 0.05f)
+		{
+			Place(ESitePiece::Cone, Corner, Random.FRandRange(0.f, 90.f), 0.0);
+		}
+	}
+	// Facing the traffic that comes in along the road, on whichever side has room.
+	for (const double Side : { -1.0, 1.0 })
+	{
+		const FVector2D At(Pad.Min.X + 60.0, LaneY + Side * (RoadHalfWidth + 260.0));
+		if (IsFree(At, 115.0, true))
+		{
+			Place(ESitePiece::Sign, At, 90.0, 115.0);
+			break;
+		}
+	}
+}
+
+void FSiteLayout::MapObstacles()
+{
+	// The bounds of each mesh. This only finds room to start and drive; what the machine really touches is up to Unreal's collision.
+	struct FSolid { ESitePiece Piece; FBox2D Base; double Height; };
+	static const FSolid Solids[] = {
+		{ ESitePiece::Barrier, FBox2D(FVector2D(-78, -25), FVector2D(79, 19)), 111 },
+		{ ESitePiece::Trailer, FBox2D(FVector2D(-572, -136), FVector2D(505, 240)), 344 },
+		{ ESitePiece::Toilet, FBox2D(FVector2D(-58, -58), FVector2D(58, 59)), 245 },
+		{ ESitePiece::Pipes, FBox2D(FVector2D(-310, -140), FVector2D(310, 140)), 175 },
+		{ ESitePiece::FuelTank, FBox2D(FVector2D(-125, -55), FVector2D(125, 55)), 164 },
+		{ ESitePiece::LightTower, FBox2D(FVector2D(-110, -92), FVector2D(230, 92)), 771 },
+		{ ESitePiece::Foundation, FBox2D(FVector2D(-470, -330), FVector2D(470, 330)), 176 },
+		{ ESitePiece::ParkedTruck, FBox2D(FVector2D(-141, -485), FVector2D(141, 485)), 369 },
+		{ ESitePiece::ParkedExcavator, FBox2D(FVector2D(-565, -216), FVector2D(561, 216)), 520 },
+		{ ESitePiece::Container, FBox2D(FVector2D(-308, -122), FVector2D(305, 122)), 271 },
+		{ ESitePiece::Dumpster, FBox2D(FVector2D(-288, -126), FVector2D(288, 126)), 172 },
+		{ ESitePiece::Lumber, FBox2D(FVector2D(-246, -213), FVector2D(246, 60)), 91 },
+		{ ESitePiece::Rebar, FBox2D(FVector2D(-316, -85), FVector2D(316, 85)), 21 },
+		{ ESitePiece::TrenchBox, FBox2D(FVector2D(-240, -84), FVector2D(240, 84)), 212 },
+		{ ESitePiece::Manholes, FBox2D(FVector2D(-144, -216), FVector2D(144, 66)), 191 },
+		{ ESitePiece::CementPallet, FBox2D(FVector2D(-60, -57), FVector2D(60, 57)), 87 },
+		{ ESitePiece::Pallets, FBox2D(FVector2D(-62, -53), FVector2D(63, 53)), 102 },
+		{ ESitePiece::Drums, FBox2D(FVector2D(-32, -102), FVector2D(137, 32)), 93 },
+		{ ESitePiece::Tires, FBox2D(FVector2D(-53, -66), FVector2D(105, 56)), 109 },
+		{ ESitePiece::Generator, FBox2D(FVector2D(-41, -28), FVector2D(40, 28)), 58 },
+		{ ESitePiece::Sign, FBox2D(FVector2D(-110, -10), FVector2D(110, 2)), 220 },
+		{ ESitePiece::SurveyBase, FBox2D(FVector2D(-55, -63), FVector2D(55, 32)), 183 },
+		{ ESitePiece::Cone, FBox2D(FVector2D(-19, -19), FVector2D(19, 19)), 71 },
+		{ ESitePiece::Stake, FBox2D(FVector2D(-9, -5), FVector2D(9, 3)), 115 } };
+	ObstacleSize = FIntPoint(FMath::CeilToInt32(Pad.GetSize().X / ObstacleCell), FMath::CeilToInt32(Pad.GetSize().Y / ObstacleCell));
+	Obstacles.SetNumZeroed(ObstacleSize.X * ObstacleSize.Y);
+	Spoil.SetNumZeroed(ObstacleSize.X * ObstacleSize.Y);
+	const auto Fill = [&](TArray<uint16>& Map, const FVector2D& Center, double Reach, TFunctionRef<double(const FVector2D&)> HeightAt)
+	{
+		const FVector2D Low = (Center - FVector2D(Reach) - Pad.Min) / ObstacleCell, High = (Center + FVector2D(Reach) - Pad.Min) / ObstacleCell;
+		for (int32 Y = FMath::Max(0, FMath::FloorToInt32(Low.Y)); Y <= FMath::Min(ObstacleSize.Y - 1, FMath::FloorToInt32(High.Y)); ++Y)
+		{
+			for (int32 X = FMath::Max(0, FMath::FloorToInt32(Low.X)); X <= FMath::Min(ObstacleSize.X - 1, FMath::FloorToInt32(High.X)); ++X)
+			{
+				uint16& Cell = Map[Y * ObstacleSize.X + X];
+				Cell = FMath::Max(Cell, uint16(FMath::Clamp(HeightAt(Pad.Min + FVector2D(X + 0.5, Y + 0.5) * ObstacleCell), 0.0, 2000.0)));
+			}
+		}
+	};
+	for (const FSolid& Solid : Solids)
+	{
+		const double Reach = FMath::Max(Solid.Base.Min.Size(), FMath::Max(Solid.Base.Max.Size(), FVector2D(Solid.Base.Min.X, Solid.Base.Max.Y).Size()));
+		for (const FSitePlaced& Piece : GetPieces(Solid.Piece))
+		{
+			const FTransform ToPiece = Piece.Transform.Inverse();
+			Fill(Obstacles, FVector2D(Piece.Transform.GetLocation()), 1.5 * Reach + ObstacleCell, [&](const FVector2D& P)
+			{
+				return Solid.Base.ExpandBy(0.5 * ObstacleCell).IsInside(FVector2D(ToPiece.TransformPosition(FVector(P, 0.0)))) ? Solid.Height : 0.0;
+			});
+		}
+	}
+	for (const FPile& Pile : Piles)
+	{
+		Fill(Spoil, Pile.Center, 1.2 * Pile.Radius * Pile.Stretch, [&](const FVector2D& P) { return PileHeight(Pile, P); });
+	}
+	for (int32 I = 0; I < Spoil.Num(); ++I)
+	{
+		Obstacles[I] = FMath::Max(Obstacles[I], Spoil[I]);
+	}
+}
+
+double FSiteLayout::ObstacleHeight(const FVector2D& P) const
+{
+	return Read(Obstacles, P);
+}
+
+double FSiteLayout::SpoilHeight(const FVector2D& P) const
+{
+	return Read(Spoil, P);
+}
+
+double FSiteLayout::Read(const TArray<uint16>& Map, const FVector2D& P) const
+{
+	const FIntPoint Cell(FMath::FloorToInt32((P.X - Pad.Min.X) / ObstacleCell), FMath::FloorToInt32((P.Y - Pad.Min.Y) / ObstacleCell));
+	return Cell.X >= 0 && Cell.Y >= 0 && Cell.X < ObstacleSize.X && Cell.Y < ObstacleSize.Y ? Map[Cell.Y * ObstacleSize.X + Cell.X] : 0.0;
+}
+
+bool FSiteLayout::HasRoom(const FVector2D& P, double Radius) const
+{
+	// The truck's trip along its lane, and half its width. It keeps to the far side, clear of the excavator's tail.
+	static const FBox2D Lane(FVector2D(-650, LaneY - 185), FVector2D(2100, LaneY + 230));
+	if (PadDistance(P) > -Radius || BoxDistance(Lane, P) < Radius)
+	{
+		return false;
+	}
+	for (double Y = -Radius; Y <= Radius; Y += ObstacleCell)
+	{
+		for (double X = -Radius; X <= Radius; X += ObstacleCell)
+		{
+			if (X * X + Y * Y <= FMath::Square(Radius + ObstacleCell) && ObstacleHeight(P + FVector2D(X, Y)) > 10.0)
+			{
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+bool FSiteLayout::CanDriveBetween(const FVector2D& From, const FVector2D& To) const
+{
+	// Half the machine's width and some to spare.
+	constexpr double Wide = 260.0;
+	const FIntPoint Size(FMath::CeilToInt32(Pad.GetSize().X / MachineStep), FMath::CeilToInt32(Pad.GetSize().Y / MachineStep));
+	const auto CellAt = [&](const FVector2D& P) { return FIntPoint(FMath::Clamp(FMath::FloorToInt32((P.X - Pad.Min.X) / MachineStep), 0, Size.X - 1), FMath::Clamp(FMath::FloorToInt32((P.Y - Pad.Min.Y) / MachineStep), 0, Size.Y - 1)); };
+	const FIntPoint First = CellAt(From), Goal = CellAt(To);
+	TArray<bool> Seen;
+	Seen.SetNumZeroed(Size.X * Size.Y);
+	TArray<FIntPoint> Open = { First };
+	Seen[First.Y * Size.X + First.X] = true;
+	for (int32 I = 0; I < Open.Num(); ++I)
+	{
+		const FIntPoint At = Open[I];
+		if (At == Goal)
+		{
+			return true;
+		}
+		for (const FIntPoint& Way : { FIntPoint(1, 0), FIntPoint(-1, 0), FIntPoint(0, 1), FIntPoint(0, -1) })
+		{
+			const FIntPoint To2 = At + Way;
+			if (To2.X < 0 || To2.Y < 0 || To2.X >= Size.X || To2.Y >= Size.Y || Seen[To2.Y * Size.X + To2.X])
+			{
+				continue;
+			}
+			Seen[To2.Y * Size.X + To2.X] = true;
+			if (To2 == Goal || HasRoom(Pad.Min + FVector2D(To2.X + 0.5, To2.Y + 0.5) * MachineStep, Wide))
+			{
+				Open.Add(To2);
+			}
+		}
+	}
+	return false;
+}
+
+bool FSiteLayout::FindStart(int32 Number, int32 Level, const FTransform& Work, const FBox2D& KeepOff, FTransform& Out) const
+{
+	FRandomStream Random(HashCombine(HashCombine(GetTypeHash(Seed), GetTypeHash(Number)), 0x3C6E1u));
+	const double Hard = (FMath::Clamp(Level, 1, 5) - 1) / 4.0;
+	const double Nearest = FMath::Lerp(350.0, 1000.0, Hard), Farthest = FMath::Lerp(900.0, 6000.0, Hard), MostTurn = FMath::Lerp(20.0, 180.0, Hard);
+	// Enough to spin on the spot without the tracks or the tail touching anything.
+	constexpr double Turning = 460.0, ArmReach = 900.0;
+	const FVector2D To(Work.GetLocation());
+	for (int32 Try = 0; Try < 3000; ++Try)
+	{
+		const FVector2D P(FMath::Lerp(Pad.Min.X, Pad.Max.X, double(Random.FRand())), FMath::Lerp(Pad.Min.Y, Pad.Max.Y, double(Random.FRand())));
+		const double Yaw = Work.Rotator().Yaw + Random.FRandRange(-float(MostTurn), float(MostTurn)), Away = FVector2D::Distance(P, To);
+		if (Away < Nearest || Away > Farthest || BoxDistance(KeepOff, P) < Turning || !HasRoom(P, Turning) || !CanDriveBetween(P, To))
+		{
+			continue;
+		}
+		// The arm starts out in front, past the turning circle.
+		bool bArmFits = true;
+		for (double Ahead = Turning; Ahead <= ArmReach && bArmFits; Ahead += 80.0)
+		{
+			bArmFits = HasRoom(P + Ahead * Heading(Yaw), 120.0);
+		}
+		if (!bArmFits)
+		{
+			continue;
+		}
+		Out = FTransform(FRotator(0.0, Yaw, 0.0), FVector(P, Work.GetLocation().Z), Work.GetScale3D());
+		return true;
+	}
+	return false;
+}
+
+void FSiteLayout::MakeFence()
+{
+	double RoadHeight = 0.0;
+	const auto Straight = [](const FVector2D& P) { return P; };
+	const auto Allowed = [&](const FVector2D& P, const FSiteGround& G) { return RoadDistance(P, RoadHeight) >= RoadHalfWidth + 150.0 && G.Loose <= 0.f && G.Cut <= 0.1f; };
+	// Along the top of each cut, where someone could fall in.
+	for (const FBank& Bank : Banks)
+	{
+		const FVector2D Along(-Bank.Uphill.Y, Bank.Uphill.X);
+		const FVector2D Middle = Bank.Point + Along * Bank.Middle + Bank.Uphill * (Bank.Steps.Last().X + Bank.Steps.Last().Y * 0.45 + 330.0);
+		PlacePanels(ESitePiece::Fence, Middle - Along * 0.8 * Bank.HalfLength, Middle + Along * 0.8 * Bank.HalfLength, 200.0, Straight, Allowed);
+	}
+	// And across both ends of the site, open where the road comes through. The camera's side stays clear.
+	constexpr double Out = 1150.0;
+	PlacePanels(ESitePiece::Fence, FVector2D(Pad.Max.X + Out, Pad.Min.Y), FVector2D(Pad.Max.X + Out, Pad.Max.Y), 200.0, Straight, Allowed);
+	if (Banks.Num() == 1)
+	{
+		PlacePanels(ESitePiece::Fence, FVector2D(Pad.Min.X - Out, Pad.Min.Y), FVector2D(Pad.Min.X - Out, Pad.Max.Y), 200.0, Straight, Allowed);
 	}
 }
 

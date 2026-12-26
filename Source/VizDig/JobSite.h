@@ -57,6 +57,8 @@ public:
 	FString Describe() const;
 
 	TSharedPtr<const FSiteLayout> GetLayout() const { return Layout; }
+	/** Everything the site is dressed with has been placed. */
+	bool IsDressed() const { return bDressed; }
 
 	virtual void PostRegisterAllComponents() override;
 	virtual void BeginPlay() override;
@@ -77,6 +79,7 @@ private:
 
 	TSharedPtr<const FSiteLayout> Layout;
 	FTSTicker::FDelegateHandle PendingDress;
+	bool bDressed = false;
 	double DressStart = 0.0;
 	double GroundMs = 0.0;
 };

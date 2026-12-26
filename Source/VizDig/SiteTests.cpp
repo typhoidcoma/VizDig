@@ -29,6 +29,8 @@ bool FSiteDiggableTest::RunTest(const FString&)
 	{
 		Count.SetNumZeroed(NumSeeds);
 	}
+	TArray<int32> NoStart;
+	NoStart.SetNumZeroed(NumSeeds);
 	ParallelFor(NumSeeds, [&](int32 I)
 	{
 		const FSiteLayout Site(1000 + I * 7);
@@ -87,6 +89,26 @@ bool FSiteDiggableTest::RunTest(const FString&)
 				}
 			}
 		}
+		// Every random start must be drivable, at every level.
+		const FTransform Work(FVector(280, 0, 0));
+		const FBox2D Dig(FVector2D(200, -480), FVector2D(1100, 240));
+		for (int32 Level = 1; Level <= 5; ++Level)
+		{
+			FTransform Start, Again;
+			if (!Site.FindStart(I + Level, Level, Work, Dig, Start) || !Site.FindStart(I + Level, Level, Work, Dig, Again) || !Start.Equals(Again))
+			{
+				++NoStart[I];
+				continue;
+			}
+			// Its tracks and tail, turning right round.
+			for (double Angle = 0; Angle < 360; Angle += 10)
+			{
+				if (Site.IsBlocked(FVector2D(Start.GetLocation()) + FVector2D(445, 0).GetRotated(Angle)))
+				{
+					Fail(FString::Printf(TEXT("no room to turn at start level %d"), Level));
+				}
+			}
+		}
 		if (Site.GetPieces(ESitePiece::Trailer).IsEmpty())
 		{
 			Fail(TEXT("no room for the trailer"));
@@ -104,6 +126,13 @@ bool FSiteDiggableTest::RunTest(const FString&)
 			}
 		}
 	});
+	int32 Missing = 0;
+	for (const int32 Count : NoStart)
+	{
+		Missing += Count;
+	}
+	AddInfo(FString::Printf(TEXT("SITE starts missing: %d of %d"), Missing, 5 * NumSeeds));
+	TestTrue(TEXT("Nearly every start number has a place"), Missing <= NumSeeds / 20);
 	int32 NumBad = 0;
 	for (const FString& Problem : Problems)
 	{

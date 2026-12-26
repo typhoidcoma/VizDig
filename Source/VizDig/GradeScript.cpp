@@ -159,12 +159,12 @@ void FGradeScript::PlanDump(const AExcavator& Machine, const FVector& Lengths, d
 	LastSwing = Swing;
 	bDumping = true;
 	const double At = Lanes[Current].Swing, SwingSeconds = SwingTime(TruckSwing - At);
-	// Clear the ground, then swing while the boom keeps rising, as operators do.
-	AddPose(Machine, 1.0, FVector(338, 384, 323), At);
+	// All the way up before swinging, because the bucket must not touch the truck.
+	AddPose(Machine, 1.0, Carry, At);
 	AddPose(Machine, SwingSeconds, Carry, TruckSwing);
 	AddPose(Machine, 2.2, Emptied, TruckSwing);
 	AddPose(Machine, 0.9, Emptied, TruckSwing);
-	AddPose(Machine, SwingSeconds, FVector(330, 350, 262), At);
+	AddPose(Machine, SwingSeconds, FVector(344, 350, 262), At);
 }
 
 bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, const FVector& Lengths, double Swing, double LoadKg)

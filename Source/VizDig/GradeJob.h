@@ -84,17 +84,19 @@ public:
 	/** Soil put in the truck since the job began. */
 	double GetMovedKg() const;
 	double GetTonnesPerHour() const;
-	FJobScore GetScore() const { return ScoreJob(StartResult, Result, Timer.GetElapsed(), ParTime); }
+	FJobScore GetScore() const { return HasFailed() ? FJobScore() : ScoreJob(StartResult, Result, Timer.GetElapsed(), ParTime); }
 	/** This run, best earlier run by a person without grade assist, and best run by the script. Unset if there isn't one. */
 	FJobRun GetRun() const;
 	const TOptional<FJobRun>& GetPersonBest() const { return PersonBest; }
 	const TOptional<FJobRun>& GetScriptBest() const { return ScriptBest; }
+	/** Time from first touching the levers until the bucket first cut the target area, when the machine started somewhere else. Not part of the score. */
+	double GetSetupSeconds() const { return SetupSeconds; }
 	/** A script worked the levers for some of this run. */
 	bool WasScripted() const { return bScripted; }
 	/** Grade assist worked the boom for some of this run. */
 	bool WasAssisted() const { return bAssisted; }
 	const TOptional<FJobRun>& GetAssistBest() const { return AssistBest; }
-	bool HasReachedGoal() const { return 100.0 * Result.InTolerance >= Goal; }
+	bool HasReachedGoal() const { return !HasFailed() && 100.0 * Result.InTolerance >= Goal; }
 	/** How far the bucket's cut is above the target, in centimeters. False if the bucket isn't over the target area. */
 	bool GetBucketAboveTarget(double& OutCm) const;
 	/** Payload as a share of what the bucket holds level full. */
@@ -107,6 +109,10 @@ public:
 	void Restart();
 	/** Ends the job and writes the report. */
 	void Finish();
+	/** Ends the job at once with no score, because the machine touched something. */
+	void Fail(const FString& Touched);
+	bool HasFailed() const { return !TouchedThing.IsEmpty(); }
+	const FString& GetTouched() const { return TouchedThing; }
 	void SetOverlayShown(bool bShow);
 
 	virtual void BeginPlay() override;
@@ -136,6 +142,9 @@ private:
 	FCycleTimer Timer;
 	/** The first scan of the job. */
 	FGradeResult StartResult;
+	double SetupSeconds = 0.0;
+	/** What the machine touched, if that ended the job. */
+	FString TouchedThing;
 	bool bScripted = false;
 	bool bAssisted = false;
 	TOptional<FJobRun> AssistBest;

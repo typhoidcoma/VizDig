@@ -1,5 +1,7 @@
 #include "DumpTruck.h"
 
+#include "Components/StaticMeshComponent.h"
+#include "Engine/CollisionProfile.h"
 #include "EngineUtils.h"
 #include "Excavator.h"
 #include "SiteEffects.h"
@@ -100,6 +102,14 @@ void ADumpTruck::BeginPlay()
 {
 	Super::BeginPlay();
 	Home = GetActorTransform();
+	TInlineComponentArray<UStaticMeshComponent*> Meshes(this);
+	for (UStaticMeshComponent* Mesh : Meshes)
+	{
+		// Only so that the excavator can be found touching it.
+		Mesh->SetCollisionProfileName(UCollisionProfile::BlockAllDynamic_ProfileName);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		Mesh->SetGenerateOverlapEvents(false);
+	}
 	for (ASoilPit* Found : TActorRange<ASoilPit>(GetWorld()))
 	{
 		Pit = Found;
@@ -108,7 +118,6 @@ void ADumpTruck::BeginPlay()
 	for (AExcavator* Found : TActorRange<AExcavator>(GetWorld()))
 	{
 		Machine = Found;
-		MachineHome = Found->GetActorLocation();
 		break;
 	}
 	Reset();
@@ -119,6 +128,7 @@ void ADumpTruck::Reset()
 	Stage = ETruckStage::Parked;
 	StageTime = Travel = MarkedAt = DustedAt = TipDustKg = Spot = StillTime = Tip = CountedKg = LastKg = SteadyTime = HauledKg = TripKg = 0.0;
 	Passes = 0;
+	bHeldUp = false;
 	DriveAxis = TipAxis = FMachineAxis();
 	ApplyPose();
 	if (Pit.IsValid())
@@ -130,9 +140,12 @@ void ADumpTruck::Reset()
 
 double ADumpTruck::FindSpot() const
 {
-	const FVector Moved = Machine.IsValid() ? Machine->GetActorLocation() - MachineHome : FVector::ZeroVector;
+	const FVector Moved = Machine.IsValid() ? Machine->GetActorLocation() - Machine->GetWorkSpot().GetLocation() : FVector::ZeroVector;
 	// The truck reverses toward its own -Y.
-	return FMath::Clamp(-(Moved | Home.GetUnitAxis(EAxis::Y)), -FollowLength, FMath::Max(0.0, TripLength - 300.0));
+	const double Along = -(Moved | Home.GetUnitAxis(EAxis::Y)), Across = Moved | Home.GetUnitAxis(EAxis::X);
+	// It waits by the dig while the machine is somewhere else on the site.
+	constexpr double Near = 700.0;
+	return FMath::Abs(Along) > Near || FMath::Abs(Across) > Near ? 0.0 : FMath::Clamp(Along, -FollowLength, FMath::Max(0.0, TripLength - 300.0));
 }
 
 bool ADumpTruck::ShouldMoveUp(double Dt)
@@ -144,13 +157,6 @@ bool ADumpTruck::ShouldMoveUp(double Dt)
 	StillTime = Machine->IsDriving() ? 0.0 : StillTime + Dt;
 	const double Across = GetActorTransform().InverseTransformPosition(Machine->GetBucketLocation()).X;
 	return StillTime > 0.7 && FMath::Abs(FindSpot() - Travel) > 25.0 && FMath::Abs(Across) > 330.0;
-}
-
-bool ADumpTruck::IsInLane(const FVector& WorldPoint) const
-{
-	const FVector P = Home.InverseTransformPosition(WorldPoint);
-	const FVector2D Along(-TripLength - 483.0 * ModelScale, FollowLength + 660.0 * ModelScale);
-	return FMath::Abs(P.X) < 168.0 * ModelScale + 15.0 && P.Y > Along.X && P.Y < Along.Y;
 }
 
 void ADumpTruck::StartTrip()
@@ -181,13 +187,21 @@ void ADumpTruck::Tick(float DeltaSeconds)
 		Spot = FindSpot();
 	}
 	StageTime += Dt;
+	bHeldUp = false;
 	const auto Next = [&](ETruckStage To)
 	{
 		Stage = To;
 		StageTime = 0.0;
 	};
 	// Gentle enough that the load does not slide off the open tail.
-	const auto Drive = [&](double Lever, double Min, double Max) { Travel = DriveAxis.Step(Travel, Lever, DriveSpeed, 80.0, 80.0, Min, Max, Dt); };
+	const auto Drive = [&](double Lever, double Min, double Max)
+	{
+		// A careful driver stops short of a machine in the way. It reverses toward its own -Y.
+		constexpr double Brakes = 80.0, Spare = 50.0;
+		const double Ahead = FMath::Square(DriveAxis.Speed) / (2.0 * Brakes) + Spare;
+		bHeldUp = Machine.IsValid() && Machine->IsInWayOf(*this, -FMath::Sign(Lever) * Ahead * Home.GetUnitAxis(EAxis::Y));
+		Travel = DriveAxis.Step(Travel, bHeldUp ? 0.0 : Lever, DriveSpeed, Brakes, Brakes, Min, Max, Dt);
+	};
 	const auto TipBed = [&](double Lever) { Tip = TipAxis.Step(Tip, Lever, 10.0, 8.0, 8.0, 0.0, MaxTip, Dt); };
 	// Room to creep forward out of the pile.
 	const double ClearTo = FMath::Max(Spot, TripLength - 200.0);
@@ -321,22 +335,4 @@ bool ADumpTruck::IsFull(double NextKg) const
 {
 	static const double LevelM3 = BedShape().VolumeM3;
 	return Pit.IsValid() && GetLoadKg() + NextKg > FMath::Min(1000.0 * RatedTonnes, LevelM3 * Pit->Soil->GetLooseDensity());
-}
-
-double ADumpTruck::Overrun(const FVector& WorldPoint) const
-{
-	// Solid parts the arm must stay out of, in the model's space before scaling.
-	static const FBox Solids[] = {
-		FBox(FVector(-146, -483, 0), FVector(146, 126, 327)), // bed
-		FBox(FVector(-146, 126, 0), FVector(146, 191, 389)), // canopy over the cab side
-		FBox(FVector(-168, 191, 0), FVector(168, 660, 445)) }; // cab and hood
-	const FVector P = GetActorTransform().InverseTransformPosition(WorldPoint) / ModelScale;
-	double Worst = 0.0;
-	for (const FBox& Solid : Solids)
-	{
-		const FVector Depth = Solid.GetExtent() - (P - Solid.GetCenter()).GetAbs();
-		// Nothing gets out through the ground, so measure height from the top only.
-		Worst = FMath::Max(Worst, FMath::Min3(Depth.X, Depth.Y, Solid.Max.Z - P.Z));
-	}
-	return Worst * ModelScale;
 }

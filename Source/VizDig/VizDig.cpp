@@ -1,3 +1,13 @@
+#include "LoadingScreen.h"
 #include "Modules/ModuleManager.h"
 
-IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, VizDig, "VizDig");
+class FVizDigModule : public FDefaultGameModuleImpl
+{
+public:
+	virtual void StartupModule() override
+	{
+		ULoadingScreen::CoverLevelLoads();
+	}
+};
+
+IMPLEMENT_PRIMARY_GAME_MODULE(FVizDigModule, VizDig, "VizDig");

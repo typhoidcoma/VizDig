@@ -48,6 +48,11 @@ USiteEffects* USiteEffects::Get(const UWorld* World)
 void USiteEffects::BeginPlay()
 {
 	Super::BeginPlay();
+	if (Marks)
+	{
+		// The asset is small. Playing needs 1.4 cm a pixel over the whole pad, or the shoes' ribs blur together. M_SiteGround and M_SoilClod assume this size.
+		Marks->ResizeTarget(5600, 4000);
+	}
 	ClearMarks();
 	Puffs.SetNum(MaxPuffs);
 	Dust = NewObject<UInstancedStaticMeshComponent>(GetOwner(), NAME_None, RF_Transient);
@@ -135,7 +140,7 @@ void USiteEffects::DrawStamps()
 		UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(this, Marks, Canvas, Size, Context);
 		if (Canvas)
 		{
-			const FBox2D& Area = FSiteLayout::WorkArea;
+			const FBox2D& Area = FSiteLayout::MarksArea;
 			const FVector2D PerCm = Size / Area.GetSize();
 			for (const TArray<FStamp>* Stamps : { &Flats, &Ribs })
 			{

@@ -397,7 +397,7 @@ bool FVizDigTracksTest::RunTest(const FString& Parameters)
 	Ground.CellSizeM = 0.1;
 	Ground.OriginM = FVector2D(2.0, -3.5);
 	Ground.HeightsM.Init(0.f, 90 * 70);
-	const auto Count = [&](double X, double Yaw = 0.0) { return AExcavator::CountBlockedTrack(FTransform(FRotator(0, Yaw, 0), FVector(X, 0, 0)), Ground, FTransform::Identity, nullptr); };
+	const auto Count = [&](double X, double Yaw = 0.0) { return AExcavator::CountBlockedTrack(FTransform(FRotator(0, Yaw, 0), FVector(X, 0, 0)), Ground, FTransform::Identity); };
 	TestEqual(TEXT("Ground that hasn't been dug holds the machine"), Count(300.0), 0);
 	const auto Fill = [&](int32 FromX, float Height)
 	{

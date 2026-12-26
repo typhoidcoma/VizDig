@@ -52,8 +52,8 @@ public:
 	void StartTrip();
 	bool IsParked() const { return Stage == ETruckStage::Parked; }
 	bool IsSpotting() const { return Stage == ETruckStage::Spotting; }
-	/** Whether a point on the ground is where the truck drives. */
-	bool IsInLane(const FVector& WorldPoint) const;
+	/** Waiting for the machine to get out of its way. */
+	bool IsHeldUp() const { return bHeldUp; }
 
 	/** Soil in the bed, up to its rim. */
 	double GetLoadKg() const;
@@ -66,9 +66,6 @@ public:
 
 	/** Buckets loaded since the bed was last empty. */
 	int32 GetPasses() const { return Passes; }
-
-	/** How far a point is inside the truck, in centimeters. */
-	double Overrun(const FVector& WorldPoint) const;
 
 	/** The inside of the bed, in meters from its hinge. */
 	static FSoilBucketShape BedShape();
@@ -96,7 +93,6 @@ private:
 	TWeakObjectPtr<ASoilPit> Pit;
 	FTransform Home;
 	TWeakObjectPtr<class AExcavator> Machine;
-	FVector MachineHome = FVector::ZeroVector;
 	/** Where the truck is parked or returning to, as a distance reversed from the start. */
 	double Spot = 0.0;
 	/** How long the machine has stood still, in seconds. */
@@ -113,6 +109,7 @@ private:
 	double Tip = 0.0;
 	FMachineAxis DriveAxis;
 	FMachineAxis TipAxis;
+	bool bHeldUp = false;
 	int32 Passes = 0;
 	/** Load when the last pass was counted, and last frame, in kilograms. */
 	double CountedKg = 0.0;

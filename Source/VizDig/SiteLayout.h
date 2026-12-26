@@ -18,6 +18,23 @@ enum class ESitePiece : uint8
 	LightTower,
 	PowerPole,
 	Wire,
+	Foundation,
+	ParkedTruck,
+	ParkedExcavator,
+	Container,
+	Dumpster,
+	Lumber,
+	Rebar,
+	TrenchBox,
+	Manholes,
+	CementPallet,
+	Pallets,
+	Drums,
+	Tires,
+	Generator,
+	Fence,
+	Sign,
+	SurveyBase,
 	Count UMETA(Hidden)
 };
 
@@ -76,6 +93,8 @@ public:
 
 	/** Everything the soil can reach. Its ground must be flat, because the solver's is. */
 	static const FBox2D WorkArea;
+	/** Ground that keeps track and tire marks: the biggest pad there can be. M_SiteGround and M_SoilClod read the marks with the same corners. */
+	static const FBox2D MarksArea;
 	/** Reach of the arm and tail, with room to spare. */
 	static constexpr double SwingRadius = 1250.0;
 	/** Between the usual camera and the machines. Nothing tall goes here. */
@@ -103,6 +122,23 @@ public:
 	/** Distance to where the machines work. Negative inside. */
 	static double WorkClearance(const FVector2D& P);
 
+	/** Height of whatever solid thing stands here, such as a container, a parked machine or a spoil pile. Zero on open ground. */
+	double ObstacleHeight(const FVector2D& P) const;
+	/** Height of loose dirt heaped here. Zero on open ground and where a prop stands. */
+	double SpoilHeight(const FVector2D& P) const;
+	bool IsOnPad(const FVector2D& P) const { return PadDistance(P) <= 0.0; }
+	/** Nowhere to drive: something is in the way, or it is off the graded pad. */
+	bool IsBlocked(const FVector2D& P) const { return PadDistance(P) > 0.0 || ObstacleHeight(P) > 10.0; }
+
+	/**
+	 * Somewhere on the pad to start the machine, so that getting set up is part of the job. The same number always gives the same place.
+	 * Level 1 is a few meters from Work and nearly square to it. Level 5 is anywhere on the pad, facing any way.
+	 * There is always room for the arm and to turn there, and a way to drive from there to Work. KeepOff is the ground to be dug.
+	 */
+	bool FindStart(int32 Number, int32 Level, const FTransform& Work, const FBox2D& KeepOff, FTransform& Out) const;
+	/** Whether the tracks fit all the way from one place to another. */
+	bool CanDriveBetween(const FVector2D& From, const FVector2D& To) const;
+
 	/** A number that changes if anything about the site does. */
 	uint32 Hash() const;
 
@@ -127,12 +163,19 @@ private:
 
 	double Noise(const FVector2D& P, double Size, int32 Layer) const;
 	double PadDistance(const FVector2D& P) const;
+	/** Room around a machine standing or driving here, counting the truck's lane as taken. */
+	bool HasRoom(const FVector2D& P, double Radius) const;
+	void MapObstacles();
 	/** Ground before the road is graded through it. */
 	double Natural(const FVector2D& P, FSiteGround* Out = nullptr) const;
 	double PileHeight(const FPile& Pile, const FVector2D& P) const;
 	/** Distance from the middle of the road, and the road's height there. */
 	double RoadDistance(const FVector2D& P, double& OutHeight) const;
-	bool FindSpot(FRandomStream& Random, const FBox2D& Where, double Radius, bool bNeedsFlat, FVector2D& Out) const;
+	/** Room for a circle clear of the work, the road, spoil and everything placed. Low things may stand in front of the camera. */
+	bool IsFree(const FVector2D& P, double Radius, bool bNeedsFlat, bool bLow = false) const;
+	bool FindSpot(FRandomStream& Random, const FBox2D& Where, double Radius, bool bNeedsFlat, FVector2D& Out, bool bLow = false) const;
+	/** Panels of a fence that follows the ground, wherever Allowed says one may stand. */
+	void PlacePanels(ESitePiece Piece, const FVector2D& From, const FVector2D& To, double Length, TFunctionRef<FVector2D(const FVector2D&)> Bend, TFunctionRef<bool(const FVector2D&, const FSiteGround&)> Allowed);
 	void Place(ESitePiece Piece, const FVector2D& P, double Yaw, double Radius, const FVector& Scale = FVector::OneVector);
 
 	void MakeRoad(FRandomStream& Random);
@@ -140,10 +183,19 @@ private:
 	void MakePlant(FRandomStream& Random);
 	void MakeEdges(FRandomStream& Random);
 	void MakePowerLine(FRandomStream& Random);
+	/** What is being built, what it is built from, and what the crew has parked and stacked around it. */
+	void MakeYard();
+	void MakeFence();
 
 	FVector2D NoiseOffset;
 	double HillHeight = 0.0;
 	TArray<FBank> Banks;
 	TArray<FPile> Piles;
 	TArray<FSitePlaced> Pieces[int32(ESitePiece::Count)];
+	/** Heights of solid things over the pad, in centimeters. */
+	TArray<uint16> Obstacles;
+	/** The same, for the spoil piles alone. */
+	TArray<uint16> Spoil;
+	double Read(const TArray<uint16>& Map, const FVector2D& P) const;
+	FIntPoint ObstacleSize = FIntPoint::ZeroValue;
 };

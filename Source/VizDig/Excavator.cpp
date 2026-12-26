@@ -1,7 +1,10 @@
 #include "Excavator.h"
 
 #include "Camera/CameraTypes.h"
+#include "Components/StaticMeshComponent.h"
 #include "DumpTruck.h"
+#include "Engine/OverlapResult.h"
+#include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "GradeJob.h"
@@ -9,6 +12,8 @@
 #include "HAL/IConsoleManager.h"
 #include "InputCoreTypes.h"
 #include "JobHud.h"
+#include "JobSite.h"
+#include "LoadingScreen.h"
 #include "MachineBalance.h"
 #include "MachineSpec.h"
 #include "Misc/FileHelper.h"
@@ -17,6 +22,8 @@
 #include "SiteLayout.h"
 #include "SoilPit.h"
 
+static TAutoConsoleVariable<int32> CVarStart(TEXT("VizDig.Machine.Start"), -1, TEXT("Where the machine starts. -1: a new random place on the pad each time. 0: in place to dig. Any other number: that start, the same every time."));
+static TAutoConsoleVariable<int32> CVarStartLevel(TEXT("VizDig.Machine.StartLevel"), 3, TEXT("How hard random starts are to drive from. 1: a few meters off and nearly square. 5: anywhere on the pad, facing any way."));
 static TAutoConsoleVariable<int32> CVarMachineLog(TEXT("VizDig.Machine.Log"), 0, TEXT("Write the arm's motion and loads for every frame to Saved/MachineLog.csv when play ends."));
 static TAutoConsoleVariable<int32> CVarMachineDemo(TEXT("VizDig.Machine.Demo"), 0, TEXT("Work the levers from a script. 1 digs, swings and dumps in a loop. 2 digs too deep, to stall the arm. 3 digs the job's target grade. 4 leans on hard ground, to lift the tracks. 5 pushes dirt by driving."));
 
@@ -114,6 +121,9 @@ const double AExcavator::RodReach[3] = { 218.4, 244.4, 167.6 };
 namespace
 {
 	constexpr double TrackBottom = -261.3;
+	/** The counterweight's back edge behind the swing center, and its bottom above the ground. */
+	constexpr double TailBack = 414.0;
+	constexpr double TailBottom = 99.0;
 	/** Middle of the bucket and half its outside width, across the machine. */
 	constexpr double BucketX = -121.6, BucketHalfWidth = 82.0, StickHalfWidth = 30.0;
 	/** How far the bucket sinks into hard ground before the arm is simply stopped. */
@@ -274,21 +284,77 @@ bool AExcavator::SolveTeeth(double Reach, double Height, double Pitch, FVector& 
 	return true;
 }
 
+TOptional<FString> AExcavator::FindTouch() const
+{
+	TInlineComponentArray<UStaticMeshComponent*> Meshes(this);
+	TArray<FOverlapResult> Found;
+	FComponentQueryParams Query(SCENE_QUERY_STAT(MachineTouch), this);
+	for (UStaticMeshComponent* Mesh : Meshes)
+	{
+		Found.Reset();
+		GetWorld()->ComponentOverlapMulti(Found, Mesh, Mesh->GetComponentLocation(), Mesh->GetComponentQuat(), Query, FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects));
+		for (const FOverlapResult& Hit : Found)
+		{
+			const AActor* Other = Hit.GetActor();
+			if (Other && Other == Truck.Get())
+			{
+				UE_LOG(LogTemp, Display, TEXT("TOUCH %s against %s, swing=%.1f"), *Mesh->GetName(), *GetNameSafe(Hit.GetComponent()), Swing);
+				return FString(TEXT("dump truck"));
+			}
+			const UStaticMeshComponent* Prop = Cast<UStaticMeshComponent>(Hit.GetComponent());
+			if (Prop && Prop->GetStaticMesh() && Cast<AJobSite>(Other))
+			{
+				FString Name = Prop->GetStaticMesh()->GetName();
+				Name.RemoveFromStart(TEXT("SM_Site_"));
+				return FName::NameToDisplayString(Name, false).ToLower();
+			}
+		}
+	}
+	return {};
+}
+
+bool AExcavator::IsInWayOf(const AActor& Other, const FVector& Move) const
+{
+	TInlineComponentArray<UStaticMeshComponent*> Meshes(this);
+	TArray<FHitResult> Hits;
+	FComponentQueryParams Query(SCENE_QUERY_STAT(MachineInWay), this);
+	for (UStaticMeshComponent* Mesh : Meshes)
+	{
+		// The other moving toward the machine is the same as the machine moving toward it.
+		Hits.Reset();
+		const FVector At = Mesh->GetComponentLocation();
+		GetWorld()->ComponentSweepMulti(Hits, Mesh, At, At - Move, Mesh->GetComponentQuat(), Query);
+		if (Hits.ContainsByPredicate([&](const FHitResult& Hit) { return Hit.GetActor() == &Other; }))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 double AExcavator::Overrun(const FTransform& Machine) const
 {
 	const ASoilPit* Soil = Pit.Get();
 	// An empty bucket has nothing to lose outside the soil's area, so it can go anywhere the tracks take it.
 	const bool bLoaded = GetPayloadKg() > 50.0;
 	double Worst = 0.0;
+	// How far below the top of a spoil pile a point is. Zero over open ground.
+	const auto InPile = [&](const FVector& World)
+	{
+		const double Top = Site ? Site->SpoilHeight(FVector2D(World)) : 0.0;
+		return Top > 0.0 ? Top - (World.Z - Home.GetLocation().Z) : 0.0;
+	};
+	// The counterweight swings wide of the tracks. Its bottom edge, from corner to corner.
+	for (const double Side : { -167.0, 0.0, 167.0 })
+	{
+		Worst = FMath::Max(Worst, InPile(Machine.TransformPosition(FRotator(0.0, Swing, 0.0).RotateVector(FVector(-TailBack, Side, TailBottom)))));
+	}
 	VisitOutline(BoomLength, StickLength, BucketLength, [&](const FVector2D& P, double HalfWidth)
 	{
 		for (const double Edge : { -HalfWidth, HalfWidth })
 		{
 			FVector World = Machine.TransformPosition(ToMachine(BucketX + Edge, P, Swing));
-			if (const ADumpTruck* Near = Truck.Get())
-			{
-				Worst = FMath::Max(Worst, Near->Overrun(World));
-			}
+			Worst = FMath::Max(Worst, InPile(World));
 			if (!Soil)
 			{
 				Worst = FMath::Max(Worst, Home.GetLocation().Z - World.Z);
@@ -308,7 +374,7 @@ double AExcavator::Overrun(const FTransform& Machine) const
 	return Worst;
 }
 
-int32 AExcavator::CountBlockedTrack(const FTransform& Machine, const FSoilHeightfield& Ground, const FTransform& GroundFrame, const ADumpTruck* Truck)
+int32 AExcavator::CountBlockedTrack(const FTransform& Machine, const FSoilHeightfield& Ground, const FTransform& GroundFrame, const FSiteLayout* Site)
 {
 	// The tracks on the ground, in centimeters from the swing center: X forward, Y right.
 	constexpr double Back = -340.0, Front = 265.0, Inside = 112.0, Outside = 216.0, Step = 20.0;
@@ -323,7 +389,7 @@ int32 AExcavator::CountBlockedTrack(const FTransform& Machine, const FSoilHeight
 				const FVector World = Machine.TransformPosition(FVector(X, Y, 0.0));
 				const FVector2D P = FVector2D(GroundFrame.InverseTransformPosition(World)) / 100.0 - Ground.OriginM;
 				const FIntPoint Cell(FMath::FloorToInt32(P.X / Ground.CellSizeM), FMath::FloorToInt32(P.Y / Ground.CellSizeM));
-				bool bBad = !FSiteLayout::WorkArea.IsInside(FVector2D(World)) || (Truck && Truck->IsInLane(World));
+				bool bBad = Site ? !Site->IsOnPad(FVector2D(World)) || Site->SpoilHeight(FVector2D(World)) > 10.0 : !FSiteLayout::WorkArea.IsInside(FVector2D(World));
 				if (Cell.X >= 0 && Cell.Y >= 0 && Cell.X < Ground.Size.X && Cell.Y < Ground.Size.Y)
 				{
 					const double Height = Ground.HeightsM[Cell.Y * Ground.Size.X + Cell.X];
@@ -363,12 +429,12 @@ void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers, double O
 	const FTransform GroundFrame = Pit.IsValid() ? Pit->Soil->GetComponentTransform() : FTransform::Identity;
 	const FTransform Now = GetActorTransform();
 	const double ArmAllowed = Overrun(Now) + 0.01;
-	const int32 TrackAllowed = CountBlockedTrack(Now, Ground, GroundFrame, Truck.Get());
+	const int32 TrackAllowed = CountBlockedTrack(Now, Ground, GroundFrame, Site.Get());
 	const auto Moved = [&](double Ahead, double Right)
 	{
 		return FTransform(FRotator(0.0, Right, 0.0) + Now.Rotator(), Now.GetLocation() + Ahead * FRotator(0.0, Now.Rotator().Yaw, 0.0).Vector(), Now.GetScale3D());
 	};
-	const auto IsClear = [&](const FTransform& To) { return CountBlockedTrack(To, Ground, GroundFrame, Truck.Get()) <= TrackAllowed && Overrun(To) <= ArmAllowed; };
+	const auto IsClear = [&](const FTransform& To) { return CountBlockedTrack(To, Ground, GroundFrame, Site.Get()) <= TrackAllowed && Overrun(To) <= ArmAllowed; };
 	const double DriveDecel = DriveSpeed / 0.6, TurnDecel = TurnSpeed / 0.5;
 	const FMachineAxis StartDrive = DriveAxis, StartTurn = TurnAxis;
 	const auto Stop = [](double Speed, double Decel) { return FMath::Sign(Speed) * FMath::Square(Speed) / (2.0 * Decel); };
@@ -391,7 +457,7 @@ void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers, double O
 		}
 		LimitTime = 0.5;
 		// Or it may be the bucket that is up against something.
-		bTrackLimit = CountBlockedTrack(Moved(Ahead + Stop(DriveAxis.Speed, DriveDecel), Right + Stop(TurnAxis.Speed, TurnDecel)), Ground, GroundFrame, Truck.Get()) > TrackAllowed;
+		bTrackLimit = CountBlockedTrack(Moved(Ahead + Stop(DriveAxis.Speed, DriveDecel), Right + Stop(TurnAxis.Speed, TurnDecel)), Ground, GroundFrame, Site.Get()) > TrackAllowed;
 	}
 	DriveAxis.Speed = TurnAxis.Speed = 0.0;
 }
@@ -400,7 +466,7 @@ void AExcavator::ResetBalance()
 {
 	FMachineWeight Weights[6];
 	PlaceWeights(BoomLength, StickLength, BucketLength, Swing, Weights);
-	Body.Reset(FVector2D(Home.GetLocation()) / 100.0, FMath::DegreesToRadians(Home.Rotator().Yaw), Weights);
+	Body.Reset(FVector2D(GetActorLocation()) / 100.0, FMath::DegreesToRadians(GetActorRotation().Yaw), Weights);
 	LastDriveSpeed = LiftTime = SlideTime = 0.0;
 }
 
@@ -450,7 +516,7 @@ void AExcavator::Balance(double Dt)
 		{
 			Pit->Soil->GetSurface(SlideGround);
 			const FTransform GroundFrame = Pit->Soil->GetComponentTransform();
-			if (CountBlockedTrack(Pose(), SlideGround, GroundFrame, Truck.Get()) > CountBlockedTrack(Start, SlideGround, GroundFrame, Truck.Get()))
+			if (CountBlockedTrack(Pose(), SlideGround, GroundFrame, Site.Get()) > CountBlockedTrack(Start, SlideGround, GroundFrame, Site.Get()))
 			{
 				Body.StopSliding();
 				LimitTime = 0.5;
@@ -586,6 +652,9 @@ void AExcavator::LoadStart()
 		{
 			// The target drawn on the ground must not land on the bucket.
 			Mesh->SetReceivesDecals(false);
+			// The cylinders move the machine, not physics. Collision only finds out what it touches.
+			Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+			Mesh->SetGenerateOverlapEvents(false);
 		}
 	}
 	BoomLength = TravelToLength(BoomLinkage, BoomTravel);
@@ -628,7 +697,35 @@ void AExcavator::BeginPlay()
 		Job = Found;
 		break;
 	}
+	for (const AJobSite* Found : TActorRange<AJobSite>(GetWorld()))
+	{
+		// The site may not have built its own yet. The same seed gives the same layout.
+		Site = Found->GetLayout() ? Found->GetLayout() : MakeShared<const FSiteLayout>(Found->Seed);
+		break;
+	}
 	GradeScript = MakeShared<FGradeScript>();
+	GoToStart(IsScripted());
+}
+
+void AExcavator::GoToStart(bool bAtWork)
+{
+	const int32 Asked = CVarStart.GetValueOnGameThread();
+	StartNumber = 0;
+	StartLevel = FMath::Clamp(CVarStartLevel.GetValueOnGameThread(), 1, 5);
+	FTransform At = Home;
+	if (!bAtWork && Asked != 0 && Site && Pit.IsValid())
+	{
+		const int32 Number = Asked > 0 ? Asked : FMath::RandRange(1000, 9999);
+		const FVector2D Center(Pit->GetActorLocation()), Half(0.5 * FVector2D(Pit->Soil->PitSize));
+		if (Site->FindStart(Number, StartLevel, Home, FBox2D(Center - Half, Center + Half), At))
+		{
+			StartNumber = Number;
+		}
+	}
+	SetActorTransform(At);
+	LoadStart();
+	ResetBalance();
+	UE_LOG(LogTemp, Display, TEXT("START number=%d level=%d away_m=%.1f turned=%.0f"), StartNumber, GetStartLevel(), FVector::Dist2D(At.GetLocation(), Home.GetLocation()) / 100.0, FMath::FindDeltaAngleDegrees(Home.Rotator().Yaw, At.Rotator().Yaw));
 }
 
 void AExcavator::EndPlay(const EEndPlayReason::Type Reason)
@@ -842,6 +939,10 @@ bool AExcavator::IsAsked(const APlayerController& Player, EOperatorCommand Comma
 		const float Down = Player.IsInputKeyDown(Button) ? Player.GetInputKeyTimeDown(Button) : 0.f;
 		return Player.WasInputKeyJustPressed(Key) || (Down >= HoldSeconds && Down - Player.GetWorld()->DeltaRealTimeSeconds < HoldSeconds);
 	};
+	if (ULoadingScreen::IsUp(Player.GetWorld()))
+	{
+		return false;
+	}
 	switch (Command)
 	{
 	case EOperatorCommand::Restart: return Held(EKeys::R, EKeys::Gamepad_Special_Right);
@@ -856,6 +957,10 @@ bool AExcavator::IsAsked(const APlayerController& Player, EOperatorCommand Comma
 
 FExcavatorLevers AExcavator::ReadLevers(const APlayerController& Player) const
 {
+	if (ULoadingScreen::IsUp(GetWorld()))
+	{
+		return FExcavatorLevers();
+	}
 	// A key is all or nothing, which is too coarse to finish a grade. Shift eases the levers.
 	const double KeyLever = Player.IsInputKeyDown(EKeys::LeftShift) || Player.IsInputKeyDown(EKeys::RightShift) ? 0.3 : 1.0;
 	const auto Keys = [&](const FKey& Plus, const FKey& Minus) { return KeyLever * (double(Player.IsInputKeyDown(Plus)) - double(Player.IsInputKeyDown(Minus))); };
@@ -892,6 +997,11 @@ void AExcavator::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	// Below 30 fps the machine and soil run slower than real time together.
 	const double Dt = FMath::Min(double(DeltaSeconds), 1.0 / 30.0);
+	const int32 DemoKind = ULoadingScreen::IsUp(GetWorld()) ? 0 : CVarMachineDemo.GetValueOnGameThread();
+	if (DemoKind != 0 && StartNumber > 0)
+	{
+		GoToStart(true);
+	}
 	FExcavatorLevers Levers;
 	if (const APlayerController* Player = Cast<APlayerController>(GetController()))
 	{
@@ -903,9 +1013,8 @@ void AExcavator::Tick(float DeltaSeconds)
 		}
 		if (bSwap || IsAsked(*Player, EOperatorCommand::Restart))
 		{
-			SetActorTransform(Home);
-			LoadStart();
-			ResetBalance();
+			// The script only shows the digging, so it starts in place.
+			GoToStart(IsScripted());
 			if (USiteEffects* Effects = USiteEffects::Get(GetWorld()))
 			{
 				Effects->ClearMarks();
@@ -954,14 +1063,14 @@ void AExcavator::Tick(float DeltaSeconds)
 		Levers = AssistLevers(Wanted, FVector(BoomLength, StickLength, BucketLength), FVector(BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed), GetSpeeds(), AboveGrade);
 		bAssisting = Levers.BoomUp != Wanted.BoomUp || Levers.StickOut != Wanted.StickOut;
 	}
-	if (CVarMachineDemo.GetValueOnGameThread() == 3 && Job.IsValid())
+	if (DemoKind == 3 && Job.IsValid())
 	{
 		Levers = GradeScript->Update(Dt, *this, *Job, Truck.Get(), FVector(BoomLength, StickLength, BucketLength), Swing);
 	}
-	else if (CVarMachineDemo.GetValueOnGameThread() != 0)
+	else if (DemoKind != 0)
 	{
 		DemoTime += Dt;
-		const TConstArrayView<FDemoKey> Script = CVarMachineDemo.GetValueOnGameThread() == 2 ? TConstArrayView<FDemoKey>(DeepDemo) : CVarMachineDemo.GetValueOnGameThread() == 4 ? TConstArrayView<FDemoKey>(PressDemo) : CVarMachineDemo.GetValueOnGameThread() == 5 ? TConstArrayView<FDemoKey>(PushDemo()) : TConstArrayView<FDemoKey>(Demo);
+		const TConstArrayView<FDemoKey> Script = DemoKind == 2 ? TConstArrayView<FDemoKey>(DeepDemo) : DemoKind == 4 ? TConstArrayView<FDemoKey>(PressDemo) : DemoKind == 5 ? TConstArrayView<FDemoKey>(PushDemo()) : TConstArrayView<FDemoKey>(Demo);
 		if (DemoTime >= Script.Last().Until)
 		{
 			DemoTime = 0.0;
@@ -991,6 +1100,11 @@ void AExcavator::Tick(float DeltaSeconds)
 		Levers.Drive = Key->Drive;
 	}
 
+	if (Job.IsValid() && Job->HasFailed())
+	{
+		// Everything stops where it is until the next try.
+		Levers = FExcavatorLevers();
+	}
 	LastLevers = Levers;
 	const FTransform BucketStart = BucketFrame();
 	LimitTime = FMath::Max(0.0, LimitTime - Dt);
@@ -1081,6 +1195,14 @@ void AExcavator::Tick(float DeltaSeconds)
 	ApplyPose();
 	DriveTracks(Dt, Levers, Oil);
 	Balance(Dt);
+	if (Job.IsValid() && Job->GetStage() != EJobStage::Done && !ULoadingScreen::IsUp(GetWorld()))
+	{
+		if (const TOptional<FString> Touched = FindTouch())
+		{
+			Job->Fail(*Touched);
+			BoomAxis.Speed = StickAxis.Speed = BucketAxis.Speed = SwingAxis.Speed = DriveAxis.Speed = TurnAxis.Speed = 0.0;
+		}
+	}
 	DustFromBucket();
 	if (Pit.IsValid())
 	{

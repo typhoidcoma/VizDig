@@ -2,6 +2,52 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-26: One grade for the whole site
+
+A Post Process Volume named Grade sets the look: fixed exposure, a little more contrast, slightly warm highlights and cool shadows, a light vignette. Exposure is fixed so the picture doesn't pump as the view turns. The sun is warmer, and the sky is deeper overhead with warm haze low down.
+
+The sun stands where it would on a fall afternoon in Texas, 24 to 38 degrees up, and comes from the side of the usual view. Judge the picture in Play, not in the editor's still captures, which leave out the fill light.
+
+## 2026-12-26: The pad doesn't repeat, and the pit blends into it
+
+Unreal's TextureVariation shuffles the dirt textures so they never line up in rows. Dry dirt has almost no shine on the pad or in the pit, because glare on the pad alone made the pit look dark. Undug ground takes the pad's color, and what comes from below is darker.
+
+## 2026-12-26: Paint follows the splash art
+
+This replaces the plain white scheme from 2026-12-25. The boom and stick are orange with a cream panel, the body is cream, and the cab and cylinders are dark. The bucket stays black steel. `M_MachinePaint` also adds grime, heavier low down and fixed to each part, so it moves with the arm.
+
+## 2026-12-26: Touching anything that isn't the dig fails the job
+
+One touch of the truck, a parked machine, a fence, a cone or any other prop ends the run with no score. The report names what was touched, and failed runs never count as a best.
+
+- Unreal's collision finds the touch. Props and the truck use their real triangles, and the excavator's parts use convex pieces. Collision never moves anything: the cylinders move the arm, and our solver moves the dirt.
+- The machine no longer stops itself short of props and the truck. It still stops at ground, dug edges, dirt piles and the edge of the pad.
+- Dirt, rocks and plants don't count as objects.
+- The truck stops and waits if the machine is in its way.
+- The truck parks 45 cm further out than before, clear of the counterweight while the script digs.
+- The rule applies while driving to the dig too, before the clock starts.
+
+## 2026-12-26: The machine starts somewhere random
+
+Getting set up is part of the job, for a person or a future brain. Setup time is shown and saved, but isn't scored.
+
+- `VizDig.Machine.StartLevel` runs from 1 (a few meters off, nearly square) to 5 (anywhere on the pad, facing any way). The default is 3.
+- `VizDig.Machine.Start` picks the place: -1 is random each time, 0 is at the dig, and any other number always gives the same place.
+- Every start has room to turn and a way to drive to the dig.
+- The script always starts at the dig, because it only shows the digging.
+
+## 2026-12-26: A yard around the dig, from the same seed
+
+The site has a building's foundation, materials, containers, parked machines and fences, all placed by `FSiteLayout` and spawned by PCG. The yard has its own random stream, so adding to it never moves older pieces. The parked machines are merged from our own models.
+
+## 2026-12-26: Loading screen
+
+It stays up until the site is built, the soil is ready, textures and shaders are loaded, and the frame rate is steady. A step that stalls is skipped after 12 seconds. `VizDig.LoadingScreen 0` turns it off.
+
+## 2026-12-26: The sky is a photograph
+
+A CC0 partly cloudy sky on the sky sphere replaces Unreal's volumetric clouds. It looks more like Texas and costs less: about 8 ms of GPU time a frame in place of 9 to 10.
+
 ## 2026-12-26: The bucket has real teeth, thickness and steel
 
 - Five teeth are solid in the solver, placed and shaped from the model. The cutting edge is 3 cm thick, and the walls are 7 cm, close to the model's 5 to 8 cm.

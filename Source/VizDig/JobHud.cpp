@@ -1,8 +1,5 @@
 #include "JobHud.h"
 
-#include "Algo/AnyOf.h"
-#include "Brushes/SlateColorBrush.h"
-#include "Brushes/SlateRoundedBoxBrush.h"
 #include "CycleTimer.h"
 #include "DumpTruck.h"
 #include "DynamicRHI.h"
@@ -10,42 +7,25 @@
 #include "Engine/Texture2D.h"
 #include "EngineUtils.h"
 #include "Excavator.h"
-#include "Fonts/CompositeFont.h"
-#include "Fonts/FontMeasure.h"
-#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "GradeJob.h"
+#include "HudPainter.h"
+#include "LoadingScreen.h"
 #include "Misc/Paths.h"
 #include "SoilPit.h"
-#include "Styling/CoreStyle.h"
 #include "TextureResource.h"
 #include "UObject/ConstructorHelpers.h"
 #include "UnrealClient.h"
 
+using namespace Nascori;
+
 namespace
 {
-	FLinearColor Hex(const TCHAR* Code, float Alpha = 1.f)
-	{
-		FLinearColor Out(FColor::FromHex(Code));
-		Out.A = Alpha;
-		return Out;
-	}
-
-	// The Nascori palette.
-	const FLinearColor Carbon = Hex(TEXT("161819"));
-	const FLinearColor Graphite = Hex(TEXT("272A2D"));
-	const FLinearColor Bone = Hex(TEXT("E8E5DC"));
-	const FLinearColor NasaOrange = Hex(TEXT("FC6328"));
-	const FLinearColor UtilityRed = Hex(TEXT("D74949"));
-	const FLinearColor SignalYellow = Hex(TEXT("EBC34C"));
-	const FLinearColor Steel = Hex(TEXT("858E96"));
-
 	/** Grade reads as a traffic light: yellow is still to cut, green is on grade, red is too deep. Green is only used for that, and isn't in the palette. */
 	const FLinearColor GoodGreen = Hex(TEXT("3DB66B"));
 	const FLinearColor MuchToCut = Hex(TEXT("B98A1F"));
 	const FLinearColor DeepRed = Hex(TEXT("A32A2A"));
 
-	const FLinearColor Line = Hex(TEXT("858E96"), 0.3f);
 	/** The phases come in order, so they are steps from Bone down through Steel. The accent marks the live one. */
 	const FLinearColor PhaseColors[] = { Bone, Hex(TEXT("B4B6B4")), Steel, Hex(TEXT("5C646B")), Hex(TEXT("3A3F43")) };
 	const TCHAR* PhaseNames[] = { TEXT("DIG"), TEXT("SWING"), TEXT("DUMP"), TEXT("RETURN"), TEXT("WAIT") };
@@ -54,144 +34,10 @@ namespace
 	constexpr float Margin = 28.f;
 	constexpr float Pad = 20.f;
 
-	/** Capitals, except for units. */
-	FString Capitals(const FString& Text)
-	{
-		static const TCHAR* Units[] = { TEXT("cm"), TEXT("m\u00B3"), TEXT("s"), TEXT("t"), TEXT("t/h") };
-		TArray<FString> Words;
-		Text.ParseIntoArray(Words, TEXT(" "), false);
-		for (FString& Word : Words)
-		{
-			const bool bUnit = Algo::AnyOf(Units, [&](const TCHAR* Unit) { return Word.Equals(Unit, ESearchCase::CaseSensitive); });
-			Word = bUnit ? Word : Word.ToUpper();
-		}
-		return FString::Join(Words, TEXT(" "));
-	}
-
 	FString Number(double V, int32 Digits) { return FString::Printf(TEXT("%.*f"), Digits, V); }
 	/** Small areas and volumes shouldn't read "-0.0". */
 	FString Tonnes(double Kg) { return Number(FMath::Max(0.0, Kg) / 1000.0, 1); }
 }
-
-enum class EAlign : uint8 { Left, Center, Right };
-
-/** Draws in a space 1080 units tall, whatever the window's size. */
-struct FHudPainter
-{
-	const FGeometry& Geometry;
-	FSlateWindowElementList& Out;
-	int32 Layer;
-	float Scale;
-	float Width;
-	float Height;
-	TSharedPtr<const FCompositeFont> NumberFont;
-	FLinearColor Accent;
-	float PanelOpacity;
-
-	FSlateFontInfo Words(float Size, bool bBold = false) const { return FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", FMath::RoundToInt(Size)); }
-	FSlateFontInfo Digits(float Size) const
-	{
-		return NumberFont ? FSlateFontInfo(NumberFont, Size, TEXT("Bold")) : FCoreStyle::GetDefaultFontStyle("Mono", FMath::RoundToInt(Size));
-	}
-
-	FPaintGeometry At(const FVector2f& Position, const FVector2f& Size) const { return Geometry.ToPaintGeometry(Size, FSlateLayoutTransform(Scale, Position * Scale)); }
-
-	void Box(const FVector2f& Position, const FVector2f& Size, const FLinearColor& Color, float Radius = 0.f)
-	{
-		static const FSlateColorBrush Square(FLinearColor::White);
-		static const FSlateRoundedBoxBrush Small(FLinearColor::White, 2.f), Medium(FLinearColor::White, 4.f), Large(FLinearColor::White, 12.f);
-		const FSlateBrush* Brush = &Square;
-		if (Radius > 0.f)
-		{
-			Brush = Radius <= 2.f ? &Small : Radius <= 4.f ? &Medium : &Large;
-		}
-		if (Size.X > 0.f && Size.Y > 0.f)
-		{
-			FSlateDrawElement::MakeBox(Out, Layer + 1, At(Position, Size), Brush, ESlateDrawEffect::None, Color);
-		}
-	}
-
-	void Panel(const FVector2f& Position, const FVector2f& Size, float Opacity = -1.f)
-	{
-		static const FSlateRoundedBoxBrush Rim(FLinearColor::White, 3.f, Line, 1.f);
-		FSlateDrawElement::MakeBox(Out, Layer, At(Position, Size), &Rim, ESlateDrawEffect::None, Carbon.CopyWithNewOpacity(Opacity < 0.f ? PanelOpacity : Opacity));
-		// Registration marks at the corners.
-		constexpr float Reach = 9.f;
-		for (const float X : { 0.f, 1.f })
-		{
-			for (const float Y : { 0.f, 1.f })
-			{
-				Box(Position + FVector2f(X * (Size.X - Reach), Y * (Size.Y - 2.f)), FVector2f(Reach, 2.f), Bone);
-				Box(Position + FVector2f(X * (Size.X - 2.f), Y * (Size.Y - Reach)), FVector2f(2.f, Reach), Bone);
-			}
-		}
-	}
-
-	FVector2f Measure(const FString& Text, const FSlateFontInfo& Font) const
-	{
-		// Letters are spaced for the size they are drawn at, so measure at that size.
-		const float Drawn = Scale * Geometry.Scale;
-		return FVector2f(FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Text, Font, Drawn)) / Drawn;
-	}
-
-	/** Position is the text's top left, top middle or top right. Returns the width. */
-	float Text(const FString& Words, const FVector2f& Position, const FSlateFontInfo& Font, const FLinearColor& Color, EAlign Align = EAlign::Left)
-	{
-		const FVector2f Size = Measure(Words, Font);
-		const float X = Position.X - (Align == EAlign::Left ? 0.f : Align == EAlign::Center ? 0.5f * Size.X : Size.X);
-		FSlateDrawElement::MakeText(Out, Layer + 3, At(FVector2f(X, Position.Y), Size), Words, Font, ESlateDrawEffect::None, Color);
-		return Size.X;
-	}
-
-	/** A number with its unit, sharing a baseline. Returns the width. */
-	float Value(const FString& Digits_, const TCHAR* Unit, const FVector2f& Position, float Size, const FLinearColor& Color, EAlign Align = EAlign::Left)
-	{
-		const FSlateFontInfo Big = Digits(Size), Little = Words(FMath::Max(11.f, Size * 0.42f));
-		const TSharedRef<FSlateFontMeasure> Service = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-		const float BigWidth = Measure(Digits_, Big).X, Total = BigWidth + Size * 0.16f + Measure(Unit, Little).X;
-		const float X = Position.X - (Align == EAlign::Left ? 0.f : Align == EAlign::Center ? 0.5f * Total : Total);
-		Text(Digits_, FVector2f(X, Position.Y), Big, Color);
-		// Baseline is negative: the distance up from the bottom of the line.
-		const float Down = (Service->GetMaxCharacterHeight(Big) + Service->GetBaseline(Big)) - (Service->GetMaxCharacterHeight(Little) + Service->GetBaseline(Little));
-		Text(Unit, FVector2f(X + BigWidth + Size * 0.16f, Position.Y + Down), Little, Steel);
-		return Total;
-	}
-
-	/** Spaced capitals, for names of things. */
-	FSlateFontInfo Caps(float Size, bool bBold = false) const
-	{
-		FSlateFontInfo Font = Words(Size, bBold);
-		Font.LetterSpacing = 90;
-		return Font;
-	}
-
-	float Label(const FString& Words_, const FVector2f& Position, EAlign Align = EAlign::Left, const FLinearColor& Color = Steel) { return Text(Capitals(Words_), Position, Caps(11.f), Color, Align); }
-
-	/** A section's name, with a rule under it when Length is given. */
-	void Title(const TCHAR* Words_, const FVector2f& Position, float Length = 0.f)
-	{
-		Box(Position + FVector2f(0, 2), FVector2f(4, 13), Accent);
-		Text(Words_, Position + FVector2f(12, 0), Caps(12.f, true), Bone);
-		Box(Position + FVector2f(0, 23), FVector2f(Length, 1), Line);
-	}
-
-	void Bar(const FVector2f& Position, float Length, float Share, const FLinearColor& Color, float Thick = 8.f)
-	{
-		Box(Position, FVector2f(Length, Thick), Graphite, 2.f);
-		Layer += 1;
-		if (Share > 0.004f)
-		{
-			Box(Position, FVector2f(FMath::Max(2.f, Length * FMath::Min(Share, 1.f)), Thick), Color, 2.f);
-		}
-		Layer -= 1;
-	}
-
-	void Outline(const FVector2f& Low, const FVector2f& High, const FLinearColor& Color, float Thick)
-	{
-		TArray<FVector2f> Points = { Low, FVector2f(High.X, Low.Y), High, FVector2f(Low.X, High.Y), Low };
-		FSlateDrawElement::MakeLines(Out, Layer + 2, At(FVector2f::ZeroVector, FVector2f(Width, Height)), MoveTemp(Points), ESlateDrawEffect::None, Color, true, Thick);
-	}
-};
 
 UJobHud::UJobHud(const FObjectInitializer& Init)
 	: Super(Init)
@@ -248,6 +94,11 @@ void UJobHud::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 	{
 		SinceShot = 0.0;
 		FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / FString::Printf(TEXT("Shots/Shot_%04d.png"), NumShots++), true, false);
+	}
+	// Slow frames behind the loading screen say nothing about the game.
+	if (ULoadingScreen::IsUp(GetWorld()))
+	{
+		Frames = FrameSeconds = GpuTotal = 0.0;
 	}
 	if (!Job.IsValid() || !Machine.IsValid())
 	{
@@ -452,9 +303,10 @@ void UJobHud::PaintMapKey(FHudPainter& P, const FVector2f& At, float Width) cons
 	{
 		P.Box(At + FVector2f(I * Each, 0), FVector2f(Each + 0.5f, 8), GradeColor(FMath::Lerp(-Range, Range, double(I) / (Steps - 1)), Job->Tolerance));
 	}
-	P.Label(TEXT("30 cm too deep"), At + FVector2f(0, 12));
+	const bool bNarrow = Width < 350.f;
+	P.Label(bNarrow ? TEXT("Too deep") : TEXT("30 cm too deep"), At + FVector2f(0, 12));
 	P.Label(TEXT("On grade"), At + FVector2f(0.5f * Width, 12), EAlign::Center);
-	P.Label(TEXT("30 cm to cut"), At + FVector2f(Width, 12), EAlign::Right);
+	P.Label(bNarrow ? TEXT("To cut") : TEXT("30 cm to cut"), At + FVector2f(Width, 12), EAlign::Right);
 }
 
 float UJobHud::MapPanelHeight() const
@@ -588,8 +440,9 @@ void UJobHud::PaintCycle(FHudPainter& P) const
 	P.Panel(A, FVector2f(W, H));
 	P.Title(TEXT("CYCLE"), A + FVector2f(Pad, 14), 150.f);
 	P.Text(FString::FromInt(Finished.Num() + 1), A + FVector2f(Pad + 88, 12), P.Digits(13.f), Bone);
-	P.Value(Number(Current.Total(), 1), TEXT("s"), A + FVector2f(Pad, 38), 34.f, Bone);
-	P.Text(Timer.HasStarted() ? PhaseNames[int32(Timer.GetPhase())] : TEXT("NOT STARTED"), A + FVector2f(Pad, 96), P.Caps(14.f, true), !Timer.HasStarted() ? Steel : Timer.GetPhase() == ECyclePhase::Wait ? SignalYellow : P.Accent);
+	const bool bSetup = !Timer.HasStarted() && Machine->GetStartNumber() > 0;
+	P.Value(Number(bSetup ? Job->GetSetupSeconds() : Current.Total(), 1), TEXT("s"), A + FVector2f(Pad, 38), 34.f, Bone);
+	P.Text(Timer.HasStarted() ? PhaseNames[int32(Timer.GetPhase())] : bSetup ? TEXT("SETTING UP") : TEXT("NOT STARTED"), A + FVector2f(Pad, 96), P.Caps(14.f, true), !Timer.HasStarted() ? Steel : Timer.GetPhase() == ECyclePhase::Wait ? SignalYellow : P.Accent);
 
 	// Both bars share one time scale, so lengths compare.
 	const float Left = A.X + 240.f, Length = W - 240.f - 170.f;
@@ -644,17 +497,22 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 	}
 	else if (Machine->IsAtLimit())
 	{
-		Status = Machine->IsTrackLimit() ? TEXT("Can't drive there: dug edge, pile, truck lane or edge of the work area") : TEXT("Arm limit: ground, pit wall, truck or edge of the work area");
+		Status = Machine->IsTrackLimit() ? TEXT("Can't drive there: a dug edge, a dirt pile or the edge of the site") : TEXT("Arm limit: ground, pit wall or a dirt pile");
+		Dot = SignalYellow;
+	}
+	else if (Machine->GetTruck() && Machine->GetTruck()->IsHeldUp())
+	{
+		Status = TEXT("The truck is waiting for you to get out of its way");
 		Dot = SignalYellow;
 	}
 	else if (Machine->IsDriving())
 	{
-		Status = Machine->IsBucketInGround() ? TEXT("Driving with the bucket in the ground") : TEXT("Driving. The truck pulls up beside you when you stop");
+		Status = Machine->IsBucketInGround() ? TEXT("Driving with the bucket in the ground") : Job->GetStage() == EJobStage::Ready && Machine->GetStartNumber() > 0 ? TEXT("Get into position to dig the marked area") : TEXT("Driving. The truck pulls up beside you when you stop");
 		Dot = P.Accent;
 	}
 	else if (Job.IsValid() && Job->GetStage() == EJobStage::Ready)
 	{
-		Status = TEXT("Dig the marked area to grade. The clock starts when the bucket enters the ground");
+		Status = Machine->GetStartNumber() > 0 ? TEXT("Get into position and dig the marked area to grade") : TEXT("Dig the marked area to grade. The clock starts when the bucket enters the ground");
 	}
 	else if (Job.IsValid() && Job->GetStage() == EJobStage::Working)
 	{
@@ -763,7 +621,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	P.Panel(A, FVector2f(W, H), 0.93f);
 	const bool bMet = Job->HasReachedGoal();
 	P.Title(TEXT("JOB REPORT"), A + FVector2f(Edge, 30));
-	const float TitleWidth = P.Text(bMet ? TEXT("GRADE REACHED") : TEXT("STOPPED SHORT OF GOAL"), A + FVector2f(Edge, 50), P.Words(30.f, true), Bone);
+	const float TitleWidth = P.Text(Job->HasFailed() ? FString::Printf(TEXT("FAILED: YOU TOUCHED THE %s"), *Job->GetTouched().ToUpper()) : FString(bMet ? TEXT("GRADE REACHED") : TEXT("STOPPED SHORT OF GOAL")), A + FVector2f(Edge, 50), P.Words(30.f, true), Job->HasFailed() ? UtilityRed : Bone);
 	if (bMet)
 	{
 		const FVector2f Tick = A + FVector2f(Edge + TitleWidth + 22, 62);
@@ -834,7 +692,8 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	PaintCompare(P, A + FVector2f(Edge, 530), ChartW);
 
 	// The finished ground.
-	const float MapW = W - 2.f * Edge - ChartW - 44.f;
+	// As wide as there is room for, but no taller than the panel.
+	const float MapW = FMath::Min(W - 2.f * Edge - ChartW - 44.f, 364.f / MapHeight(1.f));
 	const FVector2f M(A.X + W - Edge - MapW, C.Y);
 	P.Title(TEXT("FINISHED GROUND"), M);
 	PaintMap(P, M + FVector2f(0, 32), MapW);

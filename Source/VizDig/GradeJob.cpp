@@ -8,6 +8,7 @@
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
 #include "JobSite.h"
+#include "LoadingScreen.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -81,6 +82,8 @@ void AGradeJob::Restart()
 	Result = FGradeResult();
 	StartResult = FGradeResult();
 	bScripted = bAssisted = false;
+	SetupSeconds = 0.0;
+	TouchedThing.Reset();
 	ReportPath.Reset();
 	// The run that just ended may be the new best.
 	ReadBestRuns();
@@ -93,6 +96,19 @@ void AGradeJob::Finish()
 		MovedAtEnd = GetMovedKg();
 		Stage = EJobStage::Done;
 		Timer.Finish();
+		WriteReport();
+	}
+}
+
+void AGradeJob::Fail(const FString& Touched)
+{
+	if (Stage != EJobStage::Done)
+	{
+		MovedAtEnd = GetMovedKg();
+		TouchedThing = Touched;
+		Stage = EJobStage::Done;
+		Timer.Finish();
+		UE_LOG(LogTemp, Display, TEXT("JOB failed: touched the %s"), *Touched);
 		WriteReport();
 	}
 }
@@ -178,6 +194,11 @@ void AGradeJob::ReadRun(const FString& File)
 	{
 		return;
 	}
+	bool bFailed = false;
+	if (Root->TryGetBoolField(TEXT("failed"), bFailed) && bFailed)
+	{
+		return;
+	}
 	FJobRun Run;
 	double Percent = 0.0;
 	if (!(*Score)->TryGetNumberField(TEXT("total"), Run.Score) || !(*Grade)->TryGetNumberField(TEXT("rms_cm"), Run.RmsCm)
@@ -220,11 +241,19 @@ void AGradeJob::Tick(float DeltaSeconds)
 		if (AExcavator::IsAsked(*Player, EOperatorCommand::Finish)) { Finish(); }
 		if (AExcavator::IsAsked(*Player, EOperatorCommand::Overlay)) { SetOverlayShown(!bShowOverlay); }
 	}
-	if (Stage != EJobStage::Done)
+	if (Stage != EJobStage::Done && !ULoadingScreen::IsUp(GetWorld()))
 	{
 		FCycleSample Now;
 		Now.PayloadKg = Machine->GetPayloadKg();
-		Now.bBucketInGround = Machine->IsBucketInGround();
+		// Leaning on the bucket on the way over doesn't start the job.
+		double Above = 0.0;
+		Now.bBucketInGround = Machine->IsBucketInGround() && (Timer.HasStarted() || GetBucketAboveTarget(Above));
+		const FExcavatorLevers& Levers = Machine->GetLevers();
+		const bool bTouched = SetupSeconds > 0.0 || Machine->IsDriving() || Levers.BoomUp != 0.0 || Levers.StickOut != 0.0 || Levers.BucketCurl != 0.0 || Levers.SwingRight != 0.0;
+		if (Stage == EJobStage::Ready && Machine->GetStartNumber() > 0 && bTouched)
+		{
+			SetupSeconds += FMath::Min(double(DeltaSeconds), 1.0 / 30.0);
+		}
 		Now.bDumping = Machine->GetLevers().BucketCurl < -0.3;
 		Now.bTruckAway = Truck.IsValid() && !Truck->IsParked();
 		// The same clamp as the machine and soil, so a slow frame doesn't add time that wasn't simulated.
@@ -328,6 +357,16 @@ void AGradeJob::WriteReport()
 	Json->WriteValue(TEXT("site_seed"), GetSiteSeed());
 	Json->WriteValue(TEXT("driver"), bScripted ? TEXT("script") : TEXT("person"));
 	Json->WriteValue(TEXT("grade_assist"), bAssisted);
+	Json->WriteValue(TEXT("failed"), HasFailed());
+	if (HasFailed())
+	{
+		Json->WriteValue(TEXT("touched"), TouchedThing);
+	}
+	Json->WriteObjectStart(TEXT("start"));
+	Json->WriteValue(TEXT("number"), Machine->GetStartNumber());
+	Json->WriteValue(TEXT("level"), Machine->GetStartLevel());
+	Json->WriteValue(TEXT("setup_s"), Round(SetupSeconds, 0.01));
+	Json->WriteObjectEnd();
 	const FJobScore Score = GetScore();
 	Json->WriteObjectStart(TEXT("score"));
 	Json->WriteValue(TEXT("total"), Round(Score.Total(), 0.1));

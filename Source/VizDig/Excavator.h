@@ -148,6 +148,10 @@ public:
 	const class ADumpTruck* GetTruck() const { return Truck.Get(); }
 	/** True while the ground, the pit or the edge of the work area is holding the arm back. */
 	bool IsAtLimit() const { return LimitTime > 0.0; }
+	/** What the machine's meshes are touching that isn't part of the dig: the truck or anything on the site. Unset if nothing. */
+	TOptional<FString> FindTouch() const;
+	/** Whether the machine would be hit if Other moved this far in a straight line. */
+	bool IsInWayOf(const AActor& Other, const FVector& Move) const;
 	/** The last limit reached was the tracks', not the arm's. */
 	bool IsTrackLimit() const { return bTrackLimit; }
 	/** The arm is pushing hard enough to lift the tracks off the ground, or to drag them over it. */
@@ -156,10 +160,15 @@ public:
 	/** The tracks are moving or being asked to. */
 	bool IsDriving() const { return DriveAxis.Speed != 0.0 || TurnAxis.Speed != 0.0 || LastLevers.Drive != 0.0 || LastLevers.TurnRight != 0.0; }
 	/**
-	 * How much of the tracks would stand where they can't: over a dug edge, on a tall pile, in the truck's lane or off the site.
+	 * How much of the tracks would stand where they can't: over a dug edge, on a pile of dirt or off the site's pad.
 	 * Counted in 20 cm squares. Ground is the scanned pit, in the space of GroundFrame.
 	 */
-	static int32 CountBlockedTrack(const FTransform& Machine, const struct FSoilHeightfield& Ground, const FTransform& GroundFrame, const class ADumpTruck* Truck);
+	static int32 CountBlockedTrack(const FTransform& Machine, const struct FSoilHeightfield& Ground, const FTransform& GroundFrame, const class FSiteLayout* Site = nullptr);
+	/** Where the job is dug from. The machine may start somewhere else. */
+	const FTransform& GetWorkSpot() const { return HasActorBegunPlay() || IsActorBeginningPlay() ? Home : GetActorTransform(); }
+	/** Which random start this is, or 0 if the machine started at the dig. */
+	int32 GetStartNumber() const { return StartNumber; }
+	int32 GetStartLevel() const { return StartNumber > 0 ? StartLevel : 0; }
 	/** What the operator or the script asked for this frame. */
 	const FExcavatorLevers& GetLevers() const { return LastLevers; }
 	/** Part of the bucket is below ground level. Leaning on hard ground doesn't count, though it sinks in a little. */
@@ -190,6 +199,8 @@ public:
 private:
 	USceneComponent* FindPart(const TCHAR* PartName) const;
 	void LoadStart();
+	/** Puts the machine at the dig, or at a random start as VizDig.Machine.Start says. */
+	void GoToStart(bool bAtWork);
 	/** How far the bucket or stick would be past the ground, the pit or the work area, in centimeters. */
 	double Overrun() const { return Overrun(GetActorTransform()); }
 	/** The same, if the machine stood somewhere else. */
@@ -240,8 +251,11 @@ private:
 	/** Keep the lifting and sliding messages up briefly. */
 	double LiftTime = 0.0;
 	double SlideTime = 0.0;
-	/** Where the machine starts. */
+	/** Where the level puts the machine: in place to dig. */
 	FTransform Home;
+	int32 StartNumber = 0;
+	int32 StartLevel = 0;
+	TSharedPtr<const class FSiteLayout> Site;
 	/** Share of their strongest pull the tracks are using, on the harder-working side. */
 	double TrackShare = 0.0;
 	bool bTrackLimit = false;

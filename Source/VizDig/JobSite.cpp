@@ -240,12 +240,14 @@ void AJobSite::ApplyLook()
 
 void AJobSite::Dress()
 {
+	bDressed = false;
 	// Wait a frame, because PCG isn't ready yet while a level loads.
 	FTSTicker::RemoveTicker(PendingDress);
 	PendingDress = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this](float)
 	{
 		if (!Dressing || !Dressing->GetGraph())
 		{
+			bDressed = true;
 			return false;
 		}
 		if (Dressing->IsGenerating())
@@ -268,6 +270,7 @@ void AJobSite::Dress()
 
 void AJobSite::OnDressed(UPCGComponent* Component)
 {
+	bDressed = true;
 	// Order doesn't matter, so the same site always gives the same number.
 	uint32 Sum = 0;
 	int32 Count = 0;

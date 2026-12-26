@@ -29,3 +29,6 @@ Captures/
 
 # Original downloads, kept locally
 SourceAssets/*.zip
+
+# Python
+__pycache__/
