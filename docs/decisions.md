@@ -2,6 +2,29 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25: Jobs are scored from the simulated ground
+
+`GradeJob` in the level holds a target grade, scores the pit against it about eight times a second, times each load cycle, and saves a report when the job ends.
+
+- **Ground height comes from how much soil is in each 10 cm column**, not the highest grain in it as the original plan suggested. The highest grain gave a hole of 1.37 m³ where 1.73 m³ had been removed. Counting gives 1.74 m³. The counts are smoothed over neighboring columns, which cuts cell-to-cell noise from 4.7 to 1.5 cm.
+- Soil in the bucket or in the air doesn't count as ground.
+- Over-dig is kept apart from cut, so digging too deep can never hide dirt that is still too high.
+- The cycle timer watches only the bucket, payload and truck, so it times a person and a script the same way. Average cycle time uses complete cycles and leaves out waiting for the truck.
+- **The report is a JSON file** in `Saved/Reports`, with the site seed, soil, target, scores, every cycle and the scanned ground. Runs can be compared or scored again without the simulator.
+
+## 2026-12-25: The scripted grade job is a script
+
+`VizDig.Machine.Demo 3` digs the job's target in level passes. Arm kinematics turn a line for the bucket into lever moves, so machine speed, strength and limits still apply. The only thing it reacts to is the score, to know when to stop. It is not autonomy, and nothing should call it that.
+
+The target (2.4 x 1.4 m, 30 cm deep) was sized to one bucket width within level reach. The goal of 80% within ±3 cm was set after seeing what this script can do: about 85%. Most of the miss is the one-cell rim against the trench walls.
+
+## 2026-12-25: The display follows the Nascori palette
+
+Carbon panels, Bone text, Steel labels, and NASA Orange as the one accent. Orange also means dirt still to cut, Electric Blue means over-dug, and Signal Yellow means caution. The dirt overlay and the map use the same colors.
+
+- The display is drawn in C++ (`UJobHud`), not laid out in a widget Blueprint as `standards.md` says. It is mostly live charts, and code can be reviewed line by line. `WBP_JobHud` sets the accent, opacity, size and update rate.
+- Numbers change five times a second so they can be read.
+
 ## 2026-12-25: One permanent site, built by PCG
 
 The demo always runs on site 1001: red clay, one cut bank, a spoil pile and a job trailer. It never changes during play. PCG is the authoring tool. In the editor, select `JobSite` and press New Site, or type a seed, then save the level to make another site permanent. The console command `VizDig.Site 1234` does the same for a look.

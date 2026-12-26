@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "RenderGraphResources.h"
 #include "SoilBucket.h"
+#include "SoilSimulation.h"
 
 class FRDGBuilder;
 
@@ -40,6 +41,9 @@ struct FSoilMpmSettings
 
 	/** Longest stable step, from the speed of sound plus the fastest expected motion. */
 	float MaxTimeStep(float MaxSpeedMS = 8.f) const;
+	/** The cells a surface scan covers: the whole pit, and heaps up to a meter above it. */
+	FIntVector SurfaceMin() const;
+	FIntVector SurfaceSize() const;
 	/** At 8 particles per cell. */
 	double ParticleMassKg() const { return DensityKgM3 * FMath::Cube(double(CellSizeM)) / 8.0; }
 };
@@ -77,11 +81,19 @@ public:
 	static constexpr int32 MaxShells = 2;
 
 	void Initialize(FRDGBuilder& GraphBuilder, const FSoilMpmSettings& InSettings, TConstArrayView<FSoilParticle> InitialParticles);
-	void AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells = {});
+	void AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells = {}, bool bScanSurface = false);
 
 	const TRefCountPtr<FRDGPooledBuffer>& GetParticles() const { return Particles; }
 	/** Holds MaxShells FSoilBucketTotals for the latest AddSteps call, in the order the shells were given. */
 	const TRefCountPtr<FRDGPooledBuffer>& GetBucketTotals() const { return BucketTotals; }
+	/** Result of the latest AddSteps call that asked for a surface scan. Turn it into heights with ReadSurface. */
+	const TRefCountPtr<FRDGPooledBuffer>& GetSurface() const { return Surface; }
+	/**
+	 * The ground's height in each column of the pit, from how much soil is stacked up from the floor without a gap.
+	 * Counting soil keeps volumes exact, where the highest grain in a column reads rough ground too high.
+	 * Falling soil is above a gap, so it doesn't count. Heights are from ground level and positions from the middle of the pit.
+	 */
+	static void ReadSurface(const FSoilMpmSettings& Settings, TConstArrayView<uint32> Cells, FSoilHeightfield& Out);
 	int32 GetNumParticles() const { return NumParticles; }
 
 private:
@@ -92,4 +104,5 @@ private:
 	/** Marks blocks of 4 x 4 x 4 nodes that hold soil. All zero between steps. */
 	TRefCountPtr<FRDGPooledBuffer> BlockUsed;
 	TRefCountPtr<FRDGPooledBuffer> BucketTotals;
+	TRefCountPtr<FRDGPooledBuffer> Surface;
 };

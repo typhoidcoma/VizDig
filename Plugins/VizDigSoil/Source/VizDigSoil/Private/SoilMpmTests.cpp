@@ -440,6 +440,7 @@ void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 	TArray<FSoilBucketTotals> Totals;
 	Totals.SetNumZeroed(NumFrames);
 	TArray<FSoilParticle> AtHold, AtEnd;
+	FSoilHeightfield Before, Holding;
 	double Seconds = 0.0;
 	ENQUEUE_RENDER_COMMAND(VizDigSoilDig)([&](FRHICommandListImmediate& RHICmdList)
 	{
@@ -461,6 +462,18 @@ void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 			FMemory::Memcpy(Out.GetData(), Readback.Lock(Bytes), Bytes);
 			Readback.Unlock();
 		};
+		const auto ReadSurface = [&](FSoilHeightfield& Out)
+		{
+			const FIntVector Size = Settings.SurfaceSize();
+			const int32 Num = Size.X * Size.Y * Size.Z;
+			FRHIGPUBufferReadback Readback(TEXT("VizDig.SoilSurface"));
+			FRDGBuilder GraphBuilder(RHICmdList);
+			AddEnqueueCopyPass(GraphBuilder, &Readback, GraphBuilder.RegisterExternalBuffer(Solver.GetSurface()), Num * sizeof(uint32));
+			GraphBuilder.Execute();
+			RHICmdList.SubmitAndBlockUntilGPUIdle();
+			FSoilMpmSolver::ReadSurface(Settings, MakeArrayView(static_cast<const uint32*>(Readback.Lock(Num * sizeof(uint32))), Num), Out);
+			Readback.Unlock();
+		};
 		TArray<TUniquePtr<FRHIGPUBufferReadback>> Readbacks;
 		RHICmdList.SubmitAndBlockUntilGPUIdle();
 		for (int32 Frame = 0; Frame < NumFrames; ++Frame)
@@ -474,7 +487,7 @@ void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 			Readbacks.Add(MakeUnique<FRHIGPUBufferReadback>(TEXT("VizDig.SoilTotals")));
 			{
 				FRDGBuilder GraphBuilder(RHICmdList);
-				Solver.AddSteps(GraphBuilder, Steps, FrameSeconds / Steps, MakeArrayView(&Bucket, 1));
+				Solver.AddSteps(GraphBuilder, Steps, FrameSeconds / Steps, MakeArrayView(&Bucket, 1), Settings.bHasPit && (Frame == 0 || Frame == HoldLast));
 				AddEnqueueCopyPass(GraphBuilder, Readbacks.Last().Get(), GraphBuilder.RegisterExternalBuffer(Solver.GetBucketTotals()), sizeof(FSoilBucketTotals));
 				GraphBuilder.Execute();
 			}
@@ -483,6 +496,10 @@ void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 				RHICmdList.SubmitAndBlockUntilGPUIdle();
 			}
 			Seconds += FPlatformTime::Seconds() - FrameStart;
+			if (Settings.bHasPit && (Frame == 0 || Frame == HoldLast))
+			{
+				ReadSurface(Frame == 0 ? Before : Holding);
+			}
 			if (Frame == HoldLast)
 			{
 				ReadParticles(AtHold);
@@ -568,6 +585,26 @@ void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 	const double WeightN = CarriedKg * Settings.GravityMS2;
 	Test.AddInfo(FString::Printf(TEXT("SOIL %s bucket_m3=%.2f particles=%d payload_kg=%.0f fill=%.2f dense_packing=%.2f hold_loss=%.4f carried_kg=%.0f falling_kg=%.2f weight_n=%.0f force_n=%.0f noise_n=%.0f peak_drag_n=%.0f left_after_dump_kg=%.1f bad=%d in_ground=%d ms_per_frame=%.2f"),
 		Dig.Name, Dig.Shape.VolumeM3, Bench.Num(), PayloadKg(HoldLast), Fill, DensePacking, Lost, CarriedKg, FallingKg, WeightN, Mean, Noise, PeakDrag, PayloadKg(NumFrames - 1), NumBad, NumInGround, 1000.0 * Seconds / NumFrames));
+
+	if (Settings.bHasPit)
+	{
+		// The hole in the scanned surface should be the soil that left it: what is in the bucket, or lying on the ground around the pit.
+		double Rms = 0.0, Hole = 0.0, Gone = 0.0;
+		const double CellArea = FMath::Square(Before.CellSizeM);
+		for (int32 I = 0; I < Before.HeightsM.Num(); ++I)
+		{
+			Rms += FMath::Square(100.0 * Before.HeightsM[I]) / Before.HeightsM.Num();
+			Hole += (Before.HeightsM[I] - Holding.HeightsM[I]) * CellArea;
+		}
+		for (const FSoilParticle& P : AtHold)
+		{
+			const bool bOverPit = P.Position.X > Settings.PitMinM.X && P.Position.X < Settings.PitMaxM.X && P.Position.Y > Settings.PitMinM.Y && P.Position.Y < Settings.PitMaxM.Y;
+			Gone += P.Position.Z >= BucketBottom || !bOverPit ? Mass / Settings.DensityKgM3 : 0.0;
+		}
+		Test.AddInfo(FString::Printf(TEXT("SOIL surface flat_rms_cm=%.2f hole_m3=%.3f soil_gone_m3=%.3f"), FMath::Sqrt(Rms), Hole, Gone));
+		Test.TestTrue(TEXT("Untouched ground scans flat within 1 cm"), FMath::Sqrt(Rms) < 1.0);
+		Test.TestNearlyEqual(TEXT("Scanned hole matches the soil removed"), Hole, Gone, 0.03 * Gone);
+	}
 
 	FString History;
 	for (double T = HoldEnd - 4.0; T <= HoldEnd; T += 0.5)

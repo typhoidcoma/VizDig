@@ -1,6 +1,5 @@
 #pragma once
 
-#include "GameFramework/HUD.h"
 #include "GameFramework/Pawn.h"
 #include "HydraulicLinkage.h"
 #include "Excavator.generated.h"
@@ -70,6 +69,13 @@ public:
 	/** Height of the lowest point of the bucket and stick above the tracks, in centimeters, for the given cylinder lengths. */
 	static double LowestPoint(double Boom, double Stick, double Bucket);
 
+	/**
+	 * Cylinder lengths (boom, stick, bucket) that put the bucket's teeth at a point in front of the machine.
+	 * Reach is from the swing center and Height from the ground, in centimeters. At 0 degrees the bucket's floor is level.
+	 * Positive Pitch drops the teeth and negative curls the bucket. Returns false if the arm can't do it.
+	 */
+	static bool SolveTeeth(double Reach, double Height, double Pitch, FVector& OutLengths);
+
 	/** Let the soil slow and stall the arm. */
 	UPROPERTY(EditAnywhere, Category = "Machine|Strength")
 	bool bSoilPushesBack = true;
@@ -100,6 +106,12 @@ public:
 	const class ADumpTruck* GetTruck() const { return Truck.Get(); }
 	/** True while the ground, the pit or the edge of the work area is holding the arm back. */
 	bool IsAtLimit() const { return LimitTime > 0.0; }
+	/** What the operator or the script asked for this frame. */
+	const FExcavatorLevers& GetLevers() const { return LastLevers; }
+	/** Part of the bucket is below ground level. */
+	bool IsBucketInGround() const { return LowestPoint(BoomLength, StickLength, BucketLength) < 0.0; }
+	/** The middle of the bucket, in world space. */
+	FVector GetBucketLocation() const { return BucketFrame().GetLocation(); }
 
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 
@@ -126,6 +138,8 @@ private:
 	FMachineAxis StickAxis;
 	FMachineAxis BucketAxis;
 	FMachineAxis SwingAxis;
+	FExcavatorLevers LastLevers;
+	TSharedPtr<class FGradeScript> GradeScript;
 	double DemoTime = 0.0;
 	int32 DemoLoads = 0;
 	/** Smoothed soil load on the boom, stick and bucket cylinders in newtons, and on the swing in newton-meters. */
@@ -140,19 +154,10 @@ private:
 	double LimitTime = 0.0;
 	TWeakObjectPtr<class ASoilPit> Pit;
 	TWeakObjectPtr<class ADumpTruck> Truck;
+	TWeakObjectPtr<class AGradeJob> Job;
 
 	EExcavatorView View = EExcavatorView::Machine;
 	FRotator Orbit = FRotator::ZeroRotator;
 	double OrbitDistance = 0.0;
 	void SetView(EExcavatorView NewView);
-};
-
-/** One line that shows the controls. */
-UCLASS()
-class VIZDIG_API AExcavatorHUD : public AHUD
-{
-	GENERATED_BODY()
-
-public:
-	virtual void DrawHUD() override;
 };

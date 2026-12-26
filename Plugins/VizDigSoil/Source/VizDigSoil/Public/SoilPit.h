@@ -3,6 +3,7 @@
 #include "Components/PrimitiveComponent.h"
 #include "GameFramework/Actor.h"
 #include "SoilBucket.h"
+#include "SoilSimulation.h"
 #include "SoilPit.generated.h"
 
 class FSoilRenderState;
@@ -70,6 +71,12 @@ public:
 	void ResetSoil();
 
 	FSoilLoad GetLoad() const;
+	double GetDensity() const;
+	/**
+	 * The ground in the pit as last scanned, about eight times a second. Meters, from this component's origin.
+	 * Does nothing and returns false if Out already holds the latest scan.
+	 */
+	bool GetSurface(FSoilHeightfield& Out) const;
 	int32 GetNumParticles() const { return NumParticles; }
 
 	virtual FPrimitiveSceneProxy* CreateSceneProxy() override;

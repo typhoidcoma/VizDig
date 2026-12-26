@@ -177,6 +177,27 @@ Limits:
 - Tires and tracks leave no marks, and nothing raises dust yet.
 - The ground has no collision.
 
+## Grading a job (2026-12-25)
+
+| Check | Result |
+|---|---|
+| Untouched ground scans flat | 0.76 cm RMS |
+| Scanned hole against the soil that left it | 1.741 m³ against 1.734 m³ (0.4%) |
+| Known dig: cut, fill, error, over-dig, area limits, slope | Exact |
+| Scripted job, 30 cm deep, three buckets, 92 s including the truck's trip | 2.3 cm RMS, 86% within ±3 cm, 0.02 m³ over-dug, 1.8 t moved |
+| Same job in repeated runs | 84 to 86% within ±3 cm |
+| Frame rate at 1920 x 1080 in `-game` mode, with the display and overlay | 55 to 58 fps, 16.7 ms of GPU time |
+
+Limits:
+
+- Only soil in the pit is scanned. Dirt spilled on the ground around it is not scored.
+- The scan has about 1.5 cm of cell-to-cell noise on disturbed soil, which is half the tolerance.
+- Disturbed soil keeps settling a little. While the machine waited for the truck, the score drifted from 71% to 65% and RMS error from 3.5 to 3.7 cm.
+- Heights are of soil at its original density, so loosened dirt reads slightly lower than it looks.
+- The truck's load is counted up to the rim of its bed.
+- Buckets are light, 20% full on average, because level passes shave thin layers.
+- The J, G and R keys have not been tried by hand.
+
 ## Still to test
 
 - c. Heightfield and hand-off, with exact volume accounting

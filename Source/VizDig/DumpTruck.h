@@ -49,6 +49,9 @@ public:
 	/** Soil in the bed, up to its rim. */
 	double GetLoadKg() const;
 
+	/** Everything the truck has carried off, plus what is in the bed now. */
+	double GetMovedKg() const { return HauledKg + (IsParked() ? GetLoadKg() : TripKg); }
+
 	/** Buckets loaded since the bed was last empty. */
 	int32 GetPasses() const { return Passes; }
 
@@ -86,6 +89,9 @@ private:
 	/** Load when the last pass was counted, and last frame, in kilograms. */
 	double CountedKg = 0.0;
 	double LastKg = 0.0;
+	/** Tipped out on finished trips, and loaded at the start of this one. */
+	double HauledKg = 0.0;
+	double TripKg = 0.0;
 	/** How long the load has been steady, in seconds. */
 	double SteadyTime = 0.0;
 };

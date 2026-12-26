@@ -2,19 +2,19 @@
 
 #include "Camera/CameraTypes.h"
 #include "DumpTruck.h"
-#include "Engine/Canvas.h"
-#include "Engine/Engine.h"
-#include "Engine/Font.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
+#include "GradeJob.h"
+#include "GradeScript.h"
 #include "HAL/IConsoleManager.h"
 #include "InputCoreTypes.h"
+#include "JobHud.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "SoilPit.h"
 
 static TAutoConsoleVariable<int32> CVarMachineLog(TEXT("VizDig.Machine.Log"), 0, TEXT("Write the arm's motion and loads for every frame to Saved/MachineLog.csv when play ends."));
-static TAutoConsoleVariable<int32> CVarMachineDemo(TEXT("VizDig.Machine.Demo"), 0, TEXT("Work the levers from a script. 1 digs, swings and dumps in a loop. 2 digs too deep, to stall the arm."));
+static TAutoConsoleVariable<int32> CVarMachineDemo(TEXT("VizDig.Machine.Demo"), 0, TEXT("Work the levers from a script. 1 digs, swings and dumps in a loop. 2 digs too deep, to stall the arm. 3 digs the job's target grade."));
 
 namespace
 {
@@ -116,6 +116,47 @@ double AExcavator::LowestPoint(double Boom, double Stick, double Bucket)
 	return Lowest;
 }
 
+bool AExcavator::SolveTeeth(double Reach, double Height, double Pitch, FVector& OutLengths)
+{
+	const FVector2D RestTeeth(364, -224);
+	const double Tilt = FMath::DegreesToRadians(Pitch);
+	const FVector2D Teeth(Reach + HousePivot.Y, Height + TrackBottom);
+	const FVector2D Wrist = Teeth - Turn(RestTeeth - BucketLinkage.Joint, Tilt);
+	const FVector2D FromBoom = Wrist - BoomLinkage.Joint;
+	const FVector2D RestBoom = StickLinkage.Joint - BoomLinkage.Joint, RestStick = BucketLinkage.Joint - StickLinkage.Joint;
+	const double BoomSize = RestBoom.Size(), StickSize = RestStick.Size(), Far = FromBoom.Size();
+	const double Cosine = (BoomSize * BoomSize + Far * Far - StickSize * StickSize) / (2.0 * BoomSize * Far);
+	if (FMath::Abs(Cosine) > 1.0)
+	{
+		return false;
+	}
+	const auto Heading = [](const FVector2D& V) { return FMath::Atan2(V.Y, V.X); };
+	// The elbow is always above the line from the boom's foot to the bucket's pin.
+	const double Boom = Heading(FromBoom) + FMath::Acos(Cosine);
+	const FVector2D Elbow = BoomLinkage.Joint + BoomSize * FVector2D(FMath::Cos(Boom), FMath::Sin(Boom));
+	const double Angles[3] = { FMath::UnwindRadians(Boom - Heading(RestBoom)), FMath::UnwindRadians(Heading(Wrist - Elbow) - Heading(RestStick) - (Boom - Heading(RestBoom))), 0.0 };
+	const double BucketAngle = FMath::UnwindRadians(Tilt - Angles[0] - Angles[1]);
+	const FHydraulicLinkage* Linkages[3] = { &BoomLinkage, &StickLinkage, &BucketLinkage };
+	for (int32 I = 0; I < 3; ++I)
+	{
+		const FHydraulicLinkage& L = *Linkages[I];
+		const double Wanted = I < 2 ? Angles[I] : BucketAngle;
+		double Low = L.MinLength, High = L.MaxLength;
+		const double Way = L.AngleAt(High) > L.AngleAt(Low) ? 1.0 : -1.0;
+		if (Way * (Wanted - L.AngleAt(Low)) < 0.0 || Way * (Wanted - L.AngleAt(High)) > 0.0)
+		{
+			return false;
+		}
+		for (int32 Step = 0; Step < 32; ++Step)
+		{
+			const double Half = 0.5 * (Low + High);
+			(Way * (L.AngleAt(Half) - Wanted) < 0.0 ? Low : High) = Half;
+		}
+		OutLengths[I] = Low;
+	}
+	return true;
+}
+
 double AExcavator::Overrun() const
 {
 	const ASoilPit* Soil = Pit.Get();
@@ -215,6 +256,12 @@ void AExcavator::BeginPlay()
 		AddTickPrerequisiteActor(Found);
 		break;
 	}
+	for (AGradeJob* Found : TActorRange<AGradeJob>(GetWorld()))
+	{
+		Job = Found;
+		break;
+	}
+	GradeScript = MakeShared<FGradeScript>();
 }
 
 void AExcavator::EndPlay(const EEndPlayReason::Type Reason)
@@ -367,6 +414,9 @@ void AExcavator::Tick(float DeltaSeconds)
 		if (Player->WasInputKeyJustPressed(EKeys::R))
 		{
 			LoadStart();
+			DemoTime = 0.0;
+			DemoLoads = 0;
+			GradeScript->Reset();
 			if (Pit.IsValid())
 			{
 				Pit->Soil->ResetSoil();
@@ -383,7 +433,11 @@ void AExcavator::Tick(float DeltaSeconds)
 		ReadView(*Player);
 		Levers = ReadLevers(*Player);
 	}
-	if (CVarMachineDemo.GetValueOnGameThread() != 0)
+	if (CVarMachineDemo.GetValueOnGameThread() == 3 && Job.IsValid())
+	{
+		Levers = GradeScript->Update(Dt, *this, *Job, Truck.Get(), FVector(BoomLength, StickLength, BucketLength), Swing);
+	}
+	else if (CVarMachineDemo.GetValueOnGameThread() != 0)
 	{
 		DemoTime += Dt;
 		const TConstArrayView<FDemoKey> Script = CVarMachineDemo.GetValueOnGameThread() == 2 ? TConstArrayView<FDemoKey>(DeepDemo) : TConstArrayView<FDemoKey>(Demo);
@@ -415,6 +469,7 @@ void AExcavator::Tick(float DeltaSeconds)
 		Levers.SwingRight = Toward(Key->Swing, Swing, 25.0);
 	}
 
+	LastLevers = Levers;
 	const FTransform BucketStart = BucketFrame();
 	LimitTime = FMath::Max(0.0, LimitTime - Dt);
 	UpdateLoads(Dt);
@@ -563,37 +618,4 @@ void AExcavator::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 	OutResult.Location = Target - Turned.Vector() * OrbitDistance;
 	OutResult.Location.Z = FMath::Max(OutResult.Location.Z, GetActorLocation().Z + 30.0);
 	OutResult.Rotation = (Target - OutResult.Location).Rotation();
-}
-
-void AExcavatorHUD::DrawHUD()
-{
-	Super::DrawHUD();
-	const FString Hint = TEXT("W/S stick out/in    A/D swing    Up/Down boom    Left/Right curl/dump    T send truck    1 2 3 views    Mouse look, wheel zoom    R reset");
-	UFont* Font = GEngine->GetMediumFont();
-	float Width = 0.f, Height = 0.f;
-	const float Scale = Canvas->ClipY / 1080.f * 1.3f;
-	GetTextSize(Hint, Width, Height, Font, Scale);
-	const float X = 0.5f * (Canvas->ClipX - Width), Y = Canvas->ClipY - Height * 2.5f;
-	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), X - 14.f, Y - 6.f, Width + 28.f, Height + 12.f);
-	DrawText(Hint, FLinearColor(0.92f, 0.92f, 0.9f), X, Y, Font, Scale);
-
-	const AExcavator* Machine = Cast<AExcavator>(GetOwningPawn());
-	if (Machine && Machine->GetPayloadKg() >= 0.0)
-	{
-		FString Payload = FString::Printf(TEXT("Bucket  %.1f t     Effort  %.0f%%"), Machine->GetPayloadKg() / 1000.0, 100.0 * Machine->GetEffort());
-		if (const ADumpTruck* Truck = Machine->GetTruck())
-		{
-			Payload += FString::Printf(TEXT("     Truck  %.1f / %.0f t     Pass  %d"), Truck->GetLoadKg() / 1000.0, Truck->RatedTonnes, Truck->GetPasses());
-		}
-		GetTextSize(Payload, Width, Height, Font, Scale * 1.6f);
-		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), 30.f, 26.f, Width + 28.f, Height + 12.f);
-		DrawText(Payload, FLinearColor(1.f, 0.55f, 0.2f), 44.f, 32.f, Font, Scale * 1.6f);
-	}
-	if (Machine && Machine->IsAtLimit())
-	{
-		const FString Limit = TEXT("Arm limit: ground, pit wall, truck or edge of work area");
-		GetTextSize(Limit, Width, Height, Font, Scale);
-		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), 0.5f * (Canvas->ClipX - Width) - 14.f, Y - Height * 2.f - 6.f, Width + 28.f, Height + 12.f);
-		DrawText(Limit, FLinearColor(1.f, 0.55f, 0.2f), 0.5f * (Canvas->ClipX - Width), Y - Height * 2.f, Font, Scale);
-	}
 }

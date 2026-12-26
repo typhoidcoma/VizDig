@@ -230,6 +230,51 @@ void Weights(float3 Position, out int3 Base, out float3 Fx, out float3 W[3])
 	W[2] = 0.5 * (Fx - 0.5) * (Fx - 0.5);
 }
 
+// The pit split into cells, holding how much soil is in each, in 1/1024 grains.
+// Grains are shared between neighboring columns so that a column's total doesn't jump as they cross between cells.
+int3 SurfaceMin;
+int3 SurfaceSize;
+RWStructuredBuffer<uint> Surface;
+
+[numthreads(64, 1, 1)]
+void ScanSurfaceCS(uint Id : SV_DispatchThreadID)
+{
+	if (Id >= NumParticles)
+	{
+		return;
+	}
+	const float3 Position = ParticlesIn[Id].Position;
+	int3 Cell = int3(floor(Position / CellSize)) - SurfaceMin;
+	Cell.z = max(Cell.z, 0);
+	// Grains against a wall can round to either side of it.
+	const float2 Past = max(-(Position.xy / CellSize - SurfaceMin.xy), Position.xy / CellSize - SurfaceMin.xy - SurfaceSize.xy);
+	if (any(Past > 0.01) || Cell.z >= SurfaceSize.z)
+	{
+		return;
+	}
+	for (uint S = 0; S < NumShells; ++S)
+	{
+		// Soil in the bucket is not part of the ground.
+		float3 Unused;
+		const float3 L = ToShell(S, Position);
+		if (CavityDistance(S, L, Unused) <= 0.05 * CellSize && MouthDistance(S, L, Unused) <= 0.0)
+		{
+			return;
+		}
+	}
+	// Weights for the centers of this column and its neighbors. What falls outside the pit goes to the nearest column inside.
+	int3 Base;
+	float3 Fx;
+	float3 W[3];
+	Weights(Position - 0.5 * CellSize, Base, Fx, W);
+	for (int J = 0; J < 3; ++J)
+	for (int I = 0; I < 3; ++I)
+	{
+		const int2 Column = clamp(Base.xy + int2(I, J) - SurfaceMin.xy, 0, SurfaceSize.xy - 1);
+		InterlockedAdd(Surface[Column.x + SurfaceSize.x * (Column.y + SurfaceSize.y * Cell.z)], uint(round(W[I].x * W[J].y * 1024.0)));
+	}
+}
+
 [numthreads(64, 1, 1)]
 void ParticlesToGridCS(uint Id : SV_DispatchThreadID)
 {

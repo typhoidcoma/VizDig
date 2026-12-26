@@ -47,6 +47,32 @@ bool FVizDigLinkageTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigTeethTest, "VizDig.Machine.TeethGoWhereAsked", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigTeethTest::RunTest(const FString& Parameters)
+{
+	int32 NumSolved = 0;
+	for (double Reach = 430.0; Reach <= 740.0; Reach += 10.0)
+	{
+		for (double Depth = 0.0; Depth <= 60.0; Depth += 10.0)
+		{
+			FVector L;
+			if (!AExcavator::SolveTeeth(Reach, -Depth, 8.0, L))
+			{
+				AddError(FString::Printf(TEXT("No level pass at %.0f cm out, %.0f cm deep"), Reach, Depth));
+				continue;
+			}
+			++NumSolved;
+			// With the teeth down 8 degrees, they are the lowest part of the machine.
+			TestNearlyEqual(FString::Printf(TEXT("Lowest point %.0f cm out"), Reach), AExcavator::LowestPoint(L.X, L.Y, L.Z), -Depth, 0.5);
+		}
+	}
+	TestEqual(TEXT("Points checked"), NumSolved, 32 * 7);
+	FVector Unused;
+	TestFalse(TEXT("Out of reach"), AExcavator::SolveTeeth(1500.0, 0.0, 8.0, Unused));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigLoadTest, "VizDig.Machine.SoilLoadReachesCylinders", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FVizDigLoadTest::RunTest(const FString& Parameters)

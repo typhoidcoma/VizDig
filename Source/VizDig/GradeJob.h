@@ -1,0 +1,114 @@
+#pragma once
+
+#include "CycleTimer.h"
+#include "GameFramework/Actor.h"
+#include "Grade.h"
+#include "SoilSimulation.h"
+#include "GradeJob.generated.h"
+
+class ADumpTruck;
+class AExcavator;
+class ASoilPit;
+class UDecalComponent;
+class UMaterialInstanceDynamic;
+class UTexture2D;
+
+enum class EJobStage : uint8
+{
+	/** Waiting for the bucket to first enter the ground. */
+	Ready,
+	Working,
+	Done
+};
+
+/**
+ * A digging job: a target grade to reach, scored from the simulated ground as it changes.
+ * Times every load cycle, colors the soil by how far it is from grade, and writes a report when the job ends.
+ */
+UCLASS()
+class VIZDIG_API AGradeJob : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AGradeJob();
+
+	/** Middle of the area to grade, from the middle of the pit. */
+	UPROPERTY(EditAnywhere, Category = "Job", meta = (Units = "cm"))
+	FVector2D Center = FVector2D(20, 0);
+
+	UPROPERTY(EditAnywhere, Category = "Job", meta = (Units = "cm"))
+	FVector2D Size = FVector2D(240, 140);
+
+	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "0", Units = "cm"))
+	double Depth = 30.0;
+
+	/** Rise along X, in percent. */
+	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "-20", ClampMax = "20", Units = "percent"))
+	double Slope = 0.0;
+
+	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "0.5", Units = "cm"))
+	double Tolerance = 3.0;
+
+	/** The job is done once this much of the area is within tolerance. */
+	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", ClampMax = "100", Units = "percent"))
+	double Goal = 80.0;
+
+	/** A decal material that takes the texture parameter Grade. */
+	UPROPERTY(EditAnywhere, Category = "Job")
+	TObjectPtr<UMaterialInterface> OverlayMaterial;
+
+	EJobStage GetStage() const { return Stage; }
+	const FGradeResult& GetResult() const { return Result; }
+	const FSoilHeightfield& GetGround() const { return Ground; }
+	const FCycleTimer& GetTimer() const { return Timer; }
+	const AExcavator* GetMachine() const { return Machine.Get(); }
+	const ADumpTruck* GetTruck() const { return Truck.Get(); }
+	const ASoilPit* GetPit() const { return Pit.Get(); }
+	FGradeTarget GetTarget() const;
+	/** Error before any digging. */
+	double GetStartRmsCm() const { return StartRmsCm; }
+	/** Soil put in the truck since the job began. */
+	double GetMovedKg() const;
+	double GetTonnesPerHour() const;
+	/** Payload as a share of what the bucket holds level full. */
+	double FillFactor(double PayloadKg) const;
+	int32 GetSiteSeed() const;
+	/** The report's file, once the job is done. */
+	const FString& GetReportPath() const { return ReportPath; }
+	bool IsOverlayShown() const { return bShowOverlay; }
+
+	void Restart();
+	/** Ends the job and writes the report. */
+	void Finish();
+	void SetOverlayShown(bool bShow);
+
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+	virtual void Tick(float DeltaSeconds) override;
+
+private:
+	void UpdateOverlay();
+	void WriteReport();
+
+	UPROPERTY()
+	TObjectPtr<UDecalComponent> Overlay;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> OverlayInstance;
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> OverlayTexture;
+
+	TWeakObjectPtr<ASoilPit> Pit;
+	TWeakObjectPtr<AExcavator> Machine;
+	TWeakObjectPtr<ADumpTruck> Truck;
+	EJobStage Stage = EJobStage::Ready;
+	FSoilHeightfield Ground;
+	FGradeResult Result;
+	FCycleTimer Timer;
+	/** Error when the first scan of the job came in. */
+	double StartRmsCm = -1.0;
+	/** What the truck had moved before this job. */
+	double MovedAtEnd = 0.0;
+	FString ReportPath;
+	bool bShowOverlay = true;
+};

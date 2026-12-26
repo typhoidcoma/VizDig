@@ -30,6 +30,8 @@ struct FSoilHeightfield
 	double CellSizeM = 0.0;
 	FVector2D OriginM = FVector2D::ZeroVector;
 	TArray<float> HeightsM;
+	/** Goes up with every new scan. 0 means there hasn't been one. */
+	uint32 Version = 0;
 };
 
 /**

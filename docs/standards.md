@@ -27,6 +27,7 @@
 | Material instance | `MI_` | Data Asset | `DA_` |
 | Texture | `T_` | Niagara system | `NS_` |
 | Level | `L_` | Level sequence | `LS_` |
+| Font face | `FF_` | | |
 
 Texture suffixes: `_BC` base color, `_N` normal, `_ORM` occlusion/roughness/metallic, `_H` height.
 
@@ -44,5 +45,5 @@ Texture suffixes: `_BC` base color, `_N` normal, `_ORM` occlusion/roughness/meta
 
 ## Code
 
-- C++ for the solver, IK, planner and evaluation. Blueprint for scene wiring and UI.
+- C++ for the solver, IK, planner, evaluation and the job display. Blueprint for scene wiring and UI style.
 - Commit before any agent edit to `.uasset` or `.umap` files, since they can't be reverted line by line.

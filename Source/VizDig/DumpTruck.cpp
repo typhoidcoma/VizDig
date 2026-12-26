@@ -109,7 +109,7 @@ void ADumpTruck::BeginPlay()
 void ADumpTruck::Reset()
 {
 	Stage = ETruckStage::Parked;
-	StageTime = Travel = Tip = CountedKg = LastKg = SteadyTime = 0.0;
+	StageTime = Travel = Tip = CountedKg = LastKg = SteadyTime = HauledKg = TripKg = 0.0;
 	Passes = 0;
 	DriveAxis = TipAxis = FMachineAxis();
 	ApplyPose();
@@ -126,6 +126,7 @@ void ADumpTruck::StartTrip()
 	{
 		Stage = ETruckStage::Backing;
 		StageTime = 0.0;
+		TripKg = GetLoadKg();
 	}
 }
 
@@ -185,6 +186,8 @@ void ADumpTruck::Tick(float DeltaSeconds)
 			DriveAxis = TipAxis = FMachineAxis();
 			Passes = 0;
 			CountedKg = GetLoadKg();
+			// Dirt that stuck to the bed was not delivered.
+			HauledKg += TripKg - CountedKg;
 			Next(ETruckStage::Parked);
 		}
 		break;

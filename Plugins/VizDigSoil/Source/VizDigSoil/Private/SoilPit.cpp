@@ -143,6 +143,7 @@ public:
 
 	void Release()
 	{
+		SurfaceReadback.Reset();
 		for (FPendingTotals& Slot : Pending)
 		{
 			Slot.Readback.Reset();
@@ -164,12 +165,20 @@ public:
 				FRHITransitionInfo(Colors.VertexBufferRHI, From, To) });
 		};
 		ReadTotals();
+		ReadSurface();
 		Move(Drawn, ERHIAccess::UAVCompute);
 		{
 			FRDGBuilder GraphBuilder(RHICmdList);
 			if (NumSteps > 0)
 			{
-				Solver.AddSteps(GraphBuilder, NumSteps, StepSeconds, Shells);
+				// One scan at a time. Its result arrives a few frames later.
+				SinceScan += double(NumSteps) * StepSeconds;
+				const bool bScan = !bScanPending && SinceScan >= ScanSeconds;
+				Solver.AddSteps(GraphBuilder, NumSteps, StepSeconds, Shells, bScan);
+				if (bScan)
+				{
+					RequestSurface(GraphBuilder);
+				}
 				RequestTotals(GraphBuilder, NumSteps, double(NumSteps) * StepSeconds);
 			}
 			auto* Parameters = GraphBuilder.AllocParameters<FSoilBuildClodsCS::FParameters>();
@@ -201,6 +210,16 @@ public:
 		FScopeLock Lock(&LoadLock);
 		return Load;
 	}
+	bool GetSurface(FSoilHeightfield& Out) const
+	{
+		FScopeLock Lock(&LoadLock);
+		if (Out.Version == Surface.Version)
+		{
+			return false;
+		}
+		Out = Surface;
+		return true;
+	}
 	FSoilMpmSolver Solver;
 	FSoilVertexBuffer Positions;
 	FSoilVertexBuffer Tangents;
@@ -221,6 +240,48 @@ private:
 	uint64 NewestRead = 0;
 	mutable FCriticalSection LoadLock;
 	FSoilLoad Load;
+
+	static constexpr double ScanSeconds = 0.12;
+	TUniquePtr<FRHIGPUBufferReadback> SurfaceReadback;
+	bool bScanPending = false;
+	double SinceScan = ScanSeconds;
+	FSoilHeightfield Surface;
+
+	int32 NumSurfaceCells() const
+	{
+		const FIntVector Size = Settings.SurfaceSize();
+		return Size.X * Size.Y * Size.Z;
+	}
+
+	void RequestSurface(FRDGBuilder& GraphBuilder)
+	{
+		if (!SurfaceReadback)
+		{
+			SurfaceReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("VizDig.SoilSurface"));
+		}
+		AddEnqueueCopyPass(GraphBuilder, SurfaceReadback.Get(), GraphBuilder.RegisterExternalBuffer(Solver.GetSurface()), NumSurfaceCells() * sizeof(uint32));
+		bScanPending = true;
+		SinceScan = 0.0;
+	}
+
+	void ReadSurface()
+	{
+		if (!bScanPending || !SurfaceReadback->IsReady())
+		{
+			return;
+		}
+		FSoilHeightfield Now;
+		const int32 Num = NumSurfaceCells();
+		const uint32* Cells = static_cast<const uint32*>(SurfaceReadback->Lock(Num * sizeof(uint32)));
+		FSoilMpmSolver::ReadSurface(Settings, MakeArrayView(Cells, Num), Now);
+		SurfaceReadback->Unlock();
+		bScanPending = false;
+		// Unique across resets, so nobody mistakes the new soil's first scan for one they have.
+		static uint32 LastVersion = 0;
+		Now.Version = ++LastVersion;
+		FScopeLock Lock(&LoadLock);
+		Surface = MoveTemp(Now);
+	}
 
 	void ReadTotals()
 	{
@@ -469,6 +530,16 @@ FSoilLoad USoilComponent::GetLoad() const
 		Load.Torque = GetComponentQuat().RotateVector(Load.Torque);
 	}
 	return Load;
+}
+
+double USoilComponent::GetDensity() const
+{
+	return MakeSettings().DensityKgM3;
+}
+
+bool USoilComponent::GetSurface(FSoilHeightfield& Out) const
+{
+	return State.IsValid() && State->GetSurface(Out);
 }
 
 FPrimitiveSceneProxy* USoilComponent::CreateSceneProxy()

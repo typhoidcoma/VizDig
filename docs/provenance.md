@@ -18,3 +18,4 @@ Log each third-party asset here before importing it. Confirm the license on the 
 | grass_medium_02 | https://polyhaven.com/a/grass_medium_02 | Rico Cilliers | CC0 | 2026-12-25 | `Content/VizDig/Site`, grass patches |
 | modular_electricity_poles | https://polyhaven.com/a/modular_electricity_poles | James Ray Cock | CC0 | 2026-12-25 | `Content/VizDig/Site`, power poles |
 | concrete_road_barrier_02 | https://polyhaven.com/a/concrete_road_barrier_02 | Amal Kumar | CC0 | 2026-12-25 | `Content/VizDig/Site`, barriers |
+| JetBrains Mono Bold | https://github.com/JetBrains/JetBrainsMono | The JetBrains Mono Project Authors | SIL OFL 1.1 | 2026-12-25 | `Content/VizDig/UI/Fonts`, numbers in the display |

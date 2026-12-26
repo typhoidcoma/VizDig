@@ -102,6 +102,20 @@ class FSoilGridToParticlesCS : public FSoilMpmShader
 	END_SHADER_PARAMETER_STRUCT()
 };
 
+class FSoilScanSurfaceCS : public FSoilMpmShader
+{
+	DECLARE_GLOBAL_SHADER(FSoilScanSurfaceCS);
+	SHADER_USE_PARAMETER_STRUCT(FSoilScanSurfaceCS, FSoilMpmShader);
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT_INCLUDE(FSoilMpmParameters, Common)
+		SHADER_PARAMETER(FIntVector, SurfaceMin)
+		SHADER_PARAMETER(FIntVector, SurfaceSize)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FSoilParticle>, ParticlesIn)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, Surface)
+	END_SHADER_PARAMETER_STRUCT()
+};
+
+IMPLEMENT_GLOBAL_SHADER(FSoilScanSurfaceCS, "/VizDigSoil/Private/SoilMpm.usf", "ScanSurfaceCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilParticlesToGridCS, "/VizDigSoil/Private/SoilMpm.usf", "ParticlesToGridCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilResetBlocksCS, "/VizDigSoil/Private/SoilMpm.usf", "ResetBlocksCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilListBlocksCS, "/VizDigSoil/Private/SoilMpm.usf", "ListBlocksCS", SF_Compute);
@@ -112,6 +126,46 @@ float FSoilMpmSettings::MaxTimeStep(float MaxSpeedMS) const
 {
 	const float PWaveModulus = YoungsModulusPa * (1.f - PoissonRatio) / ((1.f + PoissonRatio) * (1.f - 2.f * PoissonRatio));
 	return 0.4f * CellSizeM / (FMath::Sqrt(PWaveModulus / DensityKgM3) + MaxSpeedMS);
+}
+
+FIntVector FSoilMpmSettings::SurfaceMin() const
+{
+	return FIntVector(FMath::RoundToInt(PitMinM.X / CellSizeM), FMath::RoundToInt(PitMinM.Y / CellSizeM), FSoilMpmSolver::Border);
+}
+
+FIntVector FSoilMpmSettings::SurfaceSize() const
+{
+	const FVector2f Size = (PitMaxM - PitMinM) / CellSizeM;
+	return FIntVector(FMath::RoundToInt(Size.X), FMath::RoundToInt(Size.Y), FMath::RoundToInt((GroundM + 1.f) / CellSizeM) - FSoilMpmSolver::Border);
+}
+
+void FSoilMpmSolver::ReadSurface(const FSoilMpmSettings& Settings, TConstArrayView<uint32> Cells, FSoilHeightfield& Out)
+{
+	const FIntVector Size = Settings.SurfaceSize();
+	check(Cells.Num() == Size.X * Size.Y * Size.Z);
+	const double H = Settings.CellSizeM;
+	Out.Size = FIntPoint(Size.X, Size.Y);
+	Out.CellSizeM = H;
+	Out.OriginM = FVector2D(Size.X, Size.Y) * -0.5 * H;
+	Out.HeightsM.SetNumUninitialized(Size.X * Size.Y);
+	const float Floor = float(Settings.SurfaceMin().Z * H - Settings.GroundM);
+	// Nearly empty is a gap. Sharing grains leaves thin slivers beside steep faces, and those count.
+	constexpr uint32 Gap = 8 * 1024 / 100;
+	for (int32 Column = 0; Column < Out.HeightsM.Num(); ++Column)
+	{
+		uint32 Grains = 0;
+		for (int32 Z = 0; Z < Size.Z; ++Z)
+		{
+			const uint32 Cell = Cells[Column + Size.X * Size.Y * Z];
+			// The top of the ground can be a thin layer, so count this cell before stopping.
+			Grains += Cell;
+			if (Cell < Gap)
+			{
+				break;
+			}
+		}
+		Out.HeightsM[Column] = Floor + float(Grains / (8.0 * 1024.0) * H);
+	}
 }
 
 FVector FSoilBucketTotals::Force(const FSoilMpmSettings& Settings, double Seconds) const
@@ -146,7 +200,7 @@ void FSoilMpmSolver::Initialize(FRDGBuilder& GraphBuilder, const FSoilMpmSetting
 	BlockUsed = GraphBuilder.ConvertToExternalBuffer(Used);
 }
 
-void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells)
+void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells, bool bScanSurface)
 {
 	check(IsInRenderingThread() && Particles.IsValid() && Shells.Num() <= MaxShells);
 	RDG_EVENT_SCOPE(GraphBuilder, "VizDigSoil");
@@ -263,5 +317,21 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 			Parameters->ShellLoad = GraphBuilder.CreateUAV(TotalsBuffer);
 			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("GridToParticles"), ToParticles, Parameters, ParticleGroups);
 		}
+	}
+
+	if (bScanSurface && Settings.bHasPit)
+	{
+		// Common still holds the shells where the last step left them.
+		const FIntVector Size = Settings.SurfaceSize();
+		FRDGBufferRef SurfaceBuffer = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), Size.X * Size.Y * Size.Z), TEXT("VizDig.SoilSurface"));
+		AddClearUAVPass(GraphBuilder, GraphBuilder.CreateUAV(SurfaceBuffer), 0u);
+		auto* Parameters = GraphBuilder.AllocParameters<FSoilScanSurfaceCS::FParameters>();
+		Parameters->Common = Common;
+		Parameters->SurfaceMin = Settings.SurfaceMin();
+		Parameters->SurfaceSize = Size;
+		Parameters->ParticlesIn = GraphBuilder.CreateSRV(ParticleBuffer);
+		Parameters->Surface = GraphBuilder.CreateUAV(SurfaceBuffer);
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("ScanSurface"), TShaderMapRef<FSoilScanSurfaceCS>(ShaderMap), Parameters, ParticleGroups);
+		Surface = GraphBuilder.ConvertToExternalBuffer(SurfaceBuffer);
 	}
 }
