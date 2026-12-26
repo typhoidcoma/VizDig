@@ -22,7 +22,7 @@ namespace
 	constexpr int32 MaxBuckets = 60;
 	/** A bucket at least this full goes to the truck, because a fuller one pours out when it is set down for another pass.
 	 * A pass is only added if the total should stay under the second figure. */
-	constexpr double FullEnough = 0.4;
+	constexpr double FullEnough = 0.7;
 	constexpr double MostFull = 1.0;
 	constexpr int32 MaxPasses = 4;
 	/** Less than this isn't worth a trip to the truck. */
@@ -53,12 +53,18 @@ namespace
 	}
 
 	// Longer swings take longer.
-	double SwingTime(double Degrees)
+	double SwingTime(double Degrees, double Accel = 15.0)
 	{
-		// What a full bucket at arm's length allows, in deg/s2, with a little to spare. Eased moves peak at 6 times distance over time squared.
-		constexpr double Accel = 15.0;
-		return FMath::Max(0.3, FMath::Sqrt(6.0 * FMath::Abs(Degrees) / Accel));
+		// The default is what a full bucket at arm's length allows, in deg/s2, with a little to spare. Eased moves peak at 6 times distance
+		// over time squared, and at 1.5 times their average speed.
+		constexpr double TopSpeed = 48.0;
+		return FMath::Max3(0.3, FMath::Sqrt(6.0 * FMath::Abs(Degrees) / Accel), 1.5 * FMath::Abs(Degrees) / TopSpeed);
 	}
+	/** Tucked in, the machine turns more easily, most of all with nothing in the bucket. */
+	constexpr double LoadedAccel = 24.0;
+	constexpr double EmptyAccel = 32.0;
+	/** The bucket has to be all the way up before it swings past here, because it must not touch the truck. */
+	constexpr double ClearSwing = 12.0;
 
 	const FVector Carry(347, 385, 326);
 	const FVector Emptied(347, 360, 266);
@@ -158,13 +164,14 @@ void FGradeScript::PlanDump(const AExcavator& Machine, const FVector& Lengths, d
 	LastTarget = Lengths;
 	LastSwing = Swing;
 	bDumping = true;
-	const double At = Lanes[Current].Swing, SwingSeconds = SwingTime(TruckSwing - At);
-	// All the way up before swinging, because the bucket must not touch the truck.
-	AddPose(Machine, 1.0, Carry, At);
-	AddPose(Machine, SwingSeconds, Carry, TruckSwing);
+	const double At = Lanes[Current].Swing;
+	// Up out of the cut first, then the rest of the way up while it starts to swing.
+	const double Turned = FMath::Max(At, ClearSwing);
+	AddPose(Machine, FMath::Max(1.0, SwingTime(Turned - At, LoadedAccel)), Carry, Turned);
+	AddPose(Machine, SwingTime(TruckSwing - Turned, LoadedAccel), Carry, TruckSwing);
 	AddPose(Machine, 2.2, Emptied, TruckSwing);
 	AddPose(Machine, 0.9, Emptied, TruckSwing);
-	AddPose(Machine, SwingSeconds, FVector(344, 350, 262), At);
+	AddPose(Machine, SwingTime(TruckSwing - At, EmptyAccel), FVector(344, 350, 262), At);
 }
 
 bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, const FVector& Lengths, double Swing, double LoadKg)
@@ -278,7 +285,7 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGradeJob& Job, ADumpTruck* Truck, const FVector& Lengths, double Swing)
 {
 	const bool bTruckAway = Truck && !Truck->IsParked();
-	if (Next >= Keys.Num() && !bDone && !bTruckAway && Job.GetStage() != EJobStage::Done)
+	if (Next >= Keys.Num() && !bDone && Job.GetStage() != EJobStage::Done)
 	{
 		if (Job.GetGround().HeightsM.Num() == 0)
 		{
@@ -289,6 +296,11 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 			if (Stations.Num() == 0)
 			{
 				PlanStations(Machine, Job);
+			}
+			if (bTruckAway)
+			{
+				// Don't drive while the truck is moving.
+				return FExcavatorLevers();
 			}
 			const double Left = Stations[Station].Stand - (Machine.GetActorLocation() | Machine.GetActorForwardVector());
 			FExcavatorLevers Drive;
@@ -308,6 +320,11 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 		}
 		else if (Passes > 0 && Machine.GetPayloadKg() > LeastLoadKg)
 		{
+			if (bTruckAway)
+			{
+				// Loaded and ready. It digs while the truck is away, but can only wait to dump.
+				return FExcavatorLevers();
+			}
 			++Buckets;
 			BucketKg = Machine.GetPayloadKg();
 			TruckKg = Truck ? Truck->GetLoadKg() : 0.0;

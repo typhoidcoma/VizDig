@@ -2,6 +2,31 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-26: A lidar on the cab, checked against the true ground
+
+The score uses the simulation's own ground, which no real machine has. The lidar shows what a machine could know instead, and how wrong it would be.
+
+- It sits off the front corner of the cab roof, on the door side, leaning forward. Press photos of a retrofitted machine of this class show one there, with cameras along the roof rail. Ours has the rail and lenses for looks. The cameras do nothing.
+- Its figures are those of a common 128-channel scanner: 90 degrees tall, 1,024 steps a turn, 10 turns a second, 2 cm of random error per range. Only the 110 degrees facing the dig are scanned. Fixed errors, such as a mount that is slightly off, are left out.
+- Unreal's scene capture renders the depth, because the dirt exists only on the graphics card and line traces miss it. The bucket, arm and banks hide what is behind them.
+- Points on the machine's own metal, and within 25 cm of the bucket, are left out of the map. What it can't see keeps its last known height.
+- Beams that slip between clods to the pit's hard floor are dropped. That is a flaw of the drawing, not of a sensor.
+- L, or a click of the left stick, shows it in place of the cut and fill map. It never affects the score. The job report saves how it compares.
+
+One scripted standard job:
+
+| At the end of the job | True ground | By the lidar |
+|---|---|---|
+| Within 3 cm of the target | 68% | 49% |
+| Median difference from the true ground | | 2.2 cm |
+| RMS difference from the true ground | | 3.9 cm |
+
+The lidar reads 1.2 cm high on average. The likely reason is that it sees the tops of loose crumbs, while the true scan counts dirt at the density it had before digging. During the dig the RMS difference reaches 18 cm, mostly in places the bucket has changed since they were last seen. It costs about 3% of the frame rate, measured over 40 s of digging.
+
+## 2026-12-26: The script fills the bucket before it swings
+
+It now goes over another lane until the bucket is 70% full, up from 40%, starts to swing while it lifts, and digs while the truck is away. On the standard job that cut the time from 720 to 587 s and gave 56% full buckets on average, in 11 trips. The score stayed about the same (77.7 before, 77.9 after): faster, but 68% in tolerance against 74%. Letting it fill past level full saved a little more time and lost accuracy. It still jams once in the second lane, and a few trips carry almost nothing.
+
 ## 2026-12-26: One grade for the whole site
 
 A Post Process Volume named Grade sets the look: fixed exposure, a little more contrast, slightly warm highlights and cool shadows, a light vignette. Exposure is fixed so the picture doesn't pump as the view turns. The sun is warmer, and the sky is deeper overhead with warm haze low down.
@@ -131,7 +156,7 @@ The pit went from 5 x 3.6 x 1.3 m to 6 x 9.2 x 1.8 m, and the target to 2.8 x 4.
 - Only particles next to open space are drawn.
 - The script splits the target into lanes one bucket wide, and digs the lane with the most left to cut. If the bucket gets stuck, it lifts straight out. It comes back to that lane only with an empty bucket, and gives up on it after three jams.
 - The first pass in a lane cuts with the teeth down and leaves 4.5 cm. Up to two more passes with the bucket laid flat shave the rest, aiming 2.5 cm high because overlapping passes take off a little extra. Those numbers were tuned on this one job.
-- The script goes over another lane before swinging to the truck if the bucket is less than 40% full. A fuller bucket spills when it is set down again.
+- The script goes over another lane before swinging to the truck if the bucket is less than 40% full. A fuller bucket spills when it is set down again. (Later raised to 70%.)
 - The pit has more room on its right than the target needs, so the bucket doesn't catch the side wall.
 
 ## 2026-12-25: Grade assist is scored separately

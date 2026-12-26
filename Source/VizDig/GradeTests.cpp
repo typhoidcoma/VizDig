@@ -1,3 +1,4 @@
+#include "CabLidar.h"
 #include "CycleTimer.h"
 #include "Grade.h"
 #include "SoilSimulation.h"
@@ -175,6 +176,55 @@ bool FCycleTimerTest::RunTest(const FString&)
 	Run(5.0, 100, false, false, true);
 	TestNearlyEqual(TEXT("Waiting with a light bucket is not digging"), Timer.GetCurrent().Seconds[int32(ECyclePhase::Dig)], 2.0, 0.03);
 	TestNearlyEqual(TEXT("It is waiting"), Timer.GetCurrent().Seconds[int32(ECyclePhase::Wait)], 5.0, 0.03);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLidarMapTest, "VizDig.Lidar.MapFindsTheGround", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FLidarMapTest::RunTest(const FString&)
+{
+	FSoilHeightfield Truth;
+	Truth.Size = FIntPoint(20, 20);
+	Truth.CellSizeM = 0.1;
+	Truth.OriginM = FVector2D(-1, -1);
+	Truth.HeightsM.Init(-0.3f, 400);
+	FGradeTarget Target;
+	Target.Area = FBox2D(FVector2D(-1, -1), FVector2D(1, 1));
+	Target.Depth = 0.3;
+	FLidarMap Map;
+	Map.Reset(Truth.Size, Truth.CellSizeM, Truth.OriginM);
+	FRandomStream Random(7);
+	// Three points a cell with 2 cm of error each, over the half with X below zero. The machine's own arm is above it.
+	const auto Scan = [&](double Height, double Now)
+	{
+		TArray<FLidarPoint> Points;
+		for (int32 I = 0; I < 600; ++I)
+		{
+			const double Off = 0.02 * FMath::Sqrt(-2.0 * FMath::Loge(1.0 - 0.999 * Random.GetFraction())) * FMath::Cos(UE_DOUBLE_TWO_PI * Random.GetFraction());
+			const FVector3f At(-0.95f + 0.1f * (I % 10), -0.95f + 0.1f * (I / 10 % 20), float(Height + Off));
+			Points.Add({ At, ELidarHit::Ground });
+			Points.Add({ At + FVector3f(0, 0, 1), ELidarHit::Machine });
+		}
+		Map.Add(Points, Now);
+	};
+	TestEqual(TEXT("Nothing seen yet"), Map.Check(Truth, Target, 3.0, 0.0).Seen, 0.0);
+	for (int32 I = 0; I < 20; ++I)
+	{
+		Scan(-0.3, 0.1 * I);
+	}
+	FLidarCheck Check = Map.Check(Truth, Target, 3.0, 2.0);
+	TestNearlyEqual(TEXT("Half the area is seen"), Check.Seen, 0.5, 1e-6);
+	TestNearlyEqual(TEXT("All of that just now"), Check.Fresh, 0.5, 1e-6);
+	TestTrue(FString::Printf(TEXT("Averaging beats the noise of one range: %.2f cm"), Check.RmsCm), Check.RmsCm > 0.1 && Check.RmsCm < 1.0);
+	TestTrue(TEXT("No lean either way"), FMath::Abs(Check.BiasCm) < 0.2);
+	TestTrue(TEXT("What it hasn't seen doesn't count against it"), Check.InTolerance > 0.99);
+
+	// 20 cm is dug away. One scan is enough to notice.
+	Truth.HeightsM.Init(-0.5f, 400);
+	TestNearlyEqual(TEXT("Out of date"), Map.Check(Truth, Target, 3.0, 9.0).BiasCm, 20.0, 0.5);
+	TestEqual(TEXT("And it knows that"), Map.Check(Truth, Target, 3.0, 9.0).Fresh, 0.0);
+	Scan(-0.5, 9.0);
+	Check = Map.Check(Truth, Target, 3.0, 9.0);
+	TestTrue(FString::Printf(TEXT("Up to date again: %.2f cm"), Check.RmsCm), Check.RmsCm < 2.0);
 	return true;
 }
 

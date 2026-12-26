@@ -27,6 +27,7 @@ enum class EOperatorCommand : uint8
 	Overlay,
 	Truck,
 	Assist,
+	Lidar,
 	NextView
 };
 
@@ -146,6 +147,8 @@ public:
 	/** Soil in the bucket, or less than zero if there is no pit to dig. */
 	double GetPayloadKg() const;
 	const class ADumpTruck* GetTruck() const { return Truck.Get(); }
+	/** The scanner on the cab roof. Null until play begins. */
+	class UCabLidar* GetLidar() const { return Lidar; }
 	/** True while the ground, the pit or the edge of the work area is holding the arm back. */
 	bool IsAtLimit() const { return LimitTime > 0.0; }
 	/** What the machine's meshes are touching that isn't part of the dig: the truck or anything on the site. Unset if nothing. */
@@ -202,6 +205,7 @@ public:
 private:
 	USceneComponent* FindPart(const TCHAR* PartName) const;
 	void LoadStart();
+	void AddLidar();
 	/** Puts the machine at the dig, or at a random start as VizDig.Machine.Start says. */
 	void GoToStart(bool bAtWork);
 	/** How far the bucket or stick would be past the ground, the pit or the work area, in centimeters. */
@@ -282,6 +286,9 @@ private:
 	TWeakObjectPtr<class ASoilPit> Pit;
 	TWeakObjectPtr<class ADumpTruck> Truck;
 	TWeakObjectPtr<class AGradeJob> Job;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UCabLidar> Lidar;
 
 	EExcavatorView View = EExcavatorView::Machine;
 	FRotator Orbit = FRotator::ZeroRotator;

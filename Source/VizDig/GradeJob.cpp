@@ -104,6 +104,11 @@ void AGradeJob::Restart()
 	Timer.Reset();
 	Result = FGradeResult();
 	StartResult = FGradeResult();
+	LidarCheck = FLidarCheck();
+	if (Machine.IsValid() && Machine->GetLidar())
+	{
+		Machine->GetLidar()->Forget();
+	}
 	bScripted = bAssisted = false;
 	SetupSeconds = 0.0;
 	TouchedThing.Reset();
@@ -320,6 +325,17 @@ void AGradeJob::Tick(float DeltaSeconds)
 		}
 		UpdateOverlay();
 	}
+	const UCabLidar* Lidar = Machine->GetLidar();
+	if (Lidar && Stage != EJobStage::Done && Lidar->GetScanNumber() != LastScan)
+	{
+		LastScan = Lidar->GetScanNumber();
+		LidarCheck = Lidar->GetMap().Check(Ground, GetTarget(), Tolerance, Lidar->GetTime());
+		if (LastScan % 100 == 0)
+		{
+			UE_LOG(LogTemp, Display, TEXT("LIDAR scan=%u points=%d seen=%.0f%% fresh=%.0f%% rms_cm=%.2f bias_cm=%.2f median_cm=%.2f in_tolerance=%.1f%% true=%.1f%%"), LastScan, Lidar->GetPoints().Num(), 100.0 * LidarCheck.Seen,
+				100.0 * LidarCheck.Fresh, LidarCheck.RmsCm, LidarCheck.BiasCm, LidarCheck.MedianCm, 100.0 * LidarCheck.InTolerance, 100.0 * Result.InTolerance);
+		}
+	}
 }
 
 void AGradeJob::UpdateOverlay()
@@ -440,6 +456,14 @@ void AGradeJob::WriteReport()
 	Json->WriteValue(TEXT("in_tolerance_percent"), Round(Result.InTolerance * 100.0, 0.1));
 	Json->WriteValue(TEXT("cut_left_m3"), Round(Result.CutM3, 0.001));
 	Json->WriteValue(TEXT("over_dug_m3"), Round(Result.FillM3, 0.001));
+	Json->WriteObjectEnd();
+	// How well a real sensor would have known that same ground.
+	Json->WriteObjectStart(TEXT("cab_lidar"));
+	Json->WriteValue(TEXT("seen_percent"), Round(100.0 * LidarCheck.Seen, 0.1));
+	Json->WriteValue(TEXT("rms_from_true_cm"), Round(LidarCheck.RmsCm, 0.01));
+	Json->WriteValue(TEXT("bias_from_true_cm"), Round(LidarCheck.BiasCm, 0.01));
+	Json->WriteValue(TEXT("median_from_true_cm"), Round(LidarCheck.MedianCm, 0.01));
+	Json->WriteValue(TEXT("in_tolerance_percent"), Round(100.0 * LidarCheck.InTolerance, 0.1));
 	Json->WriteObjectEnd();
 	Json->WriteObjectStart(TEXT("production"));
 	Json->WriteValue(TEXT("elapsed_s"), Round(Timer.GetElapsed(), 0.01));

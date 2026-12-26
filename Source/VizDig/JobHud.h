@@ -67,6 +67,9 @@ private:
 	};
 
 	void UpdateMap();
+	/** Draws the latest scan as points, seen from behind and above the machine. */
+	void UpdateCloud();
+	void PaintLidar(FHudPainter& P, const FVector2f& At, float Width) const;
 	void PaintGrade(FHudPainter& P) const;
 	void PaintLoad(FHudPainter& P) const;
 	void PaintMapPanel(FHudPainter& P) const;
@@ -94,12 +97,17 @@ private:
 	double FrameSeconds = 0.0;
 	double GpuTotal = 0.0;
 	uint32 MapVersion = 0;
+	uint32 CloudScan = 0;
+	bool bShowLidar = false;
 
 	UPROPERTY()
 	TObjectPtr<UObject> NumberFace;
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> Map;
 	FSlateBrush MapBrush;
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> Cloud;
+	FSlateBrush CloudBrush;
 	TSharedPtr<FCompositeFont> NumberFont;
 };
 

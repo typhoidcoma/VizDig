@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CabLidar.h"
 #include "CycleTimer.h"
 #include "GameFramework/Actor.h"
 #include "Grade.h"
@@ -74,6 +75,8 @@ public:
 	EJobStage GetStage() const { return Stage; }
 	const FGradeResult& GetResult() const { return Result; }
 	const FSoilHeightfield& GetGround() const { return Ground; }
+	/** How well the lidar on the cab knows the ground. */
+	const FLidarCheck& GetLidarCheck() const { return LidarCheck; }
 	const FCycleTimer& GetTimer() const { return Timer; }
 	const AExcavator* GetMachine() const { return Machine.Get(); }
 	const ADumpTruck* GetTruck() const { return Truck.Get(); }
@@ -148,6 +151,8 @@ private:
 	int32 PitLevel = 0;
 	FSoilHeightfield Ground;
 	FGradeResult Result;
+	FLidarCheck LidarCheck;
+	uint32 LastScan = 0;
 	FCycleTimer Timer;
 	/** The first scan of the job. */
 	FGradeResult StartResult;

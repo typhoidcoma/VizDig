@@ -1,5 +1,6 @@
 #include "JobHud.h"
 
+#include "CabLidar.h"
 #include "CycleTimer.h"
 #include "DumpTruck.h"
 #include "DynamicRHI.h"
@@ -61,6 +62,7 @@ FLinearColor UJobHud::GradeColor(double ErrorCm, double ToleranceCm)
 	return Off <= 0.0 ? GoodGreen : ErrorCm > 0.0 ? FMath::Lerp(SignalYellow, MuchToCut, Far) : FMath::Lerp(UtilityRed, DeepRed, Far);
 }
 
+static TAutoConsoleVariable<int32> CVarShowLidar(TEXT("VizDig.Hud.Lidar"), 0, TEXT("1 always shows the cab lidar in place of the cut and fill map."));
 static TAutoConsoleVariable<float> CVarShots(TEXT("VizDig.Hud.Shots"), 0.f, TEXT("Save a screenshot with the display on it every so many seconds, to Saved/Shots."));
 
 void UJobHud::NativeConstruct()
@@ -128,6 +130,80 @@ void UJobHud::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 		Frames = FrameSeconds = GpuTotal = 0.0;
 	}
 	UpdateMap();
+	if (const APlayerController* Player = GetOwningPlayer(); Player && AExcavator::IsAsked(*Player, EOperatorCommand::Lidar))
+	{
+		bShowLidar = !bShowLidar;
+	}
+	if (CVarShowLidar.GetValueOnGameThread() != 0 || bShowLidar)
+	{
+		UpdateCloud();
+	}
+}
+
+void UJobHud::UpdateCloud()
+{
+	const UCabLidar* Lidar = Machine->GetLidar();
+	if (!Lidar || Lidar->GetScanNumber() == CloudScan)
+	{
+		return;
+	}
+	CloudScan = Lidar->GetScanNumber();
+	constexpr int32 Wide = 540, Tall = 675, Dot = 3;
+	if (!Cloud)
+	{
+		Cloud = UTexture2D::CreateTransient(Wide, Tall, PF_B8G8R8A8);
+		Cloud->SRGB = true;
+		Cloud->Filter = TF_Bilinear;
+		Cloud->UpdateResource();
+		CloudBrush.SetResourceObject(Cloud);
+		CloudBrush.ImageSize = FVector2f(Wide, Tall);
+	}
+	const FTransform ToPit = Job->GetPit()->Soil->GetComponentTransform();
+	const FVector Eye = Lidar->GetComponentLocation(), Middle = Job->GetPit()->Soil->GetComponentLocation();
+	const FVector Ahead = (Middle - Eye).GetSafeNormal2D();
+	// Behind and above the machine, looking at the dig.
+	const FVector From = Middle - Ahead * 1000.0 + FVector(0, 0, 1100);
+	const FTransform View = FTransform(FRotationMatrix::MakeFromX(Middle - From + Ahead * 180.0).ToQuat(), From).GetRelativeTransform(ToPit);
+	const FGradeTarget Target = Job->GetTarget();
+	FColor* Colors = new FColor[Wide * Tall];
+	const FColor Empty = Carbon.ToFColorSRGB();
+	for (int32 I = 0; I < Wide * Tall; ++I)
+	{
+		Colors[I] = Empty;
+	}
+	TArray<float> Nearest;
+	Nearest.Init(MAX_flt, Wide * Tall);
+	for (const FLidarPoint& Point : Lidar->GetPoints())
+	{
+		const FVector At = View.InverseTransformPosition(100.0 * FVector(Point.At));
+		if (At.X < 50.0)
+		{
+			continue;
+		}
+		constexpr double Zoom = 2.0;
+		const int32 X = int32(Wide * (0.5 + 0.5 * Zoom * At.Y / At.X)), Y = int32(0.5 * Tall - 0.5 * Wide * Zoom * At.Z / At.X);
+		const FVector2D Flat(Point.At.X, Point.At.Y);
+		const float Relief = FMath::GetMappedRangeValueClamped(FVector2f(-0.6f, 1.2f), FVector2f(0.10f, 0.45f), Point.At.Z);
+		const FColor Color = (Point.Hit == ELidarHit::Machine ? Accent : Target.Area.IsInside(Flat) ? GradeColor(100.0 * (Point.At.Z - Target.HeightAt(Flat)), Job->Tolerance)
+			: FLinearColor(Relief, Relief * 1.08f, Relief * 1.2f)).ToFColorSRGB();
+		for (int32 V = FMath::Max(0, Y); V < FMath::Min(Tall, Y + Dot); ++V)
+		{
+			for (int32 U = FMath::Max(0, X); U < FMath::Min(Wide, X + Dot); ++U)
+			{
+				if (At.X < Nearest[U + Wide * V])
+				{
+					Nearest[U + Wide * V] = float(At.X);
+					Colors[U + Wide * V] = Color;
+				}
+			}
+		}
+	}
+	Cloud->UpdateTextureRegions(0, 1, new FUpdateTextureRegion2D(0, 0, 0, 0, Wide, Tall), Wide * sizeof(FColor), sizeof(FColor), reinterpret_cast<uint8*>(Colors),
+		[](uint8* Data, const FUpdateTextureRegion2D* Regions)
+		{
+			delete[] reinterpret_cast<FColor*>(Data);
+			delete Regions;
+		});
 }
 
 void UJobHud::UpdateMap()
@@ -320,10 +396,32 @@ void UJobHud::PaintMapPanel(FHudPainter& P) const
 	constexpr float W = 400.f;
 	const FVector2f A(P.Width - Margin - W, Margin);
 	P.Panel(A, FVector2f(W, MapPanelHeight()));
+	if ((CVarShowLidar.GetValueOnGameThread() != 0 || bShowLidar) && Cloud)
+	{
+		P.Title(TEXT("CAB LIDAR"), A + FVector2f(Pad, 14), W - 2.f * Pad);
+		P.Label(TEXT("Live, 128 channels"), A + FVector2f(W - Pad, 16), EAlign::Right);
+		PaintLidar(P, A + FVector2f(Pad, 46), W - 2.f * Pad);
+		return;
+	}
 	P.Title(TEXT("CUT AND FILL"), A + FVector2f(Pad, 14), W - 2.f * Pad);
 	P.Label(TEXT("Scanned live, from above"), A + FVector2f(W - Pad, 16), EAlign::Right);
 	PaintMap(P, A + FVector2f(Pad, 46), W - 2.f * Pad);
 	PaintMapKey(P, A + FVector2f(Pad, 46 + MapHeight(W - 2.f * Pad) + 14), W - 2.f * Pad);
+}
+
+void UJobHud::PaintLidar(FHudPainter& P, const FVector2f& At, float Width) const
+{
+	const float Tall = MapHeight(Width);
+	FSlateDrawElement::MakeBox(P.Out, P.Layer + 1, P.At(At, FVector2f(Width, Tall)), &CloudBrush, ESlateDrawEffect::None, FLinearColor::White);
+	const FLidarCheck& Check = Job->GetLidarCheck();
+	const auto Figure = [&](float X, const TCHAR* Name, const FString& Value, const TCHAR* Unit)
+	{
+		P.Label(Name, At + FVector2f(X, Tall + 6));
+		P.Value(Value, Unit, At + FVector2f(X, Tall + 20), 17.f, Bone);
+	};
+	Figure(0.f, TEXT("Off from true"), Number(Check.MedianCm, 1), TEXT("cm"));
+	Figure(0.37f * Width, TEXT("Dig seen"), Number(100.0 * Check.Seen, 0), TEXT("%"));
+	Figure(0.68f * Width, TEXT("Seen just now"), Number(100.0 * Check.Fresh, 0), TEXT("%"));
 }
 
 void UJobHud::PaintDepthGauge(FHudPainter& P) const
@@ -545,8 +643,8 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 	}
 	const float Y = P.Height - Margin - 20.f;
 	const FString Keys = Machine->IsOnGamepad()
-		? TEXT("L stick: stick, swing    R stick: boom, bucket    LB + sticks: tracks    A truck    B grade assist    X overlay    Y view    D-pad look    LT/RT zoom    Hold: View finish, Menu restart, RB script")
-		: TEXT("W/S stick    A/D swing    Up/Down boom    Left/Right bucket    Space + WASD drive    Shift slow    F grade assist    T truck    G overlay    J finish    R restart    P watch script    1 2 3 views    PgUp/PgDn next level ") + FString::FromInt(AExcavator::GetLevel());
+		? TEXT("L stick: stick, swing    R stick: boom, bucket    LB + sticks: tracks    A truck    B grade assist    X overlay    L3 lidar    Y view    D-pad look    LT/RT zoom    Hold: View finish, Menu restart, RB script")
+		: TEXT("W/S stick    A/D swing    Up/Down boom    Left/Right bucket    Space + WASD drive    Shift slow    F grade assist    T truck    G overlay    L lidar    J finish    R restart    P watch script    1 2 3 views    PgUp/PgDn next level ") + FString::FromInt(AExcavator::GetLevel());
 	const FSlateFontInfo Font = P.Words(12.f);
 	const float W = P.Measure(Keys, Font).X + 36.f;
 	P.Panel(FVector2f(Margin, Y - 7.f), FVector2f(W, 30));

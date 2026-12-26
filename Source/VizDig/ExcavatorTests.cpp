@@ -368,7 +368,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigTruckSuspensionTest, "VizDig.Machine.Tru
 
 bool FVizDigTruckSuspensionTest::RunTest(const FString& Parameters)
 {
-	const FVector Hinge(0.0, -3.08, 1.43);
+	const FVector TailHinge(0.0, -3.08, 1.43);
 	for (const double Dt : { 1.0 / 144.0, 1.0 / 60.0, 1.0 / 30.0 })
 	{
 		FTruckSuspension Truck;
@@ -386,7 +386,7 @@ bool FVizDigTruckSuspensionTest::RunTest(const FString& Parameters)
 				LastSpeed = Speed;
 				const FVector Force(0.0, 0.0, Late[0]);
 				Late.RemoveAt(0);
-				Truck.Step(Dt, Kg, Hinge, Force, FVector::CrossProduct(Middle - Hinge, Force), 0.0);
+				Truck.Step(Dt, Kg, TailHinge, Force, FVector::CrossProduct(Middle - TailHinge, Force), 0.0);
 				Lowest = FMath::Min(Lowest, Truck.GetHeave());
 				Biggest = T > Seconds - 1.0 ? FMath::Max(Biggest, FMath::Abs(Truck.GetHeave() - LastHeave) / Dt) : 0.0;
 			}

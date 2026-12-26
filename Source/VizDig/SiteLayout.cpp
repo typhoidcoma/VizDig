@@ -469,18 +469,18 @@ void FSiteLayout::MakeEdges(FRandomStream& Random)
 	}
 	// Silt fence along the open sides, down the slope from the pad. It stops for the road.
 	const double Out = Random.FRandRange(500.f, 800.f);
-	const FBox2D Line(Pad.Min - FVector2D(Out), Pad.Max + FVector2D(Out));
+	const FBox2D Edge(Pad.Min - FVector2D(Out), Pad.Max + FVector2D(Out));
 	const auto Fence = [&](const FVector2D& From, const FVector2D& To)
 	{
 		const FVector2D Dir = (To - From).GetSafeNormal(), Across(-Dir.Y, Dir.X);
 		PlacePanels(ESitePiece::SiltFence, From, To, 198.0, [&](const FVector2D& P) { return P + Across * 130.0 * Noise(P, 1300, 18); },
 			[&](const FVector2D& P, const FSiteGround& G) { return RoadDistance(P, RoadHeight) >= RoadHalfWidth + 220.0 && G.Loose <= 0.f && G.Cut <= 0.05f; });
 	};
-	Fence(Line.Min, FVector2D(Line.Max.X, Line.Min.Y));
-	Fence(FVector2D(Line.Max.X, Line.Min.Y), FVector2D(Line.Max.X, Pad.Max.Y));
+	Fence(Edge.Min, FVector2D(Edge.Max.X, Edge.Min.Y));
+	Fence(FVector2D(Edge.Max.X, Edge.Min.Y), FVector2D(Edge.Max.X, Pad.Max.Y));
 	if (Banks.Num() == 1)
 	{
-		Fence(FVector2D(Line.Min.X, Pad.Max.Y), Line.Min);
+		Fence(FVector2D(Edge.Min.X, Pad.Max.Y), Edge.Min);
 	}
 }
 

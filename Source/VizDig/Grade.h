@@ -50,7 +50,7 @@ struct FJobScore
 /** Care and speed only count for the share of the dirt that was dug, so doing nothing quickly scores nothing. */
 VIZDIG_API FJobScore ScoreJob(const FGradeResult& Start, const FGradeResult& End, double Seconds, double ParSeconds);
 
-/** Counts the cells whose centers are inside the target area. */
+/** Counts the cells whose centers are inside the target area. Skips cells whose height is not a number, which a sensor has not seen. */
 VIZDIG_API FGradeResult EvaluateGrade(const FSoilHeightfield& Ground, const FGradeTarget& Target, double ToleranceCm);
 
 /** What to dig. Centimeters, from the middle of the pit. */

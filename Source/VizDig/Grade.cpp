@@ -19,6 +19,11 @@ FGradeResult EvaluateGrade(const FSoilHeightfield& Ground, const FGradeTarget& T
 				continue;
 			}
 			const int32 Index = X + Ground.Size.X * Y;
+			if (!FMath::IsFinite(Ground.HeightsM[Index]))
+			{
+				// Never seen.
+				continue;
+			}
 			const double Error = Ground.HeightsM[Index] - Target.HeightAt(P);
 			Out.ErrorCm[Index] = float(100.0 * Error);
 			++Out.NumCells;

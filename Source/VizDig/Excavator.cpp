@@ -1,5 +1,7 @@
 #include "Excavator.h"
 
+#include "CabLidar.h"
+
 #include "Camera/CameraTypes.h"
 #include "Components/StaticMeshComponent.h"
 #include "DumpTruck.h"
@@ -716,6 +718,57 @@ void AExcavator::BeginPlay()
 	}
 	GradeScript = MakeShared<FGradeScript>();
 	GoToStart(IsScripted());
+	AddLidar();
+}
+
+void AExcavator::AddLidar()
+{
+	USceneComponent* House = FindPart(TEXT("House"));
+	if (!House || !Pit.IsValid())
+	{
+		return;
+	}
+	// On a bracket off the front corner of the cab roof, on the door side, leaning out over the dig. Retrofit kits on real machines sit here.
+	const FVector Mount(74, -34, 88);
+	Lidar = NewObject<UCabLidar>(this, TEXT("CabLidar"));
+	Lidar->SetupAttachment(House);
+	// The scanned part of its turn faces the middle of the machine's reach, not straight ahead of the corner.
+	Lidar->SetRelativeLocationAndRotation(Mount - HousePivot, FRotator(-35, 105, 0));
+	Lidar->RegisterComponent();
+	Lidar->Start(*Pit, FindPart(TEXT("Bucket")));
+
+	UStaticMesh* Round = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	const auto Finish = [&](const TCHAR* Like) { const UStaticMeshComponent* Part = Cast<UStaticMeshComponent>(FindPart(Like)); return Part ? Part->GetMaterial(0) : nullptr; };
+	UMaterialInterface* Steel = Finish(TEXT("SM_polySurface825"));
+	UMaterialInterface* Dark = Finish(TEXT("SM_polySurface821"));
+	// From one end to the other, in model space.
+	const auto Tube = [&](const FVector& From, const FVector& To, double Across, UMaterialInterface* Material)
+	{
+		UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(this);
+		Part->SetupAttachment(House);
+		Part->SetStaticMesh(Round);
+		Part->SetRelativeLocationAndRotation(0.5 * (From + To) - HousePivot, FRotationMatrix::MakeFromZ(To - From).Rotator());
+		Part->SetRelativeScale3D(FVector(Across, Across, (To - From).Size()) / 100.0);
+		Part->SetMaterial(0, Material);
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->RegisterComponent();
+		Lidar->HideComponent(Part);
+	};
+	const FVector Lean = FRotator(-35, 90, 0).RotateVector(FVector::UpVector);
+	Tube(Mount - Lean * 4.5, Mount + Lean * 4.5, 9.0, Dark);
+	Tube(Mount - Lean * 8.0, Mount - Lean * 4.5, 11.0, Steel);
+	// The rail along the roof's edge, its feet, and the arm that holds the lidar out in front.
+	const FVector Front(68, -72, 89), Back(68, -226, 89);
+	Tube(Back, Front, 10.0, Steel);
+	Tube(Front, Mount - Lean * 7.0, 4.0, Steel);
+	for (const double Along : { 0.12, 0.88 })
+	{
+		const FVector Foot = FMath::Lerp(Back, Front, Along);
+		Tube(Foot - FVector(0, 0, 14), Foot, 5.0, Dark);
+		// A camera's lens, looking out to the side.
+		const FVector Lens = FMath::Lerp(Back, Front, Along * 0.92 + 0.02);
+		Tube(Lens, Lens + FVector(5.6, 0, 0), 5.0, Dark);
+	}
 }
 
 void AExcavator::GoToStart(bool bAtWork)
@@ -962,6 +1015,7 @@ bool AExcavator::IsAsked(const APlayerController& Player, EOperatorCommand Comma
 	case EOperatorCommand::Overlay: return Pressed(EKeys::G, EKeys::Gamepad_FaceButton_Left);
 	case EOperatorCommand::Truck: return Pressed(EKeys::T, EKeys::Gamepad_FaceButton_Bottom);
 	case EOperatorCommand::Assist: return Pressed(EKeys::F, EKeys::Gamepad_FaceButton_Right);
+	case EOperatorCommand::Lidar: return Pressed(EKeys::L, EKeys::Gamepad_LeftThumbstick);
 	default: return Player.WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top);
 	}
 }

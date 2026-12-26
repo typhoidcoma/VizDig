@@ -12,6 +12,7 @@ The levers follow the ISO layout, as in most excavator cabs. The help line on sc
 | Send the truck | A | T |
 | Grade assist | B | F |
 | Grade overlay | X | G |
+| Cab lidar, or the cut and fill map | Click the left stick | L |
 | Next view | Y | 1, 2, 3 |
 | Look around | D-pad | Mouse |
 | Zoom | LT, RT | Mouse wheel |
