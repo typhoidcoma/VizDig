@@ -324,7 +324,9 @@ void ADumpTruck::MarkGround()
 	}
 	// Axles along the truck, and the middle of the tires across it, in centimeters.
 	constexpr double Axles[] = { 327.6, -109.1, -285.9 };
-	constexpr double Across = 97.0, TireWidth = 52.0;
+	constexpr double Across = 111.0, TireWidth = 56.0;
+	// 24 blocks go around each tire.
+	constexpr double Pitch = UE_TWO_PI * WheelRadius / 24.0;
 	const FTransform& Now = GetActorTransform();
 	const double Yaw = GetActorRotation().Yaw + 90.0;
 	if (FMath::Abs(Travel - MarkedAt) > 6.0)
@@ -336,17 +338,20 @@ void ADumpTruck::MarkGround()
 		{
 			for (const double Side : { -Across, Across })
 			{
-				Effects->Press(FVector2D(Now.TransformPosition(FVector(Side, Axle, 0.0))), Yaw, Length, TireWidth, 16.0, 5.0, Travel + 0.5 * Length);
+				Effects->Press(EImprint::Tire, FVector2D(Now.TransformPosition(FVector(Side, Axle, 0.0))), Yaw, Length, TireWidth, Pitch, Travel + 0.5 * Length, Side < 0.0);
 			}
 		}
 	}
-	if (FMath::Abs(Travel - DustedAt) > 32.0)
+	if (FMath::Abs(Travel - DustedAt) > 24.0)
 	{
+		// Travel grows in reverse. The last axle to pass leaves the dust behind it.
+		const double Way = FMath::Sign(Travel - DustedAt);
 		DustedAt = Travel;
 		const double Speed = FMath::Clamp(FMath::Abs(DriveAxis.Speed) / DriveSpeed, 0.2, 1.0);
 		for (const double Side : { -Across, Across })
 		{
-			Effects->Puff(Now.TransformPosition(FVector(1.45 * Side, Axles[FMath::RandRange(0, 2)], 25.0)), FVector(0.0, 0.0, 45.0), 130.0, 0.8 * Speed);
+			const double Behind = Way > 0.0 ? Axles[0] + WheelRadius : Axles[2] - WheelRadius;
+			Effects->Puff(Now.TransformPosition(FVector(Side + FMath::FRandRange(-45.0, 45.0), Behind, 25.0)), FVector(0.0, 0.0, 45.0), 180.0, Speed);
 		}
 	}
 	const double Load = GetLoadKg();

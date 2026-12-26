@@ -2,6 +2,16 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-26: Prints come from the real tread, and dust stays put
+
+- **Prints are pressed from the machines' own models.** The truck's tread (24 blocks a tire) and one track shoe were each unrolled into a small height map in Blender. The truck's marks used to be 14 cm too far in and 4 cm too narrow, because they were placed by eye.
+- The marks texture is now 8192 x 5852, about 1 cm a pixel. Hard ground takes a faint print and soft ground a deep one. They are still paint, not dents.
+- **Dust hangs where it was raised**, for 6 to 11 s in a light breeze. It used to last 2 to 3.6 s and rise all along the machine, so at a crawl it looked attached. It now starts behind the last axle or shoe to pass. The pool went from 96 to 320 puffs.
+- **Tires have their own material.** They had been wearing the tracks' steel. Dirt packs the grooves of both, and the track bars are worn bright.
+- **The right track was inside out.** Its mesh is a mirrored copy whose faces were never turned back, so it was lit from the wrong side. So were three small cylinder parts. The other 56 machine meshes were checked and are fine.
+- **Track wheels spin.** The shader guessed what was belt by distance, and dragged parts of the wheels and frame along. Each part is now tagged in the mesh (texture channels 1 and 2), so lightmap generation must stay off for the two track meshes.
+- **The sky keeps the photo's own colors.** Its color space was right. The material dimmed it to 42% and tinted the lower part orange, which turned the blue grey.
+
 ## 2026-12-26: The truck loads on the operator's left
 
 The cab is on the machine's left, so a truck on that side is in plain view, and the boom doesn't block it. It used to stand on the right.
@@ -145,6 +155,8 @@ The tracks turn, tracks and tires leave marks, and driving, dumping and tipping 
 - **Marks go into one 2048 x 1318 texture** over the flat work area, about 1.3 cm per pixel. It is drawn into only while something drives. The ground and the live dirt read it.
 - **Dust is a fixed pool of 96 soft puffs**, not a particle system, so it can't run away. It is hidden when nothing is in the air.
 - `VizDig.Site.Effects 0` turns off new marks and dust, to measure them.
+
+The marks texture and the dust pool have since grown. See the newest entry.
 
 Limits: marks are paint, not dents, so the dirt under the tracks doesn't sink. Marks on live dirt show only near ground level, so digging removes them.
 

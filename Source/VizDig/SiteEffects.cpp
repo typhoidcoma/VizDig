@@ -5,6 +5,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -27,7 +28,11 @@ USiteEffects::USiteEffects()
 	static ConstructorHelpers::FObjectFinder<UTextureRenderTarget2D> MarksFinder(TEXT("/Game/VizDig/Site/Materials/RT_SiteMarks"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> DustFinder(TEXT("/Game/VizDig/Site/Materials/M_SiteDust"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> PlaneFinder(TEXT("/Engine/BasicShapes/Plane"));
+	static ConstructorHelpers::FObjectFinder<UTexture2D> TireFinder(TEXT("/Game/VizDig/Site/Textures/T_Imprint_Tire"));
+	static ConstructorHelpers::FObjectFinder<UTexture2D> TrackFinder(TEXT("/Game/VizDig/Site/Textures/T_Imprint_Track"));
 	Marks = MarksFinder.Object;
+	TireImprint = TireFinder.Object;
+	TrackImprint = TrackFinder.Object;
 	DustMaterial = DustFinder.Object;
 	DustMesh = PlaneFinder.Object;
 }
@@ -50,8 +55,8 @@ void USiteEffects::BeginPlay()
 	Super::BeginPlay();
 	if (Marks)
 	{
-		// The asset is small. Playing needs 1.4 cm a pixel over the whole pad, or the shoes' ribs blur together. M_SiteGround and M_SoilClod assume this size.
-		Marks->ResizeTarget(5600, 4000);
+		// The asset is small. Playing needs about 1 cm a pixel over the whole pad, or the shoes' bars blur together.
+		Marks->ResizeTarget(8192, 5852);
 	}
 	ClearMarks();
 	Puffs.SetNum(MaxPuffs);
@@ -82,25 +87,17 @@ void USiteEffects::EndPlay(const EEndPlayReason::Type Reason)
 
 void USiteEffects::ClearMarks()
 {
-	Flats.Reset();
-	Ribs.Reset();
+	Stamps.Reset();
 	if (Marks)
 	{
 		UKismetRenderingLibrary::ClearRenderTarget2D(this, Marks, FLinearColor::Black);
 	}
 }
 
-void USiteEffects::Press(const FVector2D& Center, double YawDegrees, double Length, double Width, double RibSpacing, double RibWidth, double Phase)
+void USiteEffects::Press(EImprint Imprint, const FVector2D& Center, double YawDegrees, double Length, double Width, double Pitch, double Phase, bool bMirror)
 {
-	constexpr float FlatValue = 0.35f, RibValue = 1.f;
-	Flats.Add({ Center, FVector2D(Length, Width), YawDegrees, FlatValue });
-	const FVector2D Along(FMath::Cos(FMath::DegreesToRadians(YawDegrees)), FMath::Sin(FMath::DegreesToRadians(YawDegrees)));
-	double First = FMath::Fmod(Phase, RibSpacing);
-	First += First < 0.0 ? RibSpacing : 0.0;
-	for (double At = First - 0.5 * Length; At < 0.5 * Length; At += RibSpacing)
-	{
-		Ribs.Add({ Center + At * Along, FVector2D(RibWidth, Width), YawDegrees, RibValue });
-	}
+	const double FromU = -FMath::Frac(Phase / Pitch);
+	Stamps.Add({ Center, FVector2D(Length, Width), YawDegrees, FromU, FromU + Length / Pitch, Imprint, bMirror });
 }
 
 void USiteEffects::Puff(const FVector& Location, const FVector& Velocity, double Size, double Thickness)
@@ -117,13 +114,13 @@ void USiteEffects::Puff(const FVector& Location, const FVector& Velocity, double
 	New.Thickness = Thickness * FMath::FRandRange(0.7, 1.0);
 	New.Seed = FMath::FRand();
 	New.Age = 0.0;
-	New.Life = FMath::FRandRange(2.0, 3.6);
+	New.Life = FMath::FRandRange(6.0, 11.0);
 }
 
 void USiteEffects::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
-	if (Flats.Num() > 0)
+	if (Stamps.Num() > 0)
 	{
 		DrawStamps();
 	}
@@ -142,23 +139,25 @@ void USiteEffects::DrawStamps()
 		{
 			const FBox2D& Area = FSiteLayout::MarksArea;
 			const FVector2D PerCm = Size / Area.GetSize();
-			for (const TArray<FStamp>* Stamps : { &Flats, &Ribs })
+			for (const FStamp& Stamp : Stamps)
 			{
-				for (const FStamp& Stamp : *Stamps)
+				const UTexture2D* Image = Stamp.Imprint == EImprint::Tire ? TireImprint : TrackImprint;
+				if (!Image || !Image->GetResource())
 				{
-					const FVector2D Pixels = Stamp.Size * PerCm;
-					FCanvasTileItem Item((Stamp.Center - Area.Min) * PerCm - 0.5 * Pixels, Pixels, FLinearColor(Stamp.Value, Stamp.Value, Stamp.Value));
-					Item.Rotation = FRotator(0.0, Stamp.Yaw, 0.0);
-					Item.PivotPoint = FVector2D(0.5, 0.5);
-					Item.BlendMode = SE_BLEND_Opaque;
-					Canvas->DrawItem(Item);
+					continue;
 				}
+				const FVector2D Pixels = Stamp.Size * PerCm;
+				const double Near = Stamp.bMirror ? 1.0 : 0.0;
+				FCanvasTileItem Item((Stamp.Center - Area.Min) * PerCm - 0.5 * Pixels, Image->GetResource(), Pixels, FVector2D(Stamp.FromU, Near), FVector2D(Stamp.ToU, 1.0 - Near), FLinearColor::White);
+				Item.Rotation = FRotator(0.0, Stamp.Yaw, 0.0);
+				Item.PivotPoint = FVector2D(0.5, 0.5);
+				Item.BlendMode = SE_BLEND_Opaque;
+				Canvas->DrawItem(Item);
 			}
 		}
 		UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(this, Context);
 	}
-	Flats.Reset();
-	Ribs.Reset();
+	Stamps.Reset();
 }
 
 void USiteEffects::DrawPuffs(double Dt)
@@ -169,7 +168,8 @@ void USiteEffects::DrawPuffs(double Dt)
 		return;
 	}
 	const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
-	const FVector Wind(25.0, -35.0, 8.0);
+	// A light breeze. Much more, and the trail leaves with the machine.
+	const FVector Wind(9.0, -14.0, 5.0);
 	bool bAny = false;
 	TArray<FTransform, TInlineAllocator<MaxPuffs>> Poses;
 	for (int32 I = 0; I < Puffs.Num(); ++I)
@@ -186,10 +186,10 @@ void USiteEffects::DrawPuffs(double Dt)
 		P.Velocity = FMath::Lerp(Wind, P.Velocity, FMath::Exp(-Dt / 0.5));
 		P.Location += P.Velocity * Dt;
 		const double T = P.Age / P.Life;
-		const double Size = P.Size * (1.0 + 1.8 * FMath::Sqrt(T));
+		const double Size = P.Size * (1.0 + 2.2 * FMath::Sqrt(T));
 		const FQuat Facing = FRotationMatrix::MakeFromZX(Eye - P.Location, FVector::UpVector).ToQuat();
 		Pose = FTransform(Facing * FQuat(FVector::ZAxisVector, P.Seed * UE_TWO_PI), P.Location, FVector(Size / 100.0, Size / 100.0, 1.0));
-		const float Data[2] = { float(P.Thickness * FMath::Min(1.0, P.Age / 0.15) * FMath::Pow(1.0 - T, 1.4)), float(P.Seed) };
+		const float Data[2] = { float(P.Thickness * FMath::Min(1.0, P.Age / 0.25) * FMath::Pow(1.0 - T, 1.6)), float(P.Seed) };
 		Dust->SetCustomData(I, MakeArrayView(Data, 2), false);
 	}
 	if (bAny || bDustShown)

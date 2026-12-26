@@ -574,7 +574,7 @@ void AExcavator::Balance(double Dt)
 void AExcavator::RollTracks(double Ahead, double Right)
 {
 	// Middle of each track across the machine, and where it lies on the ground, in centimeters from the swing center.
-	constexpr double Across = 164.0, Width = 100.0, Middle = -37.0, Length = 484.0;
+	constexpr double Across = 163.7, Width = 103.7, Middle = -37.0, Length = 484.0;
 	constexpr double ShoePitch = 22.06;
 	static const TCHAR* Meshes[2] = { TEXT("SM_tire1_pCylinder25"), TEXT("SM_tire1_pCylinder26") };
 	bRolling = Ahead != 0.0 || Right != 0.0;
@@ -588,8 +588,8 @@ void AExcavator::RollTracks(double Ahead, double Right)
 		Offset += Offset < 0.0 ? ShoePitch : 0.0;
 		if (UPrimitiveComponent* Track = Cast<UPrimitiveComponent>(FindPart(Meshes[I])))
 		{
-			// Now and last frame, so the renderer knows how the shoes moved and keeps them sharp.
-			Track->SetCustomPrimitiveDataVector2(0, FVector2D(Offset, Offset - Moved));
+			// Shoes, then wheels. Each is for now and last frame, so the renderer knows how they moved and keeps them sharp.
+			Track->SetCustomPrimitiveDataVector4(0, FVector4(Offset, Offset - Moved, TrackTravel[I], TrackTravel[I] - Moved));
 		}
 		SinceMark[I] += FMath::Abs(Moved);
 		SinceDust[I] += FMath::Abs(Moved);
@@ -601,14 +601,15 @@ void AExcavator::RollTracks(double Ahead, double Right)
 		if (SinceMark[I] > 6.0)
 		{
 			SinceMark[I] = 0.0;
-			// A shoe on the ground stays where it is while the machine passes over it, so its rib is pressed in the same place each time.
-			Effects->Press(FVector2D(Machine.TransformPosition(FVector(Middle, Side * Across, 0.0))), GetActorRotation().Yaw, Length, Width, ShoePitch, 4.5, -TrackTravel[I]);
+			// A shoe on the ground stays where it is while the machine passes over it, so its bars are pressed in the same place each time.
+			Effects->Press(EImprint::Track, FVector2D(Machine.TransformPosition(FVector(Middle, Side * Across, 0.0))), GetActorRotation().Yaw, Length, Width, ShoePitch, -TrackTravel[I]);
 		}
-		if (SinceDust[I] > 28.0)
+		if (SinceDust[I] > 20.0)
 		{
 			SinceDust[I] = 0.0;
-			const FVector At = Machine.TransformPosition(FVector(Middle + FMath::FRandRange(-0.5, 0.5) * Length, Side * (Across + FMath::FRandRange(-40.0, 60.0)), 12.0));
-			Effects->Puff(At, -30.0 * FMath::Sign(Moved) * GetActorForwardVector() + FVector(0.0, 0.0, 35.0), 85.0, 0.5);
+			// Shoes lift off at the trailing end, and that is where dirt falls from them.
+			const FVector At = Machine.TransformPosition(FVector(Middle - FMath::Sign(Moved) * (0.5 * Length + 25.0), Side * (Across + FMath::FRandRange(-45.0, 45.0)), 15.0));
+			Effects->Puff(At, FVector(0.0, 0.0, 30.0), 110.0, 0.75);
 		}
 	}
 }
