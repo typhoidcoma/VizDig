@@ -21,6 +21,8 @@ struct FSoilLoad
 	double PayloadKg = 0.0;
 	/** Soil inside the container, up to its rim. */
 	double ContainerKg = 0.0;
+	/** Particles being simulated. The rest are asleep. */
+	int32 NumAwake = 0;
 };
 
 /**
@@ -48,11 +50,11 @@ public:
 
 	/** Length along X, width along Y, and depth. Use multiples of the cell size. */
 	UPROPERTY(EditAnywhere, Category = "Soil")
-	FVector PitSize = FVector(500, 360, 130);
+	FVector PitSize = FVector(600, 920, 180);
 
 	/** Space above and around the pit that soil can move through. Use multiples of the cell size. */
 	UPROPERTY(EditAnywhere, Category = "Soil")
-	FBox2D Area = FBox2D(FVector2D(-590, -800), FVector2D(1410, 800));
+	FBox2D Area = FBox2D(FVector2D(-600, -600), FVector2D(1400, 1080));
 
 	UPROPERTY(EditAnywhere, Category = "Soil", meta = (Units = "cm"))
 	double Headroom = 700.0;

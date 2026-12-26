@@ -30,11 +30,13 @@ class FSoilBuildClodsCS : public FGlobalShader
 	DECLARE_GLOBAL_SHADER(FSoilBuildClodsCS);
 	SHADER_USE_PARAMETER_STRUCT(FSoilBuildClodsCS, FGlobalShader);
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
-		SHADER_PARAMETER(uint32, NumParticles)
 		SHADER_PARAMETER(uint32, ClodsPerParticle)
 		SHADER_PARAMETER(float, SpacingCm)
 		SHADER_PARAMETER(FVector3f, OriginCm)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FSoilParticle>, ParticlesIn)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, ShownList)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, ShownArgsIn)
+		RDG_BUFFER_ACCESS(Args, ERHIAccess::IndirectArgs)
 		SHADER_PARAMETER_UAV(RWBuffer<float>, OutPositions)
 		SHADER_PARAMETER_UAV(RWBuffer<uint>, OutTangents)
 		SHADER_PARAMETER_UAV(RWBuffer<uint>, OutColors)
@@ -46,6 +48,23 @@ class FSoilBuildClodsCS : public FGlobalShader
 	}
 };
 IMPLEMENT_GLOBAL_SHADER(FSoilBuildClodsCS, "/VizDigSoil/Private/SoilClods.usf", "BuildClodsCS", SF_Compute);
+
+class FSoilClodDrawArgsCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FSoilClodDrawArgsCS);
+	SHADER_USE_PARAMETER_STRUCT(FSoilClodDrawArgsCS, FGlobalShader);
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER(uint32, ClodsPerParticle)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, ShownArgsIn)
+		SHADER_PARAMETER_UAV(RWBuffer<uint>, OutDrawArgs)
+	END_SHADER_PARAMETER_STRUCT()
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM6);
+	}
+};
+IMPLEMENT_GLOBAL_SHADER(FSoilClodDrawArgsCS, "/VizDigSoil/Private/SoilClods.usf", "ClodDrawArgsCS", SF_Compute);
 
 /** A vertex buffer that compute shaders write and the vertex factory reads. */
 class FSoilVertexBuffer : public FVertexBuffer
@@ -118,7 +137,8 @@ public:
 		, ClodsPerParticle(InClodsPerParticle)
 		, OriginCm(InOriginCm)
 		, NumParticles(Initial.Num())
-		, NumClods(NumParticles * ClodsPerParticle)
+		, MaxShown(FMath::Min(NumParticles, 240000))
+		, NumClods(MaxShown * ClodsPerParticle)
 		, Positions(TEXT("VizDig.SoilPositions"), NumClods * 6 * 12, PF_R32_FLOAT, PF_R32_FLOAT)
 		, Tangents(TEXT("VizDig.SoilTangents"), NumClods * 6 * 8, PF_R8G8B8A8_SNORM, PF_R32_UINT)
 		, Colors(TEXT("VizDig.SoilColors"), NumClods * 6 * 4, PF_R8G8B8A8, PF_R32_UINT)
@@ -132,6 +152,10 @@ public:
 		Tangents.InitResource(RHICmdList);
 		Colors.InitResource(RHICmdList);
 		Indices.InitResource(RHICmdList);
+		DrawArgs = RHICmdList.CreateBuffer(FRHIBufferCreateDesc::CreateVertex(TEXT("VizDig.SoilDrawArgs"), 5 * sizeof(uint32))
+			.AddUsage(EBufferUsageFlags::Static | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::DrawIndirect)
+			.SetInitialState(ERHIAccess::IndirectArgs));
+		DrawArgsView = RHICmdList.CreateUnorderedAccessView(DrawArgs, FRHIViewDesc::CreateBufferUAV().SetType(FRHIViewDesc::EBufferType::Typed).SetFormat(PF_R32_UINT));
 		{
 			FRDGBuilder GraphBuilder(RHICmdList);
 			Solver.Initialize(GraphBuilder, Settings, Initial);
@@ -152,6 +176,8 @@ public:
 		Tangents.ReleaseResource();
 		Colors.ReleaseResource();
 		Indices.ReleaseResource();
+		DrawArgsView.SafeRelease();
+		DrawArgs.SafeRelease();
 	}
 
 	void Update(FRHICommandListImmediate& RHICmdList, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells)
@@ -167,6 +193,7 @@ public:
 		ReadTotals();
 		ReadSurface();
 		Move(Drawn, ERHIAccess::UAVCompute);
+		RHICmdList.Transition(FRHITransitionInfo(DrawArgs, ERHIAccess::IndirectArgs, ERHIAccess::UAVCompute));
 		{
 			FRDGBuilder GraphBuilder(RHICmdList);
 			if (NumSteps > 0)
@@ -181,8 +208,19 @@ public:
 				}
 				RequestTotals(GraphBuilder, NumSteps, double(NumSteps) * StepSeconds);
 			}
+			FRDGBufferRef ShownArgs = nullptr;
+			FRDGBufferRef Shown = Solver.ListShown(GraphBuilder, MaxShown, ShownArgs);
+			const FGlobalShaderMap* ShaderMap = GetGlobalShaderMap(GMaxRHIFeatureLevel);
+			auto* DrawParameters = GraphBuilder.AllocParameters<FSoilClodDrawArgsCS::FParameters>();
+			DrawParameters->ClodsPerParticle = ClodsPerParticle;
+			DrawParameters->ShownArgsIn = GraphBuilder.CreateSRV(ShownArgs, PF_R32_UINT);
+			DrawParameters->OutDrawArgs = DrawArgsView;
+			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("VizDigSoilDrawArgs"), ERDGPassFlags::Compute | ERDGPassFlags::NeverCull, TShaderMapRef<FSoilClodDrawArgsCS>(ShaderMap), DrawParameters, FIntVector(1, 1, 1));
+
 			auto* Parameters = GraphBuilder.AllocParameters<FSoilBuildClodsCS::FParameters>();
-			Parameters->NumParticles = NumParticles;
+			Parameters->ShownList = GraphBuilder.CreateSRV(Shown);
+			Parameters->ShownArgsIn = GraphBuilder.CreateSRV(ShownArgs, PF_R32_UINT);
+			Parameters->Args = ShownArgs;
 			Parameters->ClodsPerParticle = ClodsPerParticle;
 			Parameters->SpacingCm = Settings.CellSizeM * 50.f;
 			Parameters->OriginCm = OriginCm;
@@ -190,12 +228,17 @@ public:
 			Parameters->OutPositions = Positions.WriteView;
 			Parameters->OutTangents = Tangents.WriteView;
 			Parameters->OutColors = Colors.WriteView;
-			const TShaderMapRef<FSoilBuildClodsCS> Shader(GetGlobalShaderMap(GMaxRHIFeatureLevel));
-			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("VizDigSoilClods"), ERDGPassFlags::Compute | ERDGPassFlags::NeverCull, Shader, Parameters,
-				FIntVector(FMath::DivideAndRoundUp(NumParticles, 64), 1, 1));
+			const TShaderMapRef<FSoilBuildClodsCS> Shader(ShaderMap);
+			// The graph can't see who reads the vertex buffers, so it must not drop this pass.
+			GraphBuilder.AddPass(RDG_EVENT_NAME("VizDigSoilClods"), Parameters, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull, [Parameters, Shader, ShownArgs](FRHICommandList& PassCmdList)
+			{
+				ShownArgs->MarkResourceAsUsed();
+				FComputeShaderUtils::DispatchIndirect(PassCmdList, Shader, *Parameters, ShownArgs->GetIndirectRHICallBuffer(), 0);
+			});
 			GraphBuilder.Execute();
 		}
 		Move(ERHIAccess::UAVCompute, Drawn);
+		RHICmdList.Transition(FRHITransitionInfo(DrawArgs, ERHIAccess::UAVCompute, ERHIAccess::IndirectArgs));
 	}
 
 	const FSoilMpmSettings Settings;
@@ -203,7 +246,11 @@ public:
 	const int32 ClodsPerParticle;
 	const FVector3f OriginCm;
 	const int32 NumParticles;
+	/** Most particles drawn at once. Only those next to open space are. */
+	const int32 MaxShown;
 	const int32 NumClods;
+	FBufferRHIRef DrawArgs;
+	FUnorderedAccessViewRHIRef DrawArgsView;
 	/** Written on the render thread, read on the game thread. Solver directions. */
 	FSoilLoad GetLoad() const
 	{
@@ -299,6 +346,7 @@ private:
 					Load.Force = Totals[0].Force(Settings, Slot.Seconds);
 					Load.Torque = Totals[0].Torque(Settings, Slot.Seconds);
 					Load.PayloadKg = Totals[0].CavityParticles(Slot.NumSteps) * Settings.ParticleMassKg();
+					Load.NumAwake = Totals[0].NumAwake();
 					Load.ContainerKg = Totals[1].CavityParticles(Slot.NumSteps) * Settings.ParticleMassKg();
 				}
 				Slot.NumSteps = 0;
@@ -382,7 +430,10 @@ public:
 			Element.IndexBuffer = &State->Indices;
 			Element.PrimitiveUniformBufferResource = &Uniforms.UniformBuffer;
 			Element.FirstIndex = 0;
-			Element.NumPrimitives = State->NumClods * 8;
+			// The GPU decides how many.
+			Element.NumPrimitives = 0;
+			Element.IndirectArgsBuffer = State->DrawArgs;
+			Element.IndirectArgsOffset = 0;
 			Element.MinVertexIndex = 0;
 			Element.MaxVertexIndex = State->NumClods * 6 - 1;
 			Collector.AddMesh(ViewIndex, Mesh);
@@ -433,6 +484,7 @@ FSoilMpmSettings USoilComponent::MakeSettings() const
 	Settings.GridSize = FIntVector(Cells(Size.X), Cells(Size.Y), Cells(Size.Z));
 	const FVector Origin = SolverOrigin();
 	Settings.bHasPit = true;
+	Settings.bStartAsleep = true;
 	Settings.GroundM = float(-Origin.Z / 100.0);
 	Settings.PitMinM = FVector2f((FVector2D(-PitSize.X, -PitSize.Y) * 0.5 - FVector2D(Origin)) / 100.0);
 	Settings.PitMaxM = FVector2f((FVector2D(PitSize.X, PitSize.Y) * 0.5 - FVector2D(Origin)) / 100.0);
@@ -455,6 +507,7 @@ void USoilComponent::OnRegister()
 		{
 			P.Pad = FMath::Clamp((Settings.GroundM - P.Position.Z) / PitM.Z, 0.f, 1.f);
 		}
+		VizDigSoil::SettleUnderWeight(Settings, Settings.GroundM, Particles);
 		NumParticles = Particles.Num();
 		State = MakeShared<FSoilRenderState, ESPMode::ThreadSafe>(Settings, MoveTemp(Particles), FMath::Clamp(ClodsPerParticle, 1, 6), SolverOrigin());
 		ENQUEUE_RENDER_COMMAND(VizDigSoilInit)([State = State](FRHICommandListImmediate& RHICmdList) { State->Init(RHICmdList); });
@@ -637,8 +690,8 @@ void ASoilPit::MoveBucket(double Seconds, const FTransform& Start, const FTransf
 	ReportGpuMs += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
 	if (++ReportFrames && ReportTime >= 5.0)
 	{
-		UE_LOG(LogVizDigSoil, Display, TEXT("SOIL live fps=%.1f frame_ms=%.2f gpu_ms=%.2f particles=%d payload_kg=%.0f container_kg=%.0f simulate=%d draw=%d"),
-			ReportFrames / ReportTime, 1000.0 * ReportTime / ReportFrames, ReportGpuMs / ReportFrames, Soil->GetNumParticles(), Soil->GetLoad().PayloadKg, Soil->GetLoad().ContainerKg,
+		UE_LOG(LogVizDigSoil, Display, TEXT("SOIL live fps=%.1f frame_ms=%.2f gpu_ms=%.2f particles=%d awake=%d payload_kg=%.0f container_kg=%.0f simulate=%d draw=%d"),
+			ReportFrames / ReportTime, 1000.0 * ReportTime / ReportFrames, ReportGpuMs / ReportFrames, Soil->GetNumParticles(), Soil->GetLoad().NumAwake, Soil->GetLoad().PayloadKg, Soil->GetLoad().ContainerKg,
 			CVarSoilSimulate.GetValueOnGameThread(), CVarSoilDraw.GetValueOnGameThread());
 		ReportTime = ReportGpuMs = 0.0;
 		ReportFrames = 0;

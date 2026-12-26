@@ -71,6 +71,9 @@ private:
 	void PaintLoad(FHudPainter& P) const;
 	void PaintMapPanel(FHudPainter& P) const;
 	void PaintMap(FHudPainter& P, const FVector2f& At, float Width) const;
+	/** Height of the map when it is this wide. */
+	float MapHeight(float Width) const;
+	float MapPanelHeight() const;
 	void PaintMapKey(FHudPainter& P, const FVector2f& At, float Width) const;
 	void PaintDepthGauge(FHudPainter& P) const;
 	void PaintCompare(FHudPainter& P, const FVector2f& At, float Width) const;

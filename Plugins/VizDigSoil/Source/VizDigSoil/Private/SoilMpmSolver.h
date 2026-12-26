@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RenderGraphFwd.h"
 #include "RenderGraphResources.h"
 #include "SoilBucket.h"
 #include "SoilSimulation.h"
@@ -39,6 +40,11 @@ struct FSoilMpmSettings
 	FVector2f PitMinM = FVector2f::ZeroVector;
 	FVector2f PitMaxM = FVector2f::ZeroVector;
 
+	/** Skip soil that is at rest, away from steel and moving soil. */
+	bool bSleep = true;
+	/** The soil starts at rest and stays so until something disturbs it. Otherwise everything starts awake. */
+	bool bStartAsleep = false;
+
 	/** Longest stable step, from the speed of sound plus the fastest expected motion. */
 	float MaxTimeStep(float MaxSpeedMS = 8.f) const;
 	/** The cells a surface scan covers: the whole pit, and heaps up to a meter above it. */
@@ -68,6 +74,8 @@ struct FSoilBucketTotals
 	FVector Force(const struct FSoilMpmSettings& Settings, double Seconds) const;
 	/** Newton-meters about the bucket's origin, averaged over the call. */
 	FVector Torque(const struct FSoilMpmSettings& Settings, double Seconds) const;
+	/** Particles simulated in this call. Only the first shell's totals have it. */
+	int32 NumAwake() const { return Values[7]; }
 	double CavityParticles(int32 NumSteps) const { return double(Values[6]) / NumSteps; }
 };
 
@@ -82,6 +90,9 @@ public:
 
 	void Initialize(FRDGBuilder& GraphBuilder, const FSoilMpmSettings& InSettings, TConstArrayView<FSoilParticle> InitialParticles);
 	void AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells = {}, bool bScanSurface = false);
+
+	/** Lists the particles next to open space, which are the only ones that can be seen. OutArgs holds a dispatch size and their count. */
+	FRDGBufferRef ListShown(FRDGBuilder& GraphBuilder, int32 MaxShown, FRDGBufferRef& OutArgs) const;
 
 	const TRefCountPtr<FRDGPooledBuffer>& GetParticles() const { return Particles; }
 	/** Holds MaxShells FSoilBucketTotals for the latest AddSteps call, in the order the shells were given. */
@@ -103,6 +114,8 @@ private:
 	TRefCountPtr<FRDGPooledBuffer> GridFixed;
 	/** Marks blocks of 4 x 4 x 4 nodes that hold soil. All zero between steps. */
 	TRefCountPtr<FRDGPooledBuffer> BlockUsed;
+	/** Milliseconds each block has left before it may sleep. */
+	TRefCountPtr<FRDGPooledBuffer> BlockWake;
 	TRefCountPtr<FRDGPooledBuffer> BucketTotals;
 	TRefCountPtr<FRDGPooledBuffer> Surface;
 };

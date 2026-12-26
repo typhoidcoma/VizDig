@@ -58,7 +58,7 @@ StructuredBuffer<uint> BlockListIn;
 RWBuffer<uint> BlockArgs;
 RWStructuredBuffer<float4> GridVelocity;
 StructuredBuffer<float4> GridVelocityIn;
-// For each shell: momentum given to it (xyz), angular momentum (xyz), particles in the cavity, unused.
+// For each shell: momentum given to it (xyz), angular momentum (xyz), particles in the cavity, and for the first shell, particles awake.
 RWStructuredBuffer<int> ShellLoad;
 
 // Grid sums use integers because HLSL has no portable float atomics.
@@ -275,14 +275,190 @@ void ScanSurfaceCS(uint Id : SV_DispatchThreadID)
 	}
 }
 
+// Soil at rest sleeps. Once per frame, blocks near steel or moving soil are woken, with their neighbors. Everything else is
+// skipped, so a big pit costs no more than a small one. To awake soil, a sleeping block is a solid wall. Letting it push with
+// the stress it fell asleep with would be wrong: once soil above is dug away, that push slowly lifts what is left.
+uint FrameMs;
+uint WakeMs;
+float WakeSpeed;
+RWStructuredBuffer<uint> BlockMoving;
+StructuredBuffer<uint> BlockMovingIn;
+RWStructuredBuffer<uint> BlockWake; // milliseconds left awake
+StructuredBuffer<uint> BlockWakeIn;
+RWStructuredBuffer<uint> BlockState; // 0 asleep, 1 awake
+StructuredBuffer<uint> BlockStateIn;
+RWStructuredBuffer<uint> AwakeList;
+StructuredBuffer<uint> ListIn;
+// Dispatch size and count for the awake list.
+RWBuffer<uint> StepArgs;
+Buffer<uint> StepArgsIn;
+
+uint BlockOf(float3 Position)
+{
+	const uint3 Blocks = NumBlocks();
+	const uint3 B = min(uint3(max(Position / (4.0 * CellSize), 0.0)), Blocks - 1);
+	return B.x + Blocks.x * (B.y + Blocks.y * B.z);
+}
+
 [numthreads(64, 1, 1)]
-void ParticlesToGridCS(uint Id : SV_DispatchThreadID)
+void MarkMovingCS(uint Id : SV_DispatchThreadID)
+{
+	if (Id < NumParticles)
+	{
+		const float3 V = ParticlesIn[Id].Velocity;
+		if (dot(V, V) > WakeSpeed * WakeSpeed)
+		{
+			BlockMoving[BlockOf(ParticlesIn[Id].Position)] = 1;
+		}
+	}
+}
+
+[numthreads(4, 4, 4)]
+void WakeBlocksCS(int3 Id : SV_DispatchThreadID)
+{
+	const int3 Blocks = int3(NumBlocks());
+	if (any(Id >= Blocks))
+	{
+		return;
+	}
+	const uint Block = Id.x + Blocks.x * (Id.y + Blocks.y * Id.z);
+	bool bWake = BlockMovingIn[Block] != 0;
+	const float3 Middle = (float3(Id) * 4.0 + 2.0) * CellSize;
+	for (uint S = 0; S < NumShells && !bWake; ++S)
+	{
+		// From the middle of a block to its corner, and a cell to spare.
+		float3 Unused;
+		bWake = PlanesDistance(S, ToShell(S, Middle), 0, uint(ShellCounts[S].y), Unused) < ShellSize[S].y + 4.5 * CellSize;
+	}
+	const uint Left = BlockWake[Block];
+	BlockWake[Block] = bWake ? WakeMs : Left - min(Left, FrameMs);
+}
+
+[numthreads(4, 4, 4)]
+void SortBlocksCS(int3 Id : SV_DispatchThreadID)
+{
+	const int3 Blocks = int3(NumBlocks());
+	if (any(Id >= Blocks))
+	{
+		return;
+	}
+	uint State = 0;
+	for (int Z = max(Id.z - 1, 0); Z <= min(Id.z + 1, Blocks.z - 1); ++Z)
+	for (int Y = max(Id.y - 1, 0); Y <= min(Id.y + 1, Blocks.y - 1); ++Y)
+	for (int X = max(Id.x - 1, 0); X <= min(Id.x + 1, Blocks.x - 1); ++X)
+	{
+		State |= BlockWakeIn[X + Blocks.x * (Y + Blocks.y * Z)] != 0 ? 1 : 0;
+	}
+	BlockState[Id.x + Blocks.x * (Id.y + Blocks.y * Id.z)] = State;
+}
+
+[numthreads(64, 1, 1)]
+void ListAwakeCS(uint Id : SV_DispatchThreadID)
 {
 	if (Id >= NumParticles)
 	{
 		return;
 	}
-	const FSoilParticle P = ParticlesIn[Id];
+	if (BlockStateIn[BlockOf(Particles[Id].Position)] != 0)
+	{
+		uint Slot;
+		InterlockedAdd(StepArgs[3], 1, Slot);
+		AwakeList[Slot] = Id;
+	}
+	else if (any(Particles[Id].Velocity != 0.0))
+	{
+		Particles[Id].Velocity = 0.0;
+	}
+}
+
+// Nodes on the faces of sleeping blocks, and inside them, don't move.
+bool IsAsleep(int3 N)
+{
+	const uint3 Blocks = NumBlocks();
+	const uint3 Low = uint3(max(N - 1, 0)) / 4, High = uint3(N) / 4;
+	for (uint Z = Low.z; Z <= High.z; ++Z)
+	for (uint Y = Low.y; Y <= High.y; ++Y)
+	for (uint X = Low.x; X <= High.x; ++X)
+	{
+		if (BlockStateIn[X + Blocks.x * (Y + Blocks.y * Z)] == 0)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+[numthreads(1, 1, 1)]
+void FinishListsCS()
+{
+	StepArgs[0] = (StepArgs[3] + 63) / 64;
+	StepArgs[1] = StepArgs[2] = 1;
+	ShellLoad[7] = int(StepArgs[3]);
+}
+
+// Only soil next to open space can be seen, so only that is drawn.
+RWStructuredBuffer<uint> CellCount;
+StructuredBuffer<uint> CellCountIn;
+RWStructuredBuffer<uint> ShownList;
+RWBuffer<uint> ShownArgs; // dispatch size and count
+uint MaxShown;
+
+[numthreads(64, 1, 1)]
+void CountCellsCS(uint Id : SV_DispatchThreadID)
+{
+	if (Id < NumParticles)
+	{
+		InterlockedAdd(CellCount[NodeIndex(int3(ParticlesIn[Id].Position / CellSize))], 1);
+	}
+}
+
+bool IsOpen(int3 Cell)
+{
+	float3 Unused;
+	return CellCountIn[NodeIndex(Cell)] < 4 && Cell.z >= Border && (HasPit == 0 || GroundDistance((float3(Cell) + 0.5) * CellSize, Unused) > 0.0);
+}
+
+[numthreads(64, 1, 1)]
+void ListShownCS(uint Id : SV_DispatchThreadID)
+{
+	if (Id >= NumParticles)
+	{
+		return;
+	}
+	// The border keeps all of these inside the grid.
+	const int3 Cell = int3(ParticlesIn[Id].Position / CellSize);
+	bool bShown = IsOpen(Cell + int3(0, 0, 2));
+	for (int I = 0; I < 27 && !bShown; ++I)
+	{
+		bShown = IsOpen(Cell + int3(I % 3, (I / 3) % 3, I / 9) - 1);
+	}
+	if (bShown)
+	{
+		uint Slot;
+		InterlockedAdd(ShownArgs[3], 1, Slot);
+		if (Slot < MaxShown)
+		{
+			ShownList[Slot] = Id;
+		}
+	}
+}
+
+[numthreads(1, 1, 1)]
+void FinishShownCS()
+{
+	ShownArgs[3] = min(ShownArgs[3], MaxShown);
+	ShownArgs[0] = (ShownArgs[3] + 63) / 64;
+	ShownArgs[1] = ShownArgs[2] = 1;
+}
+
+[numthreads(64, 1, 1)]
+void ParticlesToGridCS(uint Slot : SV_DispatchThreadID)
+{
+	if (Slot >= StepArgsIn[3])
+	{
+		return;
+	}
+	const FSoilParticle P = ParticlesIn[ListIn[Slot]];
 	int3 Base;
 	float3 Fx;
 	float3 W[3];
@@ -355,7 +531,7 @@ void UpdateGridCS(uint3 Group : SV_GroupID, uint3 Local : SV_GroupThreadID)
 	const uint Index = Node * 4;
 	const int4 Sum = int4(GridFixed[Index], GridFixed[Index + 1], GridFixed[Index + 2], GridFixed[Index + 3]);
 	float3 V = 0;
-	if (Sum.w > 0)
+	if (Sum.w > 0 && !IsAsleep(N))
 	{
 		V = float3(Sum.xyz) / float(Sum.w);
 		V.z -= Gravity * DeltaTime;
@@ -442,12 +618,13 @@ float3x3 FromPrincipal(float3 D, float3x3 V)
 }
 
 [numthreads(64, 1, 1)]
-void GridToParticlesCS(uint Id : SV_DispatchThreadID)
+void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 {
-	if (Id >= NumParticles)
+	if (Slot >= StepArgsIn[3])
 	{
 		return;
 	}
+	const uint Id = ListIn[Slot];
 	FSoilParticle P = Particles[Id];
 	int3 Base;
 	float3 Fx;

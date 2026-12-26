@@ -647,8 +647,8 @@ void AExcavator::SetView(EExcavatorView NewView)
 {
 	View = NewView;
 	// Bucket and operator angles are relative to the house, so those views swing with it.
-	Orbit = View == EExcavatorView::Machine ? FRotator(-15, 125, 0) : View == EExcavatorView::Bucket ? FRotator(-12, -100, 0) : FRotator(-12, 0, 0);
-	OrbitDistance = View == EExcavatorView::Machine ? 1800.0 : 650.0;
+	Orbit = View == EExcavatorView::Machine ? FRotator(-20, 125, 0) : View == EExcavatorView::Bucket ? FRotator(-12, -100, 0) : FRotator(-12, 0, 0);
+	OrbitDistance = View == EExcavatorView::Machine ? 1700.0 : 650.0;
 }
 
 void AExcavator::ReadView(const APlayerController& Player)
@@ -688,7 +688,7 @@ void AExcavator::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 		return;
 	}
 	const FVector Target = View == EExcavatorView::Machine
-		? GetActorTransform().TransformPosition(FVector(660, 160, 170))
+		? GetActorTransform().TransformPosition(FVector(560, 40, 110))
 		: Bucket->GetComponentTransform().TransformPosition(FVector(0, 40, -90));
 	OutResult.Location = Target - Turned.Vector() * OrbitDistance;
 	OutResult.Location.Z = FMath::Max(OutResult.Location.Z, GetActorLocation().Z + 30.0);

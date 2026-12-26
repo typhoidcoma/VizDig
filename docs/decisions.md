@@ -2,6 +2,27 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25: A bigger pit, made affordable by letting still soil sleep
+
+The pit is now 6 x 9.2 m and 1.8 m deep (it was 5 x 3.6 x 1.3 m), and the target is 2.8 x 4.6 m, 40 cm deep. That is about as much as the arm can level from one spot. The pit holds 794,880 particles, four times as many as before.
+
+- **Only soil that is moving, or near moving steel, is simulated.** The ground is split into 40 cm blocks. A block sleeps half a second after everything in it drops below 0.1 m/s.
+- **A sleeping block is a solid wall to the soil beside it.** An earlier version kept a ring of frozen soil that still pushed on its neighbors with old stress. Over several minutes, that hollowed out the ground under the dig.
+- **The ground starts with the stress of its own weight**, so it doesn't settle or wake when the job begins.
+- Only particles next to open space are drawn.
+- The script splits the target into lanes one bucket wide, and digs the lane with the most left to cut. If the bucket gets stuck, it lifts straight out and leaves that lane alone.
+- The script's last pass stays 2.5 cm high, because overlapping passes shave off a little extra. That number came from one run.
+- The pit has more room on its right than the target needs, so the bucket doesn't catch the side wall.
+
+A wider dig needs the machine to drive, which is the next step.
+
+## 2026-12-25: Grade assist is scored separately
+
+F turns on grade assist. It works the boom so the bucket can't cut below grade, and follows the grade while the stick moves near it. Real machines offer this, and it makes the game playable with a keyboard.
+
+- Runs with any assist keep their own best score, so they never replace an unassisted best. The report has a `grade_assist` field.
+- It steers by how fast the cylinders are really moving, because soil or the end of a cylinder's travel can hold them back.
+
 ## 2026-12-25: A game for a person first, with room for a brain later
 
 There is no autonomy planner. A person digs the job and is scored against their own best run and a scripted run. This replaces section 2.9 of the original plan.
@@ -10,7 +31,7 @@ There is no autonomy planner. A person digs the job and is scored against their 
 - A person decides when to stop. The script stops at the goal.
 - Reports record who drove. A run with any scripted time counts as the script's.
 - Best runs are only compared on the same site seed and target. `Content/VizDig/Data/ScriptRun.json` is a real saved run of the script, so there is always something to beat. Replace it if the soil, target or score changes.
-- Shift slows the keyboard levers to 30%. With the script's moves played through simulated key presses, one run each scored 53 with little Shift and 69 with Shift held near grade. With smooth levers the script scored 89.
+- Shift slows the keyboard levers to 30%. On the first, smaller job, with the script's moves played through simulated key presses, one run each scored 53 with little Shift and 69 with Shift held near grade. With smooth levers the script scored 89.
 - A future brain would set the same four levers and read the same measurements as the script. Nothing has been built for it.
 
 ## 2026-12-25: Jobs are scored from the simulated ground
@@ -25,9 +46,9 @@ There is no autonomy planner. A person digs the job and is scored against their 
 
 ## 2026-12-25: The scripted grade job is a script
 
-`VizDig.Machine.Demo 3` digs the job's target in level passes. Arm kinematics turn a line for the bucket into lever moves, so machine speed, strength and limits still apply. The only thing it reacts to is the score, to know when to stop. It is not autonomy, and nothing should call it that.
+`VizDig.Machine.Demo 3` digs the job's target in level passes. Arm kinematics turn a line for the bucket into lever moves, so machine speed, strength and limits still apply. It uses the scanned ground to pick the next lane and its depth, and to know when to stop. It is not autonomy, and nothing should call it that.
 
-The target (2.4 x 1.4 m, 30 cm deep) was sized to one bucket width within level reach. The goal of 80% within ±3 cm was set after seeing what this script can do: about 85%. Most of the miss is the one-cell rim against the trench walls.
+The first target (2.4 x 1.4 m, 30 cm deep) was sized to one bucket width within level reach. The goal of 80% within ±3 cm was set after seeing what this script could do there: about 85%. Most of the miss is the one-cell rim against the trench walls.
 
 ## 2026-12-25: The display follows the Nascori palette
 

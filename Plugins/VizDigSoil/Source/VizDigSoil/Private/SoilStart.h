@@ -23,6 +23,26 @@ namespace VizDigSoil
 		return Out;
 	}
 
+	/** Gives level, undisturbed soil the stress it has from its own weight, so it doesn't sink when it wakes. */
+	inline void SettleUnderWeight(const FSoilMpmSettings& Settings, float SurfaceM, TArrayView<FSoilParticle> Particles)
+	{
+		const float Lambda = Settings.YoungsModulusPa * Settings.PoissonRatio / ((1.f + Settings.PoissonRatio) * (1.f - 2.f * Settings.PoissonRatio));
+		const float Mu = Settings.YoungsModulusPa / (2.f * (1.f + Settings.PoissonRatio));
+		constexpr float FrameSeconds = 1.f / 60.f;
+		const float StepSeconds = FrameSeconds / FMath::CeilToFloat(FrameSeconds / Settings.MaxTimeStep());
+		// Matches how GridToParticlesCS stores stress.
+		const float Scale = StepSeconds * 4.f / (FMath::Square(Settings.CellSizeM) * Settings.DensityKgM3);
+		for (FSoilParticle& P : Particles)
+		{
+			const float Weight = Settings.DensityKgM3 * Settings.GravityMS2 * FMath::Max(0.f, SurfaceM - P.Position.Z);
+			const float Strain = -Weight / (Lambda + 2.f * Mu);
+			const float Sideways = Lambda * Strain;
+			P.Affine0.X = P.Affine1.Y = -Scale * Sideways;
+			P.Affine2.Z = Scale * Weight;
+			P.Affine2.W = FMath::Exp(2.f * Strain);
+		}
+	}
+
 	/** The same, on the floor in the middle of the domain. */
 	inline TArray<FSoilParticle> MakeBlock(const FSoilMpmSettings& Settings, const FVector3f& SizeM)
 	{

@@ -198,6 +198,24 @@ Limits:
 - Buckets are light, 20% full on average, because level passes shave thin layers.
 - The J, G and R keys have not been tried by hand.
 
+## A bigger pit with sleeping soil (2026-12-25)
+
+The pit holds 794,880 particles. Soil that isn't moving, or near moving steel, is skipped.
+
+| Check | Result |
+|---|---|
+| 499,200 particles at rest, all simulated | 16.0 ms of GPU time per frame |
+| The same soil asleep | 0.42 ms, and nothing moves |
+| Ground under a finished dig, one minute after unloading | Rises 0.63 cm and stays packed (1.28 cm and looser with sleeping off) |
+| Scripted job, 2.8 x 4.6 m and 40 cm deep, 13 buckets, 405 s with three truck trips | 2.9 cm RMS, 81% within ±3 cm, 0.04 m³ over-dug, 11.1 t moved, score 87 |
+| Frame rate at 1920 x 1080 in `-game` mode over that job, in 5-second averages | 94 fps typical, 67 fps lowest |
+| Grade assist in real soil, with simulated keys pushing for 55 cm | 0.03 m³ over-dug past the 40 cm target. The deepest spots, about 20 of 1,300 cells, were 6 to 13 cm too deep |
+
+Limits:
+
+- The scripted job was run once with these settings. An earlier run got stuck on the pit's side wall and dug far too deep, which is why the pit now has more room on that side.
+- Soil slower than 0.1 m/s falls asleep, so very slow creep is lost.
+
 ## Still to test
 
 - c. Heightfield and hand-off, with exact volume accounting

@@ -44,13 +44,13 @@ public:
 
 	/** Middle of the area to grade, from the middle of the pit. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (Units = "cm"))
-	FVector2D Center = FVector2D(20, 0);
+	FVector2D Center = FVector2D(-30, 140);
 
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (Units = "cm"))
-	FVector2D Size = FVector2D(240, 140);
+	FVector2D Size = FVector2D(280, 460);
 
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "0", Units = "cm"))
-	double Depth = 30.0;
+	double Depth = 40.0;
 
 	/** Rise along X, in percent. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "-20", ClampMax = "20", Units = "percent"))
@@ -61,7 +61,7 @@ public:
 
 	/** Finishing in this time or less earns full points for speed. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", Units = "s"))
-	double ParTime = 120.0;
+	double ParTime = 400.0;
 
 	/** The grade is reached once this much of the area is within tolerance. A script stops there. A person decides when to stop. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", ClampMax = "100", Units = "percent"))

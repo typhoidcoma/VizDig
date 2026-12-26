@@ -14,11 +14,14 @@ struct FSoilParticle
 	float4 Shear;
 };
 
-uint NumParticles;
 uint ClodsPerParticle;
 float SpacingCm;
 float3 OriginCm;
 StructuredBuffer<FSoilParticle> ParticlesIn;
+// The particles to draw, and how many.
+StructuredBuffer<uint> ShownList;
+Buffer<uint> ShownArgsIn;
+RWBuffer<uint> OutDrawArgs;
 RWBuffer<float> OutPositions;
 RWBuffer<uint> OutTangents;
 RWBuffer<uint> OutColors;
@@ -42,9 +45,8 @@ uint PackSigned(float4 V)
 	return B.x | (B.y << 8) | (B.z << 16) | (B.w << 24);
 }
 
-void BuildClod(FSoilParticle P, uint Slot)
+void BuildClod(FSoilParticle P, uint Slot, uint Seed)
 {
-	uint Seed = Slot;
 
 	// Random rotation from a random unit quaternion.
 	const float U = Random(Seed), A = 6.2831853 * Random(Seed), B = 6.2831853 * Random(Seed);
@@ -77,15 +79,27 @@ void BuildClod(FSoilParticle P, uint Slot)
 }
 
 [numthreads(64, 1, 1)]
-void BuildClodsCS(uint Id : SV_DispatchThreadID)
+void BuildClodsCS(uint Slot : SV_DispatchThreadID)
 {
-	if (Id >= NumParticles)
+	if (Slot >= ShownArgsIn[3])
 	{
 		return;
 	}
+	const uint Id = ShownList[Slot];
 	const FSoilParticle P = ParticlesIn[Id];
 	for (uint Clod = 0; Clod < ClodsPerParticle; ++Clod)
 	{
-		BuildClod(P, Id * ClodsPerParticle + Clod);
+		// Shaped by the particle, not the slot, so clods keep their looks as the list changes.
+		BuildClod(P, Slot * ClodsPerParticle + Clod, Id * ClodsPerParticle + Clod);
 	}
+}
+
+[numthreads(1, 1, 1)]
+void ClodDrawArgsCS()
+{
+	OutDrawArgs[0] = ShownArgsIn[3] * ClodsPerParticle * 24;
+	OutDrawArgs[1] = 1;
+	OutDrawArgs[2] = 0;
+	OutDrawArgs[3] = 0;
+	OutDrawArgs[4] = 0;
 }

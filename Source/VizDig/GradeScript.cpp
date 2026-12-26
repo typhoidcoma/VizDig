@@ -2,12 +2,23 @@
 
 #include "DumpTruck.h"
 #include "GradeJob.h"
+#include "Algo/MaxElement.h"
+#include "Algo/MinElement.h"
+#include "SoilPit.h"
 
 namespace
 {
 	/** Each pass goes this much deeper, in centimeters. */
 	constexpr double LayerCm = 20.0;
-	constexpr int32 MaxCleanUps = 2;
+	/** Neighboring lanes overlap, and each pass shaves off a little more than it should. The last pass stays this much higher. */
+	constexpr double SpareCm = 2.5;
+	constexpr int32 MaxFinalPasses = 2;
+	constexpr int32 MaxBuckets = 30;
+	constexpr int32 BucketsPerTruck = 4;
+	/** Half the width a pass can be trusted to clear, in centimeters. The bucket's sides reach a little further. */
+	constexpr double LaneHalfWidth = 66.0;
+	/** The bucket hangs this far to the right of the machine's swing center. */
+	constexpr double BucketRight = 37.0;
 
 	/** Puts the bucket's lowest point at a height. As it curls, that is its back, not its teeth. */
 	bool SolveLowest(const FVector& Line, FVector& Out)
@@ -24,31 +35,123 @@ namespace
 	constexpr double TruckSwing = 60.0;
 }
 
-void FGradeScript::PlanBucket(const AExcavator& Machine, const AGradeJob& Job, const FVector& Lengths, double Swing)
+void FGradeScript::PlanLanes(const AExcavator& Machine, const AGradeJob& Job)
 {
+	const FSoilHeightfield& Ground = Job.GetGround();
+	const FGradeTarget Target = Job.GetTarget();
+	const FTransform ToMachine = Job.GetPit()->Soil->GetComponentTransform() * Machine.GetActorTransform().Inverse();
+	/** Swing angles at which the bucket passes over a cell, in degrees. */
+	struct FCell { int32 Index; FVector2D P; double Low, High; };
+	TArray<FCell> Open;
+	for (int32 I = 0; I < Ground.HeightsM.Num(); ++I)
+	{
+		const FVector2D At = Ground.OriginM + FVector2D(I % Ground.Size.X + 0.5, I / Ground.Size.X + 0.5) * Ground.CellSizeM;
+		if (Target.Area.IsInside(At))
+		{
+			const FVector2D P(ToMachine.TransformPosition(FVector(At * 100.0, 0.0)));
+			const double R = P.Size(), Angle = FMath::Atan2(P.Y, P.X);
+			Open.Add({ I, P, FMath::RadiansToDegrees(Angle - FMath::Asin((BucketRight + LaneHalfWidth) / R)), FMath::RadiansToDegrees(Angle - FMath::Asin((BucketRight - LaneHalfWidth) / R)) });
+		}
+	}
+	// Fewest lanes that cover every cell: each goes as far right as it can and still cover the leftmost open cell.
+	while (Open.Num() > 0)
+	{
+		FLane& Lane = Lanes.AddDefaulted_GetRef();
+		// The last lane only goes as far as it needs to, which keeps the bucket off the pit's side.
+		Lane.Swing = FMath::Min(Algo::MinElementBy(Open, &FCell::High)->High, Algo::MaxElementBy(Open, &FCell::Low)->Low);
+		Lane.Near = UE_BIG_NUMBER;
+		const FVector2D Forward(FMath::Cos(FMath::DegreesToRadians(Lane.Swing)), FMath::Sin(FMath::DegreesToRadians(Lane.Swing)));
+		for (int32 I = Open.Num() - 1; I >= 0; --I)
+		{
+			if (Open[I].Low <= Lane.Swing + 1.0e-6)
+			{
+				const double Out = FVector2D::DotProduct(Open[I].P, Forward);
+				Lane.Near = FMath::Min(Lane.Near, Out);
+				Lane.Far = FMath::Max(Lane.Far, Out);
+				Lane.Cells.Add(Open[I].Index);
+				Open.RemoveAtSwap(I);
+			}
+		}
+		UE_LOG(LogTemp, Display, TEXT("Grade script lane %d: swing %.1f, %.0f to %.0f cm out, %d cells"), Lanes.Num(), Lane.Swing, Lane.Near, Lane.Far, Lane.Cells.Num());
+	}
+}
+
+bool FGradeScript::PlanBucket(const AExcavator& Machine, const AGradeJob& Job, const FVector& Lengths, double Swing)
+{
+	if (Lanes.Num() == 0)
+	{
+		PlanLanes(Machine, Job);
+	}
+	const FSoilHeightfield& Ground = Job.GetGround();
+	const FGradeTarget Target = Job.GetTarget();
+	FLane* Lane = nullptr;
+	double MostCut = 0.0, Height = 0.0;
+	for (FLane& Try : Lanes)
+	{
+		if (Try.bBlocked || Try.FinalPasses >= MaxFinalPasses)
+		{
+			continue;
+		}
+		double Cut = 0.0, Sum = 0.0;
+		for (const int32 I : Try.Cells)
+		{
+			const FVector2D At = Ground.OriginM + FVector2D(I % Ground.Size.X + 0.5, I / Ground.Size.X + 0.5) * Ground.CellSizeM;
+			const double Above = Ground.HeightsM[I] - Target.HeightAt(At);
+			Cut += Above > 0.01 * Job.Tolerance ? Above * FMath::Square(Ground.CellSizeM) : 0.0;
+			Sum += 100.0 * Ground.HeightsM[I] / Try.Cells.Num();
+		}
+		if (Cut > MostCut)
+		{
+			MostCut = Cut;
+			Height = Sum;
+			Lane = &Try;
+		}
+	}
+	constexpr double WorthABucketM3 = 0.01;
+	if (MostCut < WorthABucketM3)
+	{
+		return false;
+	}
+	Current = UE_PTRDIFF_TO_INT32(Lane - Lanes.GetData());
 	Keys.Reset();
 	Next = 0;
 	Time = 0.0;
 	LastTarget = Lengths;
 	LastSwing = Swing;
-	const FVector Middle = Machine.GetActorTransform().InverseTransformPosition(Job.GetActorLocation());
-	const double Near = Middle.X + Job.Center.X - Job.Size.X / 2, Far = Middle.X + Job.Center.X + Job.Size.X / 2;
-	const double Deep = FMath::Min((Buckets + 1) * LayerCm, Job.Depth) - AExcavator::CutsBelowCm;
+	const double Near = Lane->Near, Far = Lane->Far, At = Lane->Swing;
+	// Take the last few centimeters in one go rather than leave a sliver for another pass.
+	const double Left = Height + Job.Depth;
+	const bool bFinal = Left < 1.4 * LayerCm;
+	Lane->FinalPasses += bFinal;
+	const double Deep = (bFinal ? Job.Depth - SpareCm : -Height + LayerCm) - AExcavator::CutsBelowCm;
 
 	const auto Bucket = [&](double Seconds, double Reach, double Height, double Pitch, bool bStraight = true)
 	{
-		FVector Solved;
-		if (SolveLowest(FVector(Reach, Height, Pitch), Solved))
+		// The ends of some lanes are just past what the arm can do at this pitch. Go as far as it can.
+		bool bSolved = false;
+		for (double Short = 0.0; Short <= 60.0 && !bSolved; Short += 2.0)
 		{
-			Keys.Add({ Seconds, Solved, 0.0, bStraight, FVector(Reach, Height, Pitch) });
+			for (const double Try : { Reach + Short, Reach - Short })
+			{
+				FVector Solved;
+				if (SolveLowest(FVector(Try, Height, Pitch), Solved))
+				{
+					Keys.Add({ Seconds, Solved, At, bStraight, FVector(Try, Height, Pitch) });
+					bSolved = true;
+					break;
+				}
+			}
 		}
-		else
+		if (!bSolved)
 		{
 			UE_LOG(LogTemp, Warning, TEXT("Grade script can't put the bucket %.0f cm out and %.0f cm up at %.0f degrees."), Reach, Height, Pitch);
 		}
 	};
 	const auto Pose = [&](double Seconds, const FVector& To, double ToSwing) { Keys.Add({ Seconds, To, ToSwing, false, FVector::ZeroVector }); };
 
+	// Longer swings take longer.
+	const double SwingSeconds = 3.4 * FMath::Abs(TruckSwing - At) / 60.0;
+	Pose(FMath::Max(0.3, 3.4 * FMath::Abs(Swing - At) / 60.0), Lengths, At);
 	Bucket(2.0, Far + 5, 30, 25, false);
 	Bucket(1.2, Far + 5, -Deep, 25);
 	Bucket(1.0, Far - 5, -Deep, 14);
@@ -56,11 +159,13 @@ void FGradeScript::PlanBucket(const AExcavator& Machine, const AGradeJob& Job, c
 	Bucket(3.3, Near - 46, -Deep, 6);
 	Bucket(1.8, Near - 72, -Deep + 2, -30);
 	Bucket(1.0, Near - 75, 30, -40);
-	Pose(2.4, Carry, 0.0);
-	Pose(3.4, Carry, TruckSwing);
+	Lifted = Keys.Num();
+	Pose(2.4, Carry, At);
+	Pose(SwingSeconds, Carry, TruckSwing);
 	Pose(2.2, Emptied, TruckSwing);
 	Pose(0.9, Emptied, TruckSwing);
-	Pose(3.2, FVector(330, 350, 262), 0.0);
+	Pose(SwingSeconds, FVector(330, 350, 262), At);
+	return true;
 }
 
 FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGradeJob& Job, ADumpTruck* Truck, const FVector& Lengths, double Swing)
@@ -68,16 +173,18 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 	const bool bTruckAway = Truck && !Truck->IsParked();
 	if (Next >= Keys.Num() && !bDone && !bTruckAway && Job.GetStage() != EJobStage::Done)
 	{
-		const int32 Layers = FMath::CeilToInt(Job.Depth / LayerCm);
-		if (Buckets >= Layers + MaxCleanUps)
+		if (Job.GetGround().HeightsM.Num() == 0)
 		{
-			bDone = true;
-			Job.Finish();
+			// The first scan hasn't come in yet.
+		}
+		else if (Buckets < MaxBuckets && PlanBucket(Machine, Job, Lengths, Swing))
+		{
+			++Buckets;
 		}
 		else
 		{
-			PlanBucket(Machine, Job, Lengths, Swing);
-			++Buckets;
+			bDone = true;
+			Job.Finish();
 		}
 	}
 	FExcavatorLevers Out;
@@ -113,11 +220,26 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 	Out.SwingRight = Follow(TargetSwing, AheadSwing, Swing, Machine.SwingSpeed);
 
 	Time += Dt * Rate;
-	if (Time >= Key.Seconds && Behind < 1.0)
+	Stalled = Behind >= 1.0 ? Stalled + Dt : 0.0;
+	// Something solid is in the way of this move, so leave it and go on to the next.
+	constexpr double GiveUpAfter = 4.0;
+	if (Stalled > GiveUpAfter && Next < Lifted)
 	{
-		Time = 0.0;
-		// Two buckets, then the truck takes them away.
-		if (++Next == Keys.Num() && Buckets % 2 == 0 && Truck)
+		// Skipping only this move would swing the bucket down through the ground. Lift straight out instead, and don't come back.
+		UE_LOG(LogTemp, Warning, TEXT("Grade script got stuck in lane %d at swing %.1f and lifted out."), Current + 1, Swing);
+		Lanes[Current].bBlocked = true;
+		LastTarget = Lengths;
+		LastSwing = Swing;
+		Keys.RemoveAt(0, Lifted);
+		Keys.Insert({ 2.0, FVector(Carry.X, Lengths.Y, Lengths.Z), Swing, false, FVector::ZeroVector }, 0);
+		Next = Lifted = 0;
+		Time = Stalled = 0.0;
+	}
+	else if ((Time >= Key.Seconds && Behind < 1.0) || Stalled > GiveUpAfter)
+	{
+		Time = Stalled = 0.0;
+		// Every few buckets, the truck takes them away.
+		if (++Next == Keys.Num() && Buckets % BucketsPerTruck == 0 && Truck)
 		{
 			Truck->StartTrip();
 		}

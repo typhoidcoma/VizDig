@@ -25,7 +25,8 @@ namespace VizDigSoilTests
 		double MsPerFrame = 0.0;
 	};
 
-	FRun Simulate(const FSoilMpmSettings& Settings, const TArray<FSoilParticle>& Initial, int32 NumFrames, int32 WarmupFrames)
+	/** PoseShell gives the bucket for each frame, if there is one. */
+	FRun Simulate(const FSoilMpmSettings& Settings, const TArray<FSoilParticle>& Initial, int32 NumFrames, int32 WarmupFrames, TFunction<FSoilBucketMotion(int32)> PoseShell = nullptr)
 	{
 		FRun Run;
 		Run.StepsPerFrame = FMath::CeilToInt(FrameSeconds / Settings.MaxTimeStep());
@@ -46,7 +47,12 @@ namespace VizDigSoilTests
 					Start = FPlatformTime::Seconds();
 				}
 				FRDGBuilder GraphBuilder(RHICmdList);
-				Solver.AddSteps(GraphBuilder, Run.StepsPerFrame, FrameSeconds / Run.StepsPerFrame);
+				TArray<FSoilBucketMotion> Shells;
+				if (PoseShell)
+				{
+					Shells.Add(PoseShell(Frame));
+				}
+				Solver.AddSteps(GraphBuilder, Run.StepsPerFrame, FrameSeconds / Run.StepsPerFrame, Shells);
 				GraphBuilder.Execute();
 				if (Frame % 8 == 7)
 				{
@@ -201,6 +207,94 @@ bool FVizDigSoilSpeedTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilUnloadTest, "VizDig.Soil.NoVoidsUnderDugGround", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilUnloadTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	// Ground that has just lost the 60 cm above it, while the bucket hovers over it for a minute and keeps the top awake.
+	// It should spring up a little and stay whole.
+	FSoilMpmSettings Settings;
+	Settings.CellSizeM = 0.1f;
+	Settings.GridSize = FIntVector(56, 56, 80);
+	Settings.bHasPit = true;
+	Settings.GroundM = 2.9f;
+	Settings.PitMinM = FVector2f(0.8f, 0.8f);
+	Settings.PitMaxM = FVector2f(4.8f, 4.8f);
+	Settings.bStartAsleep = true;
+	TArray<FSoilParticle> Ground = MakeBlock(Settings, FVector3f(0.8f, 0.8f, 0.3f), FVector3f(4.0f, 4.0f, 2.0f));
+	SettleUnderWeight(Settings, Settings.GroundM, Ground);
+	const auto HeightAt = [](int32 Frame) { return 3.0 + 0.3 * FMath::Cos(UE_DOUBLE_TWO_PI * Frame / 120.0); };
+	const FRun Run = Simulate(Settings, Ground, 3600, 0, [&](int32 Frame)
+	{
+		FSoilBucketMotion Bucket;
+		Bucket.Shape = FSoilBucketShape::Box(FVector3f(0.3f, 0.3f, 0.2f));
+		Bucket.WallM = 0.125f;
+		Bucket.Start = FTransform(FVector(2.8, 2.8, HeightAt(Frame)));
+		Bucket.End = FTransform(FVector(2.8, 2.8, HeightAt(Frame + 1)));
+		return Bucket;
+	});
+	TMap<FIntVector, int32> Cells;
+	double Rise = 0.0;
+	for (int32 I = 0; I < Ground.Num(); ++I)
+	{
+		const FVector3f& P = Run.Particles[I].Position;
+		++Cells.FindOrAdd(FIntVector(FMath::FloorToInt(P.X * 10.f), FMath::FloorToInt(P.Y * 10.f), FMath::FloorToInt(P.Z * 10.f)));
+		Rise += 100.0 * (P.Z - Ground[I].Position.Z) / Ground.Num();
+	}
+	int32 Fewest = MAX_int32;
+	for (int32 Z = 3; Z < 21; ++Z)
+	for (int32 Y = 9; Y < 47; ++Y)
+	for (int32 X = 9; X < 47; ++X)
+	{
+		Fewest = FMath::Min(Fewest, Cells.FindRef(FIntVector(X, Y, Z)));
+	}
+	AddInfo(FString::Printf(TEXT("SOIL unload particles=%d mean_rise_cm=%.2f fewest_in_a_cell=%d of 8"), Ground.Num(), Rise, Fewest));
+	TestTrue(TEXT("No holes open up inside the ground"), Fewest >= 4);
+	TestTrue(TEXT("The ground springs back less than 2 cm"), FMath::Abs(Rise) < 2.0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilSleepTest, "VizDig.Soil.RestingSoilSleeps", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilSleepTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	// A pit about the size of the scene's. Woken all at once, undisturbed ground should not sink.
+	FSoilMpmSettings Settings;
+	Settings.CellSizeM = 0.1f;
+	Settings.GridSize = FIntVector(84, 100, 40);
+	Settings.bHasPit = true;
+	Settings.GroundM = 1.6f;
+	Settings.PitMinM = FVector2f(1.0f, 1.0f);
+	Settings.PitMaxM = FVector2f(7.0f, 9.0f);
+	TArray<FSoilParticle> Ground = MakeBlock(Settings, FVector3f(1.0f, 1.0f, 0.3f), FVector3f(6.0f, 8.0f, 1.3f));
+	SettleUnderWeight(Settings, Settings.GroundM, Ground);
+	double Ms[2] = {};
+	for (const bool bAsleep : { false, true })
+	{
+		Settings.bSleep = bAsleep;
+		Settings.bStartAsleep = bAsleep;
+		const FRun Run = Simulate(Settings, Ground, 90, 30);
+		double Sunk = 0.0, Furthest = 0.0;
+		for (int32 I = 0; I < Ground.Num(); ++I)
+		{
+			const FVector3f Moved = Run.Particles[I].Position - Ground[I].Position;
+			Sunk -= 100.0 * Moved.Z / Ground.Num();
+			Furthest = FMath::Max(Furthest, 100.0 * Moved.Size());
+		}
+		Ms[bAsleep ? 1 : 0] = Run.MsPerFrame;
+		AddInfo(FString::Printf(TEXT("SOIL rest asleep=%d particles=%d mean_sink_cm=%.3f furthest_cm=%.2f ms_per_frame=%.2f"), bAsleep, Ground.Num(), Sunk, Furthest, Run.MsPerFrame));
+		TestTrue(TEXT("Undisturbed ground sinks less than half a centimeter"), FMath::Abs(Sunk) < 0.5);
+		if (bAsleep)
+		{
+			TestEqual(TEXT("Sleeping soil doesn't move"), Furthest, 0.0);
+		}
+	}
+	TestTrue(TEXT("Sleeping costs under a tenth as much"), Ms[1] < 0.1 * Ms[0]);
+	return true;
+}
+
 namespace VizDigSoilTests
 {
 	/** Bucket pitch in degrees; positive lifts the front. */
@@ -283,6 +377,9 @@ bool FVizDigSoilPitTest::RunTest(const FString& Parameters)
 	Dig.HoldStart = 9.4;
 	Dig.HoldEnd = 10.4;
 	Dig.CarriedAboveM = G + 1.0;
+	// Soil at rest sleeps, as in the scene.
+	Dig.Settings.bStartAsleep = true;
+	SettleUnderWeight(Dig.Settings, Dig.Settings.GroundM, Dig.Bench);
 	RunDig(*this, Dig);
 	return true;
 }
@@ -528,6 +625,12 @@ void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 	FlushRenderingCommands();
 
 	const double Mass = Settings.ParticleMassKg();
+	int32 MostAwake = 0;
+	for (const FSoilBucketTotals& Frame : Totals)
+	{
+		MostAwake = FMath::Max(MostAwake, Frame.NumAwake());
+	}
+	Test.AddInfo(FString::Printf(TEXT("SOIL %s most_awake=%d of %d, awake_at_hold=%d, awake_at_end=%d"), Dig.Name, MostAwake, Bench.Num(), Totals[HoldLast].NumAwake(), Totals.Last().NumAwake()));
 	const auto PayloadKg = [&](int32 Frame) { return Totals[Frame].CavityParticles(Steps) * Mass; };
 	const auto Force = [&](int32 Frame) { return Totals[Frame].Force(Settings, FrameSeconds); };
 

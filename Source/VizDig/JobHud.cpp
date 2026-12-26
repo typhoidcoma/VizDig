@@ -196,6 +196,12 @@ UJobHud::UJobHud(const FObjectInitializer& Init)
 	NumberFace = Bold.Object;
 }
 
+/** Seconds between lines on a time axis, so its labels never crowd. */
+static double TickEvery(double Span)
+{
+	return Span <= 60.0 ? 10.0 : Span <= 180.0 ? 30.0 : 60.0;
+}
+
 FLinearColor UJobHud::GradeColor(double ErrorCm, double ToleranceCm)
 {
 	const double Off = FMath::Abs(ErrorCm) - ToleranceCm;
@@ -276,13 +282,13 @@ void UJobHud::UpdateMap()
 	MapVersion = Ground.Version;
 	if (!Map)
 	{
-		Map = UTexture2D::CreateTransient(Ground.Size.X, Ground.Size.Y, PF_B8G8R8A8);
+		Map = UTexture2D::CreateTransient(Ground.Size.Y, Ground.Size.X, PF_B8G8R8A8);
 		Map->SRGB = true;
 		// One square per measured cell, with nothing blended in between.
 		Map->Filter = TF_Nearest;
 		Map->UpdateResource();
 		MapBrush.SetResourceObject(Map);
-		MapBrush.ImageSize = FVector2f(Ground.Size);
+		MapBrush.ImageSize = FVector2f(Ground.Size.Y, Ground.Size.X);
 	}
 	const FGradeResult Grade = EvaluateGrade(Ground, Job->GetTarget(), Job->Tolerance);
 	const int32 Num = Ground.HeightsM.Num();
@@ -291,9 +297,11 @@ void UJobHud::UpdateMap()
 	{
 		// Ground outside the area is only shown as relief.
 		const float Relief = FMath::GetMappedRangeValueClamped(FVector2f(-60.f, 30.f), FVector2f(0.012f, 0.10f), 100.f * Ground.HeightsM[I]);
-		Pixels[I] = (Grade.ErrorCm[I] == FGradeResult::Outside ? FLinearColor(Relief, Relief * 1.08f, Relief * 1.2f) : GradeColor(Grade.ErrorCm[I], Job->Tolerance)).ToFColorSRGB();
+		// Away from the machine is up, as the operator sees it.
+		const int32 X = I % Ground.Size.X, Y = I / Ground.Size.X;
+		Pixels[Y + Ground.Size.Y * (Ground.Size.X - 1 - X)] = (Grade.ErrorCm[I] == FGradeResult::Outside ? FLinearColor(Relief, Relief * 1.08f, Relief * 1.2f) : GradeColor(Grade.ErrorCm[I], Job->Tolerance)).ToFColorSRGB();
 	}
-	Map->UpdateTextureRegions(0, 1, new FUpdateTextureRegion2D(0, 0, 0, 0, Ground.Size.X, Ground.Size.Y), Ground.Size.X * sizeof(FColor), sizeof(FColor), reinterpret_cast<uint8*>(Pixels),
+	Map->UpdateTextureRegions(0, 1, new FUpdateTextureRegion2D(0, 0, 0, 0, Ground.Size.Y, Ground.Size.X), Ground.Size.Y * sizeof(FColor), sizeof(FColor), reinterpret_cast<uint8*>(Pixels),
 		[](uint8* Data, const FUpdateTextureRegion2D* Regions)
 		{
 			delete[] reinterpret_cast<FColor*>(Data);
@@ -391,14 +399,16 @@ void UJobHud::PaintLoad(FHudPainter& P) const
 void UJobHud::PaintMap(FHudPainter& P, const FVector2f& At, float Width) const
 {
 	const FVector2f Pit(FVector2D(Job->GetPit()->Soil->PitSize));
-	const float PerCm = Width / Pit.X;
-	const FVector2f Extent = Pit * PerCm;
+	const float PerCm = Width / Pit.Y;
+	const FVector2f Extent(Width, Pit.X * PerCm);
+	// From the middle of the pit, in centimeters. Away from the machine is up.
+	const auto Spot = [&](const FVector2f& P) { return At + 0.5f * Extent + FVector2f(P.Y, -P.X) * PerCm; };
 	if (Map)
 	{
 		FSlateDrawElement::MakeBox(P.Out, P.Layer + 1, P.At(At, Extent), &MapBrush, ESlateDrawEffect::None, FLinearColor::White);
 	}
-	const FVector2f Middle = At + 0.5f * Extent + FVector2f(Job->Center) * PerCm;
-	const FVector2f Half = 0.5f * FVector2f(Job->Size) * PerCm;
+	const FVector2f Middle = Spot(FVector2f(Job->Center));
+	const FVector2f Half = 0.5f * FVector2f(float(Job->Size.Y), float(Job->Size.X)) * PerCm;
 	P.Outline(Middle - Half, Middle + Half, P.Accent, 2.f);
 	if (Job->GetStage() != EJobStage::Done)
 	{
@@ -406,11 +416,11 @@ void UJobHud::PaintMap(FHudPainter& P, const FVector2f& At, float Width) const
 		const FVector Bucket = Job->GetPit()->Soil->GetComponentTransform().InverseTransformPosition(Machine->GetBucketLocation());
 		if (FMath::Abs(Bucket.X) < 0.5 * Pit.X && FMath::Abs(Bucket.Y) < 0.5 * Pit.Y)
 		{
-			const FVector2f Spot = At + 0.5f * Extent + FVector2f(FVector2D(Bucket)) * PerCm;
+			const FVector2f Here = Spot(FVector2f(FVector2D(Bucket)));
 			TArray<FVector2f> Ring;
 			for (int32 I = 0; I <= 24; ++I)
 			{
-				Ring.Add(Spot + 9.f * FVector2f(FMath::Cos(I * UE_TWO_PI / 24), FMath::Sin(I * UE_TWO_PI / 24)));
+				Ring.Add(Here + 9.f * FVector2f(FMath::Cos(I * UE_TWO_PI / 24), FMath::Sin(I * UE_TWO_PI / 24)));
 			}
 			TArray<FVector2f> Shadow = Ring;
 			const FPaintGeometry Whole = P.At(FVector2f::ZeroVector, FVector2f(P.Width, P.Height));
@@ -418,6 +428,12 @@ void UJobHud::PaintMap(FHudPainter& P, const FVector2f& At, float Width) const
 			FSlateDrawElement::MakeLines(P.Out, P.Layer + 4, Whole, MoveTemp(Ring), ESlateDrawEffect::None, Bone, true, 2.5f);
 		}
 	}
+}
+
+float UJobHud::MapHeight(float Width) const
+{
+	const FVector& Pit = Job->GetPit()->Soil->PitSize;
+	return Width * float(Pit.X / Pit.Y);
 }
 
 void UJobHud::PaintMapKey(FHudPainter& P, const FVector2f& At, float Width) const
@@ -434,21 +450,26 @@ void UJobHud::PaintMapKey(FHudPainter& P, const FVector2f& At, float Width) cons
 	P.Label(TEXT("30 cm to cut"), At + FVector2f(Width, 12), EAlign::Right);
 }
 
+float UJobHud::MapPanelHeight() const
+{
+	return 104.f + MapHeight(400.f - 2.f * Pad);
+}
+
 void UJobHud::PaintMapPanel(FHudPainter& P) const
 {
 	constexpr float W = 400.f;
 	const FVector2f A(P.Width - Margin - W, Margin);
-	P.Panel(A, FVector2f(W, 372.f));
+	P.Panel(A, FVector2f(W, MapPanelHeight()));
 	P.Title(TEXT("CUT AND FILL"), A + FVector2f(Pad, 14), W - 2.f * Pad);
 	P.Label(TEXT("Scanned live, from above"), A + FVector2f(W - Pad, 16), EAlign::Right);
 	PaintMap(P, A + FVector2f(Pad, 46), W - 2.f * Pad);
-	PaintMapKey(P, A + FVector2f(Pad, 46 + (W - 2.f * Pad) * 0.72f + 14), W - 2.f * Pad);
+	PaintMapKey(P, A + FVector2f(Pad, 46 + MapHeight(W - 2.f * Pad) + 14), W - 2.f * Pad);
 }
 
 void UJobHud::PaintDepthGauge(FHudPainter& P) const
 {
 	constexpr float W = 400.f, H = 196.f, Range = 40.f, Tall = 124.f;
-	const FVector2f A(P.Width - Margin - W, Margin + 372 + 14);
+	const FVector2f A(P.Width - Margin - W, Margin + MapPanelHeight() + 14);
 	P.Panel(A, FVector2f(W, H));
 	P.Title(TEXT("BUCKET"), A + FVector2f(Pad, 14), W - 2.f * Pad);
 	const bool bAssistOn = Machine->IsAssistOn();
@@ -572,7 +593,7 @@ void UJobHud::PaintCycle(FHudPainter& P) const
 	}
 	const double Span = 10.0 * FMath::CeilToDouble(Longest / 10.0);
 	const float PerSecond = Length / float(Span);
-	for (double T = 0.0; T <= Span + 0.1; T += 10.0)
+	for (double T = 0.0; T <= Span + 0.1; T += TickEvery(Span))
 	{
 		const float X = Left + float(T) * PerSecond;
 		P.Box(FVector2f(X, A.Y + 34), FVector2f(1, 84), Line);
@@ -645,11 +666,12 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 	const FString Keys = TEXT("W/S stick     A/D swing     Up/Down boom     Left/Right bucket     Shift slow     F grade assist     T truck     G overlay     J finish     R restart     P watch the script     1 2 3 views");
 	const FSlateFontInfo Font = P.Words(12.f);
 	const float W = P.Measure(Keys, Font).X + 36.f;
-	P.Panel(FVector2f(0.5f * (P.Width - W), Y - 7.f), FVector2f(W, 30));
-	P.Text(Keys, FVector2f(0.5f * P.Width, Y - 1.f), Font, Bone, EAlign::Center);
+	P.Panel(FVector2f(Margin, Y - 7.f), FVector2f(W, 30));
+	P.Text(Keys, FVector2f(Margin + 18.f, Y - 1.f), Font, Bone);
 	if (Now.Fps > 0.0 && Job.IsValid())
 	{
-		const FString Speed = FString::Printf(TEXT("%.0f fps   %.1f ms GPU   %s grains"), Now.Fps, Now.GpuMs, *FText::AsNumber(Job->GetPit()->Soil->GetNumParticles()).ToString());
+		const FString Speed = FString::Printf(TEXT("%.0f fps   %.1f ms GPU   %s of %s grains awake"), Now.Fps, Now.GpuMs,
+			*FText::AsNumber(Job->GetPit()->Soil->GetLoad().NumAwake).ToString(), *FText::AsNumber(Job->GetPit()->Soil->GetNumParticles()).ToString());
 		const float SpeedWidth = P.Measure(Speed, Font).X + 28.f;
 		P.Panel(FVector2f(P.Width - Margin - SpeedWidth, Y - 7.f), FVector2f(SpeedWidth, 30));
 		P.Text(Speed, FVector2f(P.Width - Margin - 14.f, Y - 1.f), Font, Steel, EAlign::Right);
@@ -667,10 +689,10 @@ void UJobHud::PaintDepths(FHudPainter& P) const
 	const FTransform Pit = Job->GetPit()->Soil->GetComponentTransform();
 	const FGradeTarget Target = Job->GetTarget();
 	const FVector Bucket = Pit.InverseTransformPosition(Machine->GetBucketLocation());
-	TArray<FBox2f, TInlineAllocator<3>> Taken;
-	for (const double U : { 0.1, 0.9, 0.5 })
+	TArray<FBox2f, TInlineAllocator<5>> Taken;
+	for (const FVector2D& Share : { FVector2D(0.5, 0.5), FVector2D(0.15, 0.12), FVector2D(0.85, 0.12), FVector2D(0.15, 0.88), FVector2D(0.85, 0.88) })
 	{
-		const FVector2D At = FMath::Lerp(Target.Area.Min, Target.Area.Max, FVector2D(U, 0.5));
+		const FVector2D At = FMath::Lerp(Target.Area.Min, Target.Area.Max, Share);
 		const FIntPoint Cell(((At - Ground.OriginM) / Ground.CellSizeM).IntPoint());
 		if (Cell.X < 0 || Cell.Y < 0 || Cell.X >= Ground.Size.X || Cell.Y >= Ground.Size.Y || FVector2D::Distance(At * 100.0, FVector2D(Bucket)) < 110.0)
 		{
@@ -765,7 +787,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	const double Span = 10.0 * FMath::CeilToDouble(Longest / 10.0);
 	const float PerSecond = BarW / float(Span);
 	const float RowsH = 42.f * FMath::Max(1, Cycles.Num() - First);
-	for (double T = 0.0; T <= Span + 0.1; T += 10.0)
+	for (double T = 0.0; T <= Span + 0.1; T += TickEvery(Span))
 	{
 		const float X = C.X + BarLeft + float(T) * PerSecond;
 		P.Box(FVector2f(X, C.Y + 32), FVector2f(1, RowsH), Line);
@@ -792,7 +814,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	const FVector2f M(A.X + W - Edge - MapW, C.Y);
 	P.Title(TEXT("FINISHED GROUND"), M);
 	PaintMap(P, M + FVector2f(0, 32), MapW);
-	PaintMapKey(P, M + FVector2f(0, 32 + MapW * 0.72f + 14), MapW);
+	PaintMapKey(P, M + FVector2f(0, 32 + MapHeight(MapW) + 14), MapW);
 
 	P.Box(A + FVector2f(Edge, H - 58), FVector2f(W - 2.f * Edge, 1), Line);
 	const FString Saved = Job->GetReportPath().IsEmpty() ? FString(TEXT("The report could not be saved.")) : FString::Printf(TEXT("Saved as %s"), *FPaths::GetCleanFilename(Job->GetReportPath()));
