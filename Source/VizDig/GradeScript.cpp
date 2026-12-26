@@ -9,11 +9,14 @@
 namespace
 {
 	/** Each pass goes this much deeper, in centimeters. */
-	constexpr double LayerCm = 20.0;
+	constexpr double LayerCm = 24.0;
+	/** What the arm can dig level without moving: from this far in front of the machine, for this length. */
+	constexpr double DigFrom = 430.0;
+	constexpr double DigLength = 280.0;
 	/** Neighboring lanes overlap, and each pass shaves off a little more than it should. The last pass stays this much higher. */
 	constexpr double SpareCm = 2.5;
 	constexpr int32 MaxFinalPasses = 2;
-	constexpr int32 MaxBuckets = 30;
+	constexpr int32 MaxBuckets = 60;
 	constexpr int32 BucketsPerTruck = 4;
 	/** Half the width a pass can be trusted to clear, in centimeters. The bucket's sides reach a little further. */
 	constexpr double LaneHalfWidth = 66.0;
@@ -35,6 +38,22 @@ namespace
 	constexpr double TruckSwing = 60.0;
 }
 
+void FGradeScript::PlanStations(const AExcavator& Machine, const AGradeJob& Job)
+{
+	const FBox2D Area = Job.GetTarget().Area;
+	const FTransform ToWorld = Job.GetPit()->Soil->GetComponentTransform();
+	const FVector Forward = Machine.GetActorForwardVector();
+	const double A = ToWorld.TransformPosition(FVector(Area.Min * 100.0, 0.0)) | Forward, B = ToWorld.TransformPosition(FVector(Area.Max * 100.0, 0.0)) | Forward;
+	const double Near = FMath::Min(A, B), Far = FMath::Max(A, B);
+	const int32 Count = FMath::Max(1, FMath::CeilToInt32((Far - Near) / DigLength - 0.01));
+	for (int32 I = 0; I < Count; ++I)
+	{
+		const double From = FMath::Lerp(Far, Near, double(I + 1) / Count);
+		Stations.Add({ From - DigFrom, From, FMath::Lerp(Far, Near, double(I) / Count) });
+		UE_LOG(LogTemp, Display, TEXT("Grade script station %d: stand at %.0f, dig %.0f to %.0f"), I + 1, Stations[I].Stand, Stations[I].From, Stations[I].To);
+	}
+}
+
 void FGradeScript::PlanLanes(const AExcavator& Machine, const AGradeJob& Job)
 {
 	const FSoilHeightfield& Ground = Job.GetGround();
@@ -43,12 +62,18 @@ void FGradeScript::PlanLanes(const AExcavator& Machine, const AGradeJob& Job)
 	/** Swing angles at which the bucket passes over a cell, in degrees. */
 	struct FCell { int32 Index; FVector2D P; double Low, High; };
 	TArray<FCell> Open;
+	const FStation& Here = Stations[Station];
+	const double Stand = Machine.GetActorLocation() | Machine.GetActorForwardVector();
 	for (int32 I = 0; I < Ground.HeightsM.Num(); ++I)
 	{
 		const FVector2D At = Ground.OriginM + FVector2D(I % Ground.Size.X + 0.5, I / Ground.Size.X + 0.5) * Ground.CellSizeM;
 		if (Target.Area.IsInside(At))
 		{
 			const FVector2D P(ToMachine.TransformPosition(FVector(At * 100.0, 0.0)));
+			if (P.X + Stand < Here.From || P.X + Stand >= Here.To)
+			{
+				continue;
+			}
 			const double R = P.Size(), Angle = FMath::Atan2(P.Y, P.X);
 			Open.Add({ I, P, FMath::RadiansToDegrees(Angle - FMath::Asin((BucketRight + LaneHalfWidth) / R)), FMath::RadiansToDegrees(Angle - FMath::Asin((BucketRight - LaneHalfWidth) / R)) });
 		}
@@ -177,9 +202,33 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 		{
 			// The first scan hasn't come in yet.
 		}
+		else if (!bArrived)
+		{
+			if (Stations.Num() == 0)
+			{
+				PlanStations(Machine, Job);
+			}
+			const double Left = Stations[Station].Stand - (Machine.GetActorLocation() | Machine.GetActorForwardVector());
+			FExcavatorLevers Drive;
+			Drive.Drive = FMath::Clamp(Left / 80.0, -1.0, 1.0);
+			DriveTime += Dt;
+			constexpr double GiveUpDriving = 20.0;
+			if (FMath::Abs(Left) > 2.0 && DriveTime < GiveUpDriving)
+			{
+				return Drive;
+			}
+			bArrived = true;
+			DriveTime = 0.0;
+			Lanes.Reset();
+		}
 		else if (Buckets < MaxBuckets && PlanBucket(Machine, Job, Lengths, Swing))
 		{
 			++Buckets;
+		}
+		else if (Buckets < MaxBuckets && Station + 1 < Stations.Num())
+		{
+			++Station;
+			bArrived = false;
 		}
 		else
 		{

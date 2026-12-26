@@ -387,7 +387,7 @@ void UJobHud::PaintLoad(FHudPainter& P) const
 	{
 		const int32 Passes = Truck->GetPasses();
 		Row(112, TEXT("Truck"), Tonnes(Now.TruckKg), FString::Printf(TEXT("/ %.0f t"), Truck->RatedTonnes),
-			!Truck->IsParked() ? FString(TEXT("Hauling")) : Passes == 1 ? FString(TEXT("1 pass")) : FString::Printf(TEXT("%d passes"), Passes), Now.TruckKg / (1000.0 * Truck->RatedTonnes));
+			Truck->IsSpotting() ? FString(TEXT("Moving up")) : !Truck->IsParked() ? FString(TEXT("Hauling")) : Passes == 1 ? FString(TEXT("1 pass")) : FString::Printf(TEXT("%d passes"), Passes), Now.TruckKg / (1000.0 * Truck->RatedTonnes));
 	}
 	P.Box(A + FVector2f(Pad, 182), FVector2f(Length, 1), Line);
 	P.Label(TEXT("Moved"), A + FVector2f(Pad, 194));
@@ -625,10 +625,20 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 {
 	FString Status;
 	FLinearColor Dot = Steel;
-	if (Machine->IsAtLimit())
+	if (Machine->IsAnchored())
 	{
-		Status = TEXT("Arm limit: ground, pit wall, truck or edge of the work area");
+		Status = TEXT("Lift the bucket out of the ground to drive");
 		Dot = SignalYellow;
+	}
+	else if (Machine->IsAtLimit())
+	{
+		Status = Machine->IsTrackLimit() ? TEXT("Can't drive there: dug edge, pile, truck lane or edge of the work area") : TEXT("Arm limit: ground, pit wall, truck or edge of the work area");
+		Dot = SignalYellow;
+	}
+	else if (Machine->IsDriving())
+	{
+		Status = TEXT("Driving. The truck pulls up beside you when you stop");
+		Dot = P.Accent;
 	}
 	else if (Job.IsValid() && Job->GetStage() == EJobStage::Ready)
 	{
@@ -663,7 +673,7 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 		P.Text(Status, A + FVector2f(38, 10), Font, Bone);
 	}
 	const float Y = P.Height - Margin - 20.f;
-	const FString Keys = TEXT("W/S stick     A/D swing     Up/Down boom     Left/Right bucket     Shift slow     F grade assist     T truck     G overlay     J finish     R restart     P watch the script     1 2 3 views");
+	const FString Keys = TEXT("W/S stick    A/D swing    Up/Down boom    Left/Right bucket    Space + WASD drive    Shift slow    F grade assist    T truck    G overlay    J finish    R restart    P watch script    1 2 3 views");
 	const FSlateFontInfo Font = P.Words(12.f);
 	const float W = P.Measure(Keys, Font).X + 36.f;
 	P.Panel(FVector2f(Margin, Y - 7.f), FVector2f(W, 30));

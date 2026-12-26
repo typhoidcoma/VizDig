@@ -2,9 +2,22 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25: The machine drives, so the dig can be longer than its reach
+
+Holding Space puts the left hand on the tracks: W and S drive, A and D turn. The target is now 5.6 x 4 m and 30 cm deep, in a 9 x 7.2 m pit. It takes two positions to dig.
+
+- **The machine starts at the far end and backs away over ground it hasn't dug**, as crews do on a long cut. The script does the same.
+- The tracks won't go over ground dug more than 12 cm deep, onto piles over 35 cm, into the truck's lane, or off the flat work area. Moves that make things no worse are always allowed, so it can back out.
+- The bucket has to be out of the ground to drive. The soil doesn't push back on the tracks, so dragging the bucket would look wrong.
+- When the machine has stood still for 0.7 s and the bucket is clear of the lane, the truck pulls up beside it. That keeps the swing to the truck the same everywhere.
+- An empty bucket may leave the area where soil is simulated. A loaded one may not.
+- The machine and truck start 2.8 m further along than before. The site itself didn't change.
+
+Limits: the tracks don't visibly turn yet, they leave no marks, and undug soil doesn't sink under them. The truck lane stops the machine from turning more than about 20 to 25 degrees while it is beside the lane.
+
 ## 2026-12-25: A bigger pit, made affordable by letting still soil sleep
 
-The pit is now 6 x 9.2 m and 1.8 m deep (it was 5 x 3.6 x 1.3 m), and the target is 2.8 x 4.6 m, 40 cm deep. That is about as much as the arm can level from one spot. The pit holds 794,880 particles, four times as many as before.
+The pit went from 5 x 3.6 x 1.3 m to 6 x 9.2 x 1.8 m, and the target to 2.8 x 4.6 m, 40 cm deep. The entry above has since made both longer. That is about as much as the arm can level from one spot. The pit holds 794,880 particles, four times as many as before.
 
 - **Only soil that is moving, or near moving steel, is simulated.** The ground is split into 40 cm blocks. A block sleeps half a second after everything in it drops below 0.1 m/s.
 - **A sleeping block is a solid wall to the soil beside it.** An earlier version kept a ring of frozen soil that still pushed on its neighbors with old stress. Over several minutes, that hollowed out the ground under the dig.
@@ -13,8 +26,6 @@ The pit is now 6 x 9.2 m and 1.8 m deep (it was 5 x 3.6 x 1.3 m), and the target
 - The script splits the target into lanes one bucket wide, and digs the lane with the most left to cut. If the bucket gets stuck, it lifts straight out and leaves that lane alone.
 - The script's last pass stays 2.5 cm high, because overlapping passes shave off a little extra. That number came from one run.
 - The pit has more room on its right than the target needs, so the bucket doesn't catch the side wall.
-
-A wider dig needs the machine to drive, which is the next step.
 
 ## 2026-12-25: Grade assist is scored separately
 

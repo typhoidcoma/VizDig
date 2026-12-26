@@ -44,13 +44,13 @@ public:
 
 	/** Middle of the area to grade, from the middle of the pit. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (Units = "cm"))
-	FVector2D Center = FVector2D(-30, 140);
+	FVector2D Center = FVector2D(60, 60);
 
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (Units = "cm"))
-	FVector2D Size = FVector2D(280, 460);
+	FVector2D Size = FVector2D(560, 400);
 
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "0", Units = "cm"))
-	double Depth = 40.0;
+	double Depth = 30.0;
 
 	/** Rise along X, in percent. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "-20", ClampMax = "20", Units = "percent"))

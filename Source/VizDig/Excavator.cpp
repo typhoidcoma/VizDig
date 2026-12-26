@@ -11,6 +11,7 @@
 #include "JobHud.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "SiteLayout.h"
 #include "SoilPit.h"
 
 static TAutoConsoleVariable<int32> CVarMachineLog(TEXT("VizDig.Machine.Log"), 0, TEXT("Write the arm's motion and loads for every frame to Saved/MachineLog.csv when play ends."));
@@ -212,10 +213,12 @@ bool AExcavator::SolveTeeth(double Reach, double Height, double Pitch, FVector& 
 	return true;
 }
 
-double AExcavator::Overrun() const
+double AExcavator::Overrun(const FTransform& Machine) const
 {
 	const ASoilPit* Soil = Pit.Get();
-	const FTransform ToWorld = FTransform(FRotator(0, -90, 0)) * GetActorTransform();
+	// An empty bucket has nothing to lose outside the soil's area, so it can go anywhere the tracks take it.
+	const bool bLoaded = GetPayloadKg() > 50.0;
+	const FTransform ToWorld = FTransform(FRotator(0, -90, 0)) * Machine;
 	const FVector BasePivot(HousePivot.X, HousePivot.Y, TrackBottom);
 	const FRotator Turned(0.0, Swing, 0.0);
 	double Worst = 0.0;
@@ -228,10 +231,81 @@ double AExcavator::Overrun() const
 			{
 				Worst = FMath::Max(Worst, Near->Overrun(World));
 			}
-			Worst = FMath::Max(Worst, Soil ? Soil->Overrun(World, HalfWidth == BucketHalfWidth) : GetActorLocation().Z - World.Z);
+			Worst = FMath::Max(Worst, Soil ? Soil->Overrun(World, bLoaded && HalfWidth == BucketHalfWidth) : GetActorLocation().Z - World.Z);
 		}
 	});
 	return Worst;
+}
+
+int32 AExcavator::CountBlockedTrack(const FTransform& Machine, const FSoilHeightfield& Ground, const FTransform& GroundFrame, const ADumpTruck* Truck)
+{
+	// The tracks on the ground, in centimeters from the swing center: X forward, Y right.
+	constexpr double Back = -340.0, Front = 265.0, Inside = 112.0, Outside = 216.0, Step = 20.0;
+	constexpr double DeepestM = -0.12, HighestM = 0.35;
+	int32 Blocked = 0;
+	for (double X = Back; X <= Front; X += Step)
+	{
+		for (double Out = Inside; Out <= Outside; Out += Step)
+		{
+			for (const double Y : { -Out, Out })
+			{
+				const FVector World = Machine.TransformPosition(FVector(X, Y, 0.0));
+				const FVector2D P = FVector2D(GroundFrame.InverseTransformPosition(World)) / 100.0 - Ground.OriginM;
+				const FIntPoint Cell(FMath::FloorToInt32(P.X / Ground.CellSizeM), FMath::FloorToInt32(P.Y / Ground.CellSizeM));
+				bool bBad = !FSiteLayout::WorkArea.IsInside(FVector2D(World)) || (Truck && Truck->IsInLane(World));
+				if (Cell.X >= 0 && Cell.Y >= 0 && Cell.X < Ground.Size.X && Cell.Y < Ground.Size.Y)
+				{
+					const double Height = Ground.HeightsM[Cell.Y * Ground.Size.X + Cell.X];
+					bBad |= Height < DeepestM || Height > HighestM;
+				}
+				Blocked += bBad;
+			}
+		}
+	}
+	return Blocked;
+}
+
+void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers)
+{
+	const bool bAsked = Levers.Drive != 0.0 || Levers.TurnRight != 0.0;
+	bAnchored = bAsked && IsBucketInGround();
+	if (!bAsked && DriveAxis.Speed == 0.0 && TurnAxis.Speed == 0.0)
+	{
+		return;
+	}
+	FSoilHeightfield Ground;
+	if (Pit.IsValid())
+	{
+		Pit->Soil->GetSurface(Ground);
+	}
+	const FTransform GroundFrame = Pit.IsValid() ? Pit->Soil->GetComponentTransform() : FTransform::Identity;
+	const FTransform Now = GetActorTransform();
+	const double ArmAllowed = Overrun(Now) + 0.01;
+	const int32 TrackAllowed = CountBlockedTrack(Now, Ground, GroundFrame, Truck.Get());
+	const auto Moved = [&](double Ahead, double Right)
+	{
+		return FTransform(FRotator(0.0, Right, 0.0) + Now.Rotator(), Now.GetLocation() + Ahead * Now.GetUnitAxis(EAxis::X), Now.GetScale3D());
+	};
+	const auto IsClear = [&](const FTransform& To) { return CountBlockedTrack(To, Ground, GroundFrame, Truck.Get()) <= TrackAllowed && Overrun(To) <= ArmAllowed; };
+	const double DriveDecel = DriveSpeed / 0.6, TurnDecel = TurnSpeed / 0.5;
+	const FMachineAxis StartDrive = DriveAxis, StartTurn = TurnAxis;
+	const auto Stop = [](double Speed, double Decel) { return FMath::Sign(Speed) * FMath::Square(Speed) / (2.0 * Decel); };
+	for (const double Give : { bAnchored ? 0.0 : 1.0, 0.0 })
+	{
+		DriveAxis = StartDrive;
+		TurnAxis = StartTurn;
+		const double Ahead = DriveAxis.Step(0.0, Give * Levers.Drive, DriveSpeed, DriveSpeed / 1.0, DriveDecel, -1.0e9, 1.0e9, Dt);
+		const double Right = TurnAxis.Step(0.0, Give * Levers.TurnRight, TurnSpeed, TurnSpeed / 0.8, TurnDecel, -1.0e9, 1.0e9, Dt);
+		// Look at where it would come to rest if the levers were let go now.
+		if (IsClear(Moved(Ahead + Stop(DriveAxis.Speed, DriveDecel), Right + Stop(TurnAxis.Speed, TurnDecel))) || (Give == 0.0 && IsClear(Moved(Ahead, Right))))
+		{
+			SetActorTransform(Moved(Ahead, Right));
+			return;
+		}
+		LimitTime = 0.5;
+		bTrackLimit = true;
+	}
+	DriveAxis.Speed = TurnAxis.Speed = 0.0;
 }
 
 FTransform AExcavator::BucketFrame() const
@@ -282,7 +356,7 @@ void AExcavator::LoadStart()
 	StickLength = TravelToLength(StickLinkage, StickTravel);
 	BucketLength = TravelToLength(BucketLinkage, BucketTravel);
 	Swing = SwingDegrees;
-	BoomAxis = StickAxis = BucketAxis = SwingAxis = FMachineAxis();
+	BoomAxis = StickAxis = BucketAxis = SwingAxis = DriveAxis = TurnAxis = FMachineAxis();
 	FMemory::Memzero(Loads);
 	FMemory::Memzero(Shares);
 	ApplyPose();
@@ -297,6 +371,7 @@ void AExcavator::OnConstruction(const FTransform& Transform)
 void AExcavator::BeginPlay()
 {
 	Super::BeginPlay();
+	Home = GetActorTransform();
 	LoadStart();
 	for (ASoilPit* Found : TActorRange<ASoilPit>(GetWorld()))
 	{
@@ -453,8 +528,12 @@ FExcavatorLevers AExcavator::ReadLevers(const APlayerController& Player) const
 	const auto Mix = [](double A, double B) { return FMath::Clamp(A + B, -1.0, 1.0); };
 	FExcavatorLevers Out;
 	// ISO layout. On a gamepad, pushing the right stick forward lowers the boom, as in a real cab.
-	Out.SwingRight = Mix(Keys(EKeys::D, EKeys::A), Pad(EKeys::Gamepad_LeftX));
-	Out.StickOut = Mix(Keys(EKeys::W, EKeys::S), Pad(EKeys::Gamepad_LeftY));
+	const double Across = Mix(Keys(EKeys::D, EKeys::A), Pad(EKeys::Gamepad_LeftX));
+	const double Ahead = Mix(Keys(EKeys::W, EKeys::S), Pad(EKeys::Gamepad_LeftY));
+	// Holding this puts the left hand on the tracks.
+	const bool bTracks = Player.IsInputKeyDown(EKeys::SpaceBar) || Player.IsInputKeyDown(EKeys::Gamepad_LeftShoulder);
+	(bTracks ? Out.TurnRight : Out.SwingRight) = Across;
+	(bTracks ? Out.Drive : Out.StickOut) = Ahead;
 	Out.BoomUp = Mix(Keys(EKeys::Up, EKeys::Down), -Pad(EKeys::Gamepad_RightY));
 	Out.BucketCurl = Mix(Keys(EKeys::Left, EKeys::Right), -Pad(EKeys::Gamepad_RightX));
 	return Out;
@@ -476,6 +555,7 @@ void AExcavator::Tick(float DeltaSeconds)
 		}
 		if (bSwap || Player->WasInputKeyJustPressed(EKeys::R))
 		{
+			SetActorTransform(Home);
 			LoadStart();
 			DemoTime = 0.0;
 			DemoLoads = 0;
@@ -591,6 +671,7 @@ void AExcavator::Tick(float DeltaSeconds)
 				return;
 			}
 			LimitTime = 0.5;
+			bTrackLimit = false;
 		}
 		if (Overrun() > Allowed)
 		{
@@ -622,6 +703,7 @@ void AExcavator::Tick(float DeltaSeconds)
 	const double SwingShare = Resistance(3, Levers.SwingRight);
 	MoveWithin(SwingAxis, Swing, Levers.SwingRight * (1.0 - SwingShare), SwingSpeed, SwingSpeed / (1.6 * Inertia), SwingSpeed / (1.1 * Inertia) * (1.0 + 4.0 * SwingShare), -1.0e9, 1.0e9);
 	ApplyPose();
+	DriveTracks(Dt, Levers);
 	if (Pit.IsValid())
 	{
 		Pit->MoveBucket(Dt, BucketStart, BucketFrame());

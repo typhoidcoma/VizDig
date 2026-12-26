@@ -216,6 +216,22 @@ Limits:
 - The scripted job was run once with these settings. An earlier run got stuck on the pit's side wall and dug far too deep, which is why the pit now has more room on that side.
 - Soil slower than 0.1 m/s falls asleep, so very slow creep is lost.
 
+## Driving along a longer dig (2026-12-25)
+
+The pit holds 933,120 particles.
+
+| Check | Result |
+|---|---|
+| Scripted job, 5.6 x 4 m and 30 cm deep, two positions, 14 buckets, 432 s with three truck trips | 2.6 cm RMS, 84% within ±3 cm, 0.08 m³ over-dug, 12.1 t moved, score 87 |
+| Frame rate at 1920 x 1080 in `-game` mode over that job, in 5-second averages | 91 fps typical, 65 fps lowest |
+| Simulated keys: drive, turn, restart | Work |
+| Simulated keys: drive with the bucket buried, at a dug edge, and into the truck's lane | Stopped each time, and could back away from the edge |
+
+Limits:
+
+- The scripted job was run once with this layout.
+- No person has driven it yet, and the gamepad is untested.
+
 ## Still to test
 
 - c. Heightfield and hand-off, with exact volume accounting

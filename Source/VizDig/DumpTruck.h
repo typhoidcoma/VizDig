@@ -16,7 +16,9 @@ enum class ETruckStage : uint8
 	Tipping,
 	/** Creeping forward with the bed up, so the load can run out from under the tail. */
 	Clearing,
-	Returning
+	Returning,
+	/** Pulling up beside a machine that has moved. */
+	Spotting
 };
 
 /**
@@ -35,6 +37,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Truck", meta = (ClampMin = "0", Units = "cm"))
 	double TripLength = 900.0;
 
+	/** How far forward of its start the truck may go to stay beside the machine. */
+	UPROPERTY(EditAnywhere, Category = "Truck", meta = (ClampMin = "0", Units = "cm"))
+	double FollowLength = 300.0;
+
 	UPROPERTY(EditAnywhere, Category = "Truck", meta = (ClampMin = "10", ForceUnits = "cm/s"))
 	double DriveSpeed = 250.0;
 
@@ -45,6 +51,9 @@ public:
 	/** Reverses, tips the load out, and comes back. Does nothing if already under way. */
 	void StartTrip();
 	bool IsParked() const { return Stage == ETruckStage::Parked; }
+	bool IsSpotting() const { return Stage == ETruckStage::Spotting; }
+	/** Whether a point on the ground is where the truck drives. */
+	bool IsInLane(const FVector& WorldPoint) const;
 
 	/** Soil in the bed, up to its rim. */
 	double GetLoadKg() const;
@@ -74,9 +83,19 @@ private:
 	FTransform BedFrame() const;
 	void ApplyPose();
 	void CountPasses(double Dt);
+	/** Where to stop to be beside the machine, as a distance reversed from the start. */
+	double FindSpot() const;
+	/** The machine has settled somewhere new, and its bucket is out of the way. */
+	bool ShouldMoveUp(double Dt);
 
 	TWeakObjectPtr<ASoilPit> Pit;
 	FTransform Home;
+	TWeakObjectPtr<class AExcavator> Machine;
+	FVector MachineHome = FVector::ZeroVector;
+	/** Where the truck is parked or returning to, as a distance reversed from the start. */
+	double Spot = 0.0;
+	/** How long the machine has stood still, in seconds. */
+	double StillTime = 0.0;
 	ETruckStage Stage = ETruckStage::Parked;
 	double StageTime = 0.0;
 	/** Distance reversed from the start, in centimeters. */

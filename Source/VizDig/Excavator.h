@@ -11,6 +11,9 @@ struct FExcavatorLevers
 	double StickOut = 0.0;
 	double BoomUp = 0.0;
 	double BucketCurl = 0.0;
+	/** Tracks. */
+	double Drive = 0.0;
+	double TurnRight = 0.0;
 };
 
 UENUM()
@@ -66,6 +69,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (Units = "deg/s"))
 	double SwingSpeed = 50.0;
 
+	/** Track speed at full lever. */
+	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (ClampMin = "1", ForceUnits = "cm/s"))
+	double DriveSpeed = 110.0;
+
+	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (ClampMin = "1", Units = "deg/s"))
+	double TurnSpeed = 20.0;
+
 	/** Height of the lowest point of the bucket and stick above the tracks, in centimeters, for the given cylinder lengths. */
 	static double LowestPoint(double Boom, double Stick, double Bucket);
 
@@ -106,6 +116,17 @@ public:
 	const class ADumpTruck* GetTruck() const { return Truck.Get(); }
 	/** True while the ground, the pit or the edge of the work area is holding the arm back. */
 	bool IsAtLimit() const { return LimitTime > 0.0; }
+	/** The last limit reached was the tracks', not the arm's. */
+	bool IsTrackLimit() const { return bTrackLimit; }
+	/** The operator is trying to drive with the bucket still in the ground. */
+	bool IsAnchored() const { return bAnchored; }
+	/** The tracks are moving or being asked to. */
+	bool IsDriving() const { return DriveAxis.Speed != 0.0 || TurnAxis.Speed != 0.0 || LastLevers.Drive != 0.0 || LastLevers.TurnRight != 0.0; }
+	/**
+	 * How much of the tracks would stand where they can't: over a dug edge, on a tall pile, in the truck's lane or off the site.
+	 * Counted in 20 cm squares. Ground is the scanned pit, in the space of GroundFrame.
+	 */
+	static int32 CountBlockedTrack(const FTransform& Machine, const struct FSoilHeightfield& Ground, const FTransform& GroundFrame, const class ADumpTruck* Truck);
 	/** What the operator or the script asked for this frame. */
 	const FExcavatorLevers& GetLevers() const { return LastLevers; }
 	/** Part of the bucket is below ground level. */
@@ -135,7 +156,10 @@ private:
 	USceneComponent* FindPart(const TCHAR* PartName) const;
 	void LoadStart();
 	/** How far the bucket or stick would be past the ground, the pit or the work area, in centimeters. */
-	double Overrun() const;
+	double Overrun() const { return Overrun(GetActorTransform()); }
+	/** The same, if the machine stood somewhere else. */
+	double Overrun(const FTransform& Machine) const;
+	void DriveTracks(double Dt, const FExcavatorLevers& Levers);
 	/** The bucket's frame as the soil sees it, in world space. */
 	FTransform BucketFrame() const;
 	void UpdateLoads(double Dt);
@@ -154,6 +178,12 @@ private:
 	FMachineAxis StickAxis;
 	FMachineAxis BucketAxis;
 	FMachineAxis SwingAxis;
+	FMachineAxis DriveAxis;
+	FMachineAxis TurnAxis;
+	/** Where the machine starts. */
+	FTransform Home;
+	bool bAnchored = false;
+	bool bTrackLimit = false;
 	FExcavatorLevers LastLevers;
 	bool bAssist = false;
 	bool bAssisting = false;

@@ -1,6 +1,7 @@
 #include "DumpTruck.h"
 
 #include "EngineUtils.h"
+#include "Excavator.h"
 #include "SoilPit.h"
 
 namespace
@@ -103,13 +104,19 @@ void ADumpTruck::BeginPlay()
 		Pit = Found;
 		break;
 	}
+	for (AExcavator* Found : TActorRange<AExcavator>(GetWorld()))
+	{
+		Machine = Found;
+		MachineHome = Found->GetActorLocation();
+		break;
+	}
 	Reset();
 }
 
 void ADumpTruck::Reset()
 {
 	Stage = ETruckStage::Parked;
-	StageTime = Travel = Tip = CountedKg = LastKg = SteadyTime = HauledKg = TripKg = 0.0;
+	StageTime = Travel = Spot = StillTime = Tip = CountedKg = LastKg = SteadyTime = HauledKg = TripKg = 0.0;
 	Passes = 0;
 	DriveAxis = TipAxis = FMachineAxis();
 	ApplyPose();
@@ -118,6 +125,31 @@ void ADumpTruck::Reset()
 		Pit->Soil->ClearContainer();
 		Pit->Soil->SetContainer(BedShape(), BedFrame());
 	}
+}
+
+double ADumpTruck::FindSpot() const
+{
+	const FVector Moved = Machine.IsValid() ? Machine->GetActorLocation() - MachineHome : FVector::ZeroVector;
+	// The truck reverses toward its own -Y.
+	return FMath::Clamp(-(Moved | Home.GetUnitAxis(EAxis::Y)), -FollowLength, FMath::Max(0.0, TripLength - 300.0));
+}
+
+bool ADumpTruck::ShouldMoveUp(double Dt)
+{
+	if (!Machine.IsValid())
+	{
+		return false;
+	}
+	StillTime = Machine->IsDriving() ? 0.0 : StillTime + Dt;
+	const double Across = GetActorTransform().InverseTransformPosition(Machine->GetBucketLocation()).X;
+	return StillTime > 0.7 && FMath::Abs(FindSpot() - Travel) > 25.0 && FMath::Abs(Across) > 330.0;
+}
+
+bool ADumpTruck::IsInLane(const FVector& WorldPoint) const
+{
+	const FVector P = Home.InverseTransformPosition(WorldPoint);
+	const FVector2D Along(-TripLength - 483.0 * ModelScale, FollowLength + 660.0 * ModelScale);
+	return FMath::Abs(P.X) < 168.0 * ModelScale + 15.0 && P.Y > Along.X && P.Y < Along.Y;
 }
 
 void ADumpTruck::StartTrip()
@@ -138,7 +170,14 @@ void ADumpTruck::Tick(float DeltaSeconds)
 	if (Stage == ETruckStage::Parked)
 	{
 		CountPasses(Dt);
-		return;
+		if (!ShouldMoveUp(Dt))
+		{
+			return;
+		}
+		Stage = ETruckStage::Spotting;
+		StageTime = 0.0;
+		TripKg = GetLoadKg();
+		Spot = FindSpot();
 	}
 	StageTime += Dt;
 	const auto Next = [&](ETruckStage To)
@@ -150,11 +189,11 @@ void ADumpTruck::Tick(float DeltaSeconds)
 	const auto Drive = [&](double Lever, double Min, double Max) { Travel = DriveAxis.Step(Travel, Lever, DriveSpeed, 80.0, 80.0, Min, Max, Dt); };
 	const auto TipBed = [&](double Lever) { Tip = TipAxis.Step(Tip, Lever, 10.0, 8.0, 8.0, 0.0, MaxTip, Dt); };
 	// Room to creep forward out of the pile.
-	const double ClearTo = FMath::Max(0.0, TripLength - 200.0);
+	const double ClearTo = FMath::Max(Spot, TripLength - 200.0);
 	switch (Stage)
 	{
 	case ETruckStage::Backing:
-		Drive(1.0, 0.0, TripLength);
+		Drive(1.0, Spot, TripLength);
 		if (Travel > TripLength - 1.0)
 		{
 			DriveAxis.Speed = 0.0;
@@ -173,16 +212,18 @@ void ADumpTruck::Tick(float DeltaSeconds)
 		Drive(-0.2, ClearTo, TripLength);
 		if (Travel < ClearTo + 1.0)
 		{
+			Spot = FindSpot();
 			Next(ETruckStage::Returning);
 		}
 		break;
 	case ETruckStage::Returning:
 		TipBed(-1.0);
 		// Keep to a crawl until the bed is most of the way down.
-		Drive(Tip > 25.0 ? -0.2 : -1.0, 0.0, TripLength);
-		if (Travel < 0.5 && Tip < 0.05)
+		Drive(Tip > 25.0 ? -0.2 : -1.0, Spot, TripLength);
+		if (Travel < Spot + 0.5 && Tip < 0.05)
 		{
-			Travel = Tip = 0.0;
+			Travel = Spot;
+			Tip = 0.0;
 			DriveAxis = TipAxis = FMachineAxis();
 			Passes = 0;
 			CountedKg = GetLoadKg();
@@ -191,6 +232,18 @@ void ADumpTruck::Tick(float DeltaSeconds)
 			Next(ETruckStage::Parked);
 		}
 		break;
+	case ETruckStage::Spotting:
+	{
+		const double Way = FMath::Sign(Spot - Travel);
+		Drive(Way, FMath::Min(Travel, Spot), FMath::Max(Travel, Spot));
+		if (FMath::Abs(Travel - Spot) < 0.5)
+		{
+			Travel = Spot;
+			DriveAxis = FMachineAxis();
+			Next(ETruckStage::Parked);
+		}
+		break;
+	}
 	default:
 		break;
 	}

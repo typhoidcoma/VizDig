@@ -1,6 +1,7 @@
 #include "DumpTruck.h"
 #include "Excavator.h"
 #include "SoilBucket.h"
+#include "SoilSimulation.h"
 
 #include "Misc/AutomationTest.h"
 
@@ -190,6 +191,39 @@ bool FVizDigAxisTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Never jolts at the end"), Hardest <= Decel * 1.5);
 		AddInfo(FString::Printf(TEXT("MACHINE stop dt=%.4f end=%.3f speed=%.4f hardest=%.1f"), Dt, Position, Axis.Speed, Hardest));
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigTracksTest, "VizDig.Machine.TracksStayOffHoles", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigTracksTest::RunTest(const FString& Parameters)
+{
+	// A 9 x 7 m pit starting 2 m in front of the machine.
+	FSoilHeightfield Ground;
+	Ground.Size = FIntPoint(90, 70);
+	Ground.CellSizeM = 0.1;
+	Ground.OriginM = FVector2D(2.0, -3.5);
+	Ground.HeightsM.Init(0.f, 90 * 70);
+	const auto Count = [&](double X, double Yaw = 0.0) { return AExcavator::CountBlockedTrack(FTransform(FRotator(0, Yaw, 0), FVector(X, 0, 0)), Ground, FTransform::Identity, nullptr); };
+	TestEqual(TEXT("Ground that hasn't been dug holds the machine"), Count(300.0), 0);
+	const auto Fill = [&](int32 FromX, float Height)
+	{
+		for (int32 Y = 0; Y < 70; ++Y)
+		{
+			for (int32 X = FromX; X < 90; ++X) { Ground.HeightsM[Y * 90 + X] = Height; }
+		}
+	};
+	// Dug 30 cm deep from 6 m out. The tracks reach 2.65 m in front of the swing center.
+	Fill(40, -0.3f);
+	TestEqual(TEXT("Clear short of the edge"), Count(330.0), 0);
+	TestTrue(TEXT("Blocked over the edge"), Count(360.0) > 0);
+	TestTrue(TEXT("Worse further in, so backing out is always allowed"), Count(420.0) > Count(360.0));
+	TestTrue(TEXT("Turning can't put a track over the edge either"), Count(330.0, 180.0) > 0);
+	Fill(40, 0.2f);
+	TestEqual(TEXT("Drives over loose dirt"), Count(420.0), 0);
+	Fill(40, 0.6f);
+	TestTrue(TEXT("Not over a tall pile"), Count(420.0) > 0);
+	TestTrue(TEXT("Stays on the site"), Count(-500.0) > 0);
 	return true;
 }
 
