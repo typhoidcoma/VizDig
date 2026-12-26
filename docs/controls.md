@@ -1,26 +1,31 @@
 # Controls
 
-The levers follow the ISO layout, as in most excavator cabs. The help line on screen shows whichever set you used last.
+The levers follow the ISO layout, as in most excavator cabs. The same list is in the game: press Menu on the controller or Esc on the keyboard to pause.
 
-| Action | Xbox controller | Keyboard |
+| Action | Xbox controller | Keyboard and mouse |
 |---|---|---|
-| Swing | Left stick, left and right | A, D |
+| Swing left, right | Left stick, left and right | A, D |
 | Stick out, in | Left stick, forward and back | W, S |
 | Boom down, up | Right stick, forward and back | Down, Up |
 | Bucket curl, dump | Right stick, left and right | Left, Right |
-| Drive | Hold LB. Each stick is one track, forward and back | Hold Space, then WASD |
+| Left track forward, back | LT, LB | Hold Space, then W, S to drive |
+| Right track forward, back | RT, RB | Hold Space, then A, D to turn |
 | Send the truck | A | T |
 | Grade assist | B | F |
-| Grade overlay | X | G |
-| Cab lidar, or the cut and fill map | Click the left stick | L |
+| Grade colors on the ground | X | G |
+| Cut and fill map, or the cab lidar | View | L |
 | Next view | Y | 1, 2, 3 |
 | Look around | D-pad | Mouse |
-| Zoom | LT, RT | Mouse wheel |
-| Finish and score | Hold View for 1 s | J |
-| Restart | Hold Menu for 1 s | R |
-| Watch the script, or take over | Hold RB for 1 s | P |
-| Gentler levers | Move the stick less | Hold Shift |
+| Zoom | Click the right stick | Mouse wheel |
+| Gentler levers | Push the stick less | Hold Shift |
+| Pause | Menu | Esc |
+
+The pause menu also has restart, finish and score, the level of the next pit, watching the script dig, and quit. On the job report, A or Enter digs again, and left and right change the level.
+
+Both triggers drive straight ahead. One trigger alone turns the machine, and a trigger with the opposite bumper turns it on the spot. The arm keeps working while you drive.
 
 You can drive with the bucket in the ground, to push or drag dirt. Push too much and the tracks spin.
 
 Sticks do nothing in the first 15% of their travel. After that the speed builds slowly, for fine work near the center.
+
+In the Unreal editor, Esc ends play instead. Use the Menu button there, or the console command `VizDig.Pause`.

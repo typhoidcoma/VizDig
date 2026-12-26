@@ -119,6 +119,7 @@ class VIZDIG_API AExcavatorHUD : public AHUD
 
 public:
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 
 private:
 	UPROPERTY(Transient)

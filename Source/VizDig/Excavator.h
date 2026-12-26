@@ -28,7 +28,8 @@ enum class EOperatorCommand : uint8
 	Truck,
 	Assist,
 	Lidar,
-	NextView
+	NextView,
+	Pause
 };
 
 UENUM()
@@ -131,8 +132,10 @@ public:
 	/** Where the machine's weight sits. Machine space. Doesn't count soil in the bucket. */
 	static void PlaceWeights(double Boom, double Stick, double Bucket, double SwingDegrees, FMachineWeight (&Out)[6]);
 
-	/** The operator asked for this just now, by key or by gamepad. Commands that throw work away need a button held for a second. */
+	/** The operator pressed this just now, by key or by gamepad. Finish and WatchScript have no button: they are in the pause menu. */
 	static bool IsAsked(const class APlayerController& Player, EOperatorCommand Command);
+	/** Starts over, finishes, or swaps between the script and the operator. */
+	void Do(EOperatorCommand Command);
 	/** The operator last used a gamepad, not the keyboard. */
 	bool IsOnGamepad() const { return bOnGamepad; }
 
@@ -294,6 +297,8 @@ private:
 	EExcavatorView View = EExcavatorView::Machine;
 	FRotator Orbit = FRotator::ZeroRotator;
 	double OrbitDistance = 0.0;
+	/** Where the zoom is heading. */
+	double ZoomTo = 0.0;
 	void SetView(EExcavatorView NewView);
 	/** Where the camera is and how fast it moves, held to its mount by a spring. World space. */
 	FVector SpringAt = FVector::ZeroVector;

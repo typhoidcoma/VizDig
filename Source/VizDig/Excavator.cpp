@@ -1009,32 +1009,66 @@ void AExcavator::PoseCylinder(const FHydraulicLinkage& Linkage, double Angle, US
 bool AExcavator::IsAsked(const APlayerController& Player, EOperatorCommand Command)
 {
 	const auto Pressed = [&](const FKey& Key, const FKey& Button) { return Player.WasInputKeyJustPressed(Key) || Player.WasInputKeyJustPressed(Button); };
-	const auto Held = [&](const FKey& Key, const FKey& Button)
-	{
-		constexpr float HoldSeconds = 1.f;
-		const float Down = Player.IsInputKeyDown(Button) ? Player.GetInputKeyTimeDown(Button) : 0.f;
-		return Player.WasInputKeyJustPressed(Key) || (Down >= HoldSeconds && Down - Player.GetWorld()->DeltaRealTimeSeconds < HoldSeconds);
-	};
 	if (ULoadingScreen::IsUp(Player.GetWorld()))
 	{
 		return false;
 	}
 	switch (Command)
 	{
-	case EOperatorCommand::Restart: return Held(EKeys::R, EKeys::Gamepad_Special_Right);
-	case EOperatorCommand::WatchScript: return Held(EKeys::P, EKeys::Gamepad_RightShoulder);
-	case EOperatorCommand::Finish: return Held(EKeys::J, EKeys::Gamepad_Special_Left);
+	// Only on the report, where the truck has nothing left to do.
+	case EOperatorCommand::Restart: return Pressed(EKeys::Enter, EKeys::Gamepad_FaceButton_Bottom);
 	case EOperatorCommand::Overlay: return Pressed(EKeys::G, EKeys::Gamepad_FaceButton_Left);
 	case EOperatorCommand::Truck: return Pressed(EKeys::T, EKeys::Gamepad_FaceButton_Bottom);
 	case EOperatorCommand::Assist: return Pressed(EKeys::F, EKeys::Gamepad_FaceButton_Right);
-	case EOperatorCommand::Lidar: return Pressed(EKeys::L, EKeys::Gamepad_LeftThumbstick);
-	default: return Player.WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top);
+	case EOperatorCommand::Lidar: return Pressed(EKeys::L, EKeys::Gamepad_Special_Left);
+	case EOperatorCommand::NextView: return Player.WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top);
+	case EOperatorCommand::Pause: return Pressed(EKeys::Escape, EKeys::Gamepad_Special_Right);
+	default: return false;
+	}
+}
+
+void AExcavator::Do(EOperatorCommand Command)
+{
+	if (Command == EOperatorCommand::Finish && Job.IsValid())
+	{
+		Job->Finish();
+	}
+	if (Command == EOperatorCommand::WatchScript)
+	{
+		// Watch the script do the job, or take the levers back.
+		CVarMachineDemo->Set(IsScripted() ? 0 : 3, ECVF_SetByConsole);
+	}
+	if (Command != EOperatorCommand::WatchScript && Command != EOperatorCommand::Restart)
+	{
+		return;
+	}
+	// The script only shows the digging, so it starts in place.
+	GoToStart(IsScripted());
+	if (USiteEffects* Effects = USiteEffects::Get(GetWorld()))
+	{
+		Effects->ClearMarks();
+	}
+	DemoTime = 0.0;
+	DemoLoads = 0;
+	GradeScript->Reset();
+	if (Pit.IsValid())
+	{
+		Pit->Soil->ResetSoil();
+	}
+	if (Truck.IsValid())
+	{
+		Truck->Reset();
+	}
+	if (Job.IsValid())
+	{
+		Job->Restart();
 	}
 }
 
 FExcavatorLevers AExcavator::ReadLevers(const APlayerController& Player) const
 {
-	if (ULoadingScreen::IsUp(GetWorld()))
+	// The report uses some of the same keys.
+	if (ULoadingScreen::IsUp(GetWorld()) || (Job.IsValid() && Job->GetStage() == EJobStage::Done))
 	{
 		return FExcavatorLevers();
 	}
@@ -1043,6 +1077,7 @@ FExcavatorLevers AExcavator::ReadLevers(const APlayerController& Player) const
 	const auto Keys = [&](const FKey& Plus, const FKey& Minus) { return KeyLever * (double(Player.IsInputKeyDown(Plus)) - double(Player.IsInputKeyDown(Minus))); };
 	const auto Pad = [&](const FKey& Key)
 	{
+		// The only dead zone. It also keeps one lever still while the other on the same stick moves.
 		constexpr double DeadZone = 0.15;
 		const double V = Player.GetInputAnalogKeyState(Key);
 		// Squared, for fine control near the centre.
@@ -1051,20 +1086,18 @@ FExcavatorLevers AExcavator::ReadLevers(const APlayerController& Player) const
 	const auto Mix = [](double A, double B) { return FMath::Clamp(A + B, -1.0, 1.0); };
 	FExcavatorLevers Out;
 	// ISO layout. On a gamepad, pushing the right stick forward lowers the boom, as in a real cab.
+	// FSceneViewport flips this one axis, so forward arrives as negative.
 	const double Across = Mix(Keys(EKeys::D, EKeys::A), Pad(EKeys::Gamepad_LeftX));
 	const double Ahead = Mix(Keys(EKeys::W, EKeys::S), Pad(EKeys::Gamepad_LeftY));
-	if (Player.IsInputKeyDown(EKeys::Gamepad_LeftShoulder))
-	{
-		// Both hands on the travel levers, one for each track.
-		const double Left = Pad(EKeys::Gamepad_LeftY), Right = Pad(EKeys::Gamepad_RightY);
-		Out.Drive = 0.5 * (Left + Right);
-		Out.TurnRight = 0.5 * (Left - Right);
-		return Out;
-	}
 	const bool bTracks = Player.IsInputKeyDown(EKeys::SpaceBar);
 	(bTracks ? Out.TurnRight : Out.SwingRight) = Across;
 	(bTracks ? Out.Drive : Out.StickOut) = Ahead;
-	Out.BoomUp = Mix(Keys(EKeys::Up, EKeys::Down), -Pad(EKeys::Gamepad_RightY));
+	// Each hand has one track, like the pedals in a cab: the trigger rolls it forward and the bumper above it back. A bumper is all or nothing, so it goes easier.
+	const auto Track = [&](const FKey& Forward, const FKey& Back) { return FMath::Clamp(Pad(Forward) - (Player.IsInputKeyDown(Back) ? 0.7 : 0.0), -1.0, 1.0); };
+	const double Left = Track(EKeys::Gamepad_LeftTriggerAxis, EKeys::Gamepad_LeftShoulder), Right = Track(EKeys::Gamepad_RightTriggerAxis, EKeys::Gamepad_RightShoulder);
+	Out.Drive = Mix(Out.Drive, 0.5 * (Left + Right));
+	Out.TurnRight = Mix(Out.TurnRight, 0.5 * (Left - Right));
+	Out.BoomUp = Mix(Keys(EKeys::Up, EKeys::Down), Pad(EKeys::Gamepad_RightY));
 	Out.BucketCurl = Mix(Keys(EKeys::Left, EKeys::Right), -Pad(EKeys::Gamepad_RightX));
 	return Out;
 }
@@ -1082,33 +1115,14 @@ void AExcavator::Tick(float DeltaSeconds)
 	FExcavatorLevers Levers;
 	if (const APlayerController* Player = Cast<APlayerController>(GetController()))
 	{
-		const bool bSwap = IsAsked(*Player, EOperatorCommand::WatchScript);
-		if (bSwap)
+		if (Job.IsValid() && Job->GetStage() == EJobStage::Done)
 		{
-			// Watch the script do the job, or take the levers back.
-			CVarMachineDemo->Set(IsScripted() ? 0 : 3, ECVF_SetByConsole);
-		}
-		if (bSwap || IsAsked(*Player, EOperatorCommand::Restart))
-		{
-			// The script only shows the digging, so it starts in place.
-			GoToStart(IsScripted());
-			if (USiteEffects* Effects = USiteEffects::Get(GetWorld()))
+			if (IsAsked(*Player, EOperatorCommand::Restart))
 			{
-				Effects->ClearMarks();
-			}
-			DemoTime = 0.0;
-			DemoLoads = 0;
-			GradeScript->Reset();
-			if (Pit.IsValid())
-			{
-				Pit->Soil->ResetSoil();
-			}
-			if (Truck.IsValid())
-			{
-				Truck->Reset();
+				Do(EOperatorCommand::Restart);
 			}
 		}
-		if (Truck.IsValid() && IsAsked(*Player, EOperatorCommand::Truck))
+		else if (Truck.IsValid() && IsAsked(*Player, EOperatorCommand::Truck))
 		{
 			Truck->StartTrip();
 		}
@@ -1119,11 +1133,11 @@ void AExcavator::Tick(float DeltaSeconds)
 		{
 			bOnGamepad &= !Player->IsInputKeyDown(Key);
 		}
-		for (const FKey& Key : { EKeys::Gamepad_LeftX, EKeys::Gamepad_LeftY, EKeys::Gamepad_RightX, EKeys::Gamepad_RightY })
+		for (const FKey& Key : { EKeys::Gamepad_LeftX, EKeys::Gamepad_LeftY, EKeys::Gamepad_RightX, EKeys::Gamepad_RightY, EKeys::Gamepad_LeftTriggerAxis, EKeys::Gamepad_RightTriggerAxis })
 		{
 			bOnGamepad |= FMath::Abs(Player->GetInputAnalogKeyState(Key)) > 0.3;
 		}
-		for (const FKey& Key : { EKeys::Gamepad_FaceButton_Bottom, EKeys::Gamepad_FaceButton_Top, EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_Special_Right, EKeys::Gamepad_Special_Left })
+		for (const FKey& Key : { EKeys::Gamepad_FaceButton_Bottom, EKeys::Gamepad_FaceButton_Right, EKeys::Gamepad_FaceButton_Left, EKeys::Gamepad_FaceButton_Top, EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_RightShoulder, EKeys::Gamepad_Special_Left, EKeys::Gamepad_Special_Right })
 		{
 			bOnGamepad |= Player->IsInputKeyDown(Key);
 		}
@@ -1305,13 +1319,19 @@ void AExcavator::PossessedBy(AController* NewController)
 	}
 }
 
+/** How far back the camera sits from what it looks at. */
+static double UsualDistance(EExcavatorView View)
+{
+	return View == EExcavatorView::Machine ? 1700.0 : 650.0;
+}
+
 void AExcavator::SetView(EExcavatorView NewView)
 {
 	View = NewView;
 	bSpringSet = false;
 	// Bucket and operator angles are relative to the house, so those views swing with it.
 	Orbit = View == EExcavatorView::Machine ? FRotator(-20, -95, 0) : View == EExcavatorView::Bucket ? FRotator(-12, -100, 0) : FRotator(-12, 0, 0);
-	OrbitDistance = View == EExcavatorView::Machine ? 1700.0 : 650.0;
+	OrbitDistance = ZoomTo = UsualDistance(View);
 }
 
 void AExcavator::ReadView(const APlayerController& Player, double Dt)
@@ -1323,15 +1343,20 @@ void AExcavator::ReadView(const APlayerController& Player, double Dt)
 
 	float X = 0.f, Y = 0.f;
 	Player.GetInputMouseDelta(X, Y);
-	// The sticks are the machine's levers, so the D-pad looks around and the triggers zoom.
-	constexpr double LookSpeed = 70.0;
+	// The sticks are the machine's levers, so the D-pad looks around. On the report it changes the level.
+	const double LookSpeed = Job.IsValid() && Job->GetStage() == EJobStage::Done ? 0.0 : 70.0;
 	const auto Pad = [&](const FKey& Plus, const FKey& Minus) { return LookSpeed * Dt * (double(Player.IsInputKeyDown(Plus)) - double(Player.IsInputKeyDown(Minus))); };
 	Orbit.Yaw += X * 2.5 + Pad(EKeys::Gamepad_DPad_Right, EKeys::Gamepad_DPad_Left);
 	Orbit.Pitch = FMath::Clamp(Orbit.Pitch + Y * 2.5 + Pad(EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Down), -80.0, View == EExcavatorView::Operator ? 45.0 : 5.0);
-	if (Player.WasInputKeyJustPressed(EKeys::MouseScrollUp)) { OrbitDistance = FMath::Max(250.0, OrbitDistance * 0.9); }
-	if (Player.WasInputKeyJustPressed(EKeys::MouseScrollDown)) { OrbitDistance = FMath::Min(4000.0, OrbitDistance / 0.9); }
-	const double Zoom = Player.GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis) - Player.GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis);
-	if (FMath::Abs(Zoom) > 0.1) { OrbitDistance = FMath::Clamp(OrbitDistance * FMath::Exp(-1.2 * Zoom * Dt), 250.0, 4000.0); }
+	if (Player.WasInputKeyJustPressed(EKeys::MouseScrollUp)) { ZoomTo = FMath::Max(250.0, ZoomTo * 0.9); }
+	if (Player.WasInputKeyJustPressed(EKeys::MouseScrollDown)) { ZoomTo = FMath::Min(4000.0, ZoomTo / 0.9); }
+	if (Player.WasInputKeyJustPressed(EKeys::Gamepad_RightThumbstick))
+	{
+		// Usual, far, near, and round again.
+		const double Usual = UsualDistance(View), Share = ZoomTo / Usual;
+		ZoomTo = Usual * (Share > 1.25 ? 0.6 : Share > 0.8 ? 1.6 : 1.0);
+	}
+	OrbitDistance = FMath::FInterpTo(OrbitDistance, ZoomTo, Dt, 8.0);
 }
 
 FVector AExcavator::Spring(const FVector& Mount, double Dt, double Hertz, double Damping, double MaxCm)

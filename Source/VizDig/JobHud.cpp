@@ -13,6 +13,7 @@
 #include "HudPainter.h"
 #include "LoadingScreen.h"
 #include "Misc/Paths.h"
+#include "PauseMenu.h"
 #include "SoilPit.h"
 #include "TextureResource.h"
 #include "UObject/ConstructorHelpers.h"
@@ -246,7 +247,8 @@ void UJobHud::UpdateMap()
 int32 UJobHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect, FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool bParentEnabled) const
 {
 	Layer = Super::NativePaint(Args, Geometry, CullingRect, Out, Layer, Style, bParentEnabled);
-	if (!Machine.IsValid())
+	// The pause menu has the screen to itself.
+	if (!Machine.IsValid() || GetWorld()->IsPaused())
 	{
 		return Layer;
 	}
@@ -619,7 +621,7 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 		const bool bScript = Job->WasScripted();
 		switch (Job->GetTimer().GetPhase())
 		{
-		case ECyclePhase::Dig: Status = !bScript && Job->HasReachedGoal() ? Machine->IsOnGamepad() ? TEXT("Grade reached. Hold View to finish, or keep improving") : TEXT("Grade reached. J to finish, or keep improving") : TEXT("Digging to grade"); break;
+		case ECyclePhase::Dig: Status = !bScript && Job->HasReachedGoal() ? Machine->IsOnGamepad() ? TEXT("Grade reached. Press Menu to finish, or keep improving") : TEXT("Grade reached. Press Esc to finish, or keep improving") : TEXT("Digging to grade"); break;
 		case ECyclePhase::Swing: Status = TEXT("Loaded, swinging to the truck"); break;
 		case ECyclePhase::Dump: Status = TEXT("Dumping into the truck"); break;
 		case ECyclePhase::Return: Status = TEXT("Returning to the pit"); break;
@@ -642,21 +644,20 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 		P.Text(Status, A + FVector2f(38, 10), Font, Bone);
 	}
 	const float Y = P.Height - Margin - 20.f;
-	const FString Keys = Machine->IsOnGamepad()
-		? TEXT("L stick: stick, swing    R stick: boom, bucket    LB + sticks: tracks    A truck    B grade assist    X overlay    L3 lidar    Y view    D-pad look    LT/RT zoom    Hold: View finish, Menu restart, RB script")
-		: TEXT("W/S stick    A/D swing    Up/Down boom    Left/Right bucket    Space + WASD drive    Shift slow    F grade assist    T truck    G overlay    L lidar    J finish    R restart    P watch script    1 2 3 views    PgUp/PgDn next level ") + FString::FromInt(AExcavator::GetLevel());
 	const FSlateFontInfo Font = P.Words(12.f);
-	const float W = P.Measure(Keys, Font).X + 36.f;
-	P.Panel(FVector2f(Margin, Y - 7.f), FVector2f(W, 30));
-	P.Text(Keys, FVector2f(Margin + 18.f, Y - 1.f), Font, Bone);
+	// Only before the job starts. The controls themselves are in the pause menu.
+	if (Job.IsValid() && Job->GetStage() == EJobStage::Ready)
+	{
+		const FString Hint = Machine->IsOnGamepad() ? TEXT("Menu button: pause and controls") : TEXT("Esc: pause and controls");
+		P.Panel(FVector2f(Margin, Y - 7.f), FVector2f(P.Measure(Hint, Font).X + 36.f, 30));
+		P.Text(Hint, FVector2f(Margin + 18.f, Y - 1.f), Font, Bone);
+	}
 	if (Now.Fps > 0.0 && Job.IsValid())
 	{
 		const FString Speed = FString::Printf(TEXT("%.0f fps   %.1f ms GPU   %s grains awake"), Now.Fps, Now.GpuMs, *FText::AsNumber(Job->GetPit()->Soil->GetLoad().NumAwake).ToString());
 		const float SpeedWidth = P.Measure(Speed, Font).X + 28.f;
-		// Above the keys if there is no room beside them.
-		const float SpeedY = Margin + W + 12.f > P.Width - Margin - SpeedWidth ? Y - 40.f : Y;
-		P.Panel(FVector2f(P.Width - Margin - SpeedWidth, SpeedY - 7.f), FVector2f(SpeedWidth, 30));
-		P.Text(Speed, FVector2f(P.Width - Margin - 14.f, SpeedY - 1.f), Font, Steel, EAlign::Right);
+		P.Panel(FVector2f(P.Width - Margin - SpeedWidth, Y - 7.f), FVector2f(SpeedWidth, 30));
+		P.Text(Speed, FVector2f(P.Width - Margin - 14.f, Y - 1.f), Font, Steel, EAlign::Right);
 	}
 }
 
@@ -802,7 +803,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	P.Box(A + FVector2f(Edge, H - 58), FVector2f(W - 2.f * Edge, 1), Line);
 	const FString Saved = Job->GetReportPath().IsEmpty() ? FString(TEXT("The report could not be saved.")) : FString::Printf(TEXT("Saved as %s"), *FPaths::GetCleanFilename(Job->GetReportPath()));
 	P.Text(Saved, A + FVector2f(Edge, H - 41), P.Words(12.f), Steel);
-	P.Text(Machine->IsOnGamepad() ? FString::Printf(TEXT("D-pad left/right: next level %d     Hold Menu to dig again     Hold RB to watch the script"), AExcavator::GetLevel()) : FString::Printf(TEXT("PgUp/PgDn: next level %d     R to dig again     P to watch the script"), AExcavator::GetLevel()), A + FVector2f(W - Edge, H - 41), P.Words(13.f, true), Bone, EAlign::Right);
+	P.Text(Machine->IsOnGamepad() ? FString::Printf(TEXT("A to dig again     D-pad left/right: level %d     Menu for more"), AExcavator::GetLevel()) : FString::Printf(TEXT("Enter to dig again     Left/Right: level %d     Esc for more"), AExcavator::GetLevel()), A + FVector2f(W - Edge, H - 41), P.Words(13.f, true), Bone, EAlign::Right);
 	P.Layer -= 4;
 }
 
@@ -815,5 +816,14 @@ void AExcavatorHUD::BeginPlay()
 	{
 		Display = CreateWidget<UJobHud>(Player, Styled ? Styled : UJobHud::StaticClass());
 		Display->AddToViewport();
+	}
+}
+
+void AExcavatorHUD::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (APlayerController* Player = GetOwningPlayerController(); Player && AExcavator::IsAsked(*Player, EOperatorCommand::Pause))
+	{
+		UPauseMenu::Open(*Player);
 	}
 }

@@ -271,19 +271,15 @@ void AGradeJob::Tick(float DeltaSeconds)
 	}
 	if (const APlayerController* Player = Cast<APlayerController>(Machine->GetController()))
 	{
-		if (AExcavator::IsAsked(*Player, EOperatorCommand::Restart) || AExcavator::IsAsked(*Player, EOperatorCommand::WatchScript)) { Restart(); }
-		if (!ULoadingScreen::IsUp(GetWorld()))
+		if (Stage == EJobStage::Done && !ULoadingScreen::IsUp(GetWorld()))
 		{
-			// The D-pad turns the camera until the report is up.
-			const bool bPad = Stage == EJobStage::Done;
-			const int32 Harder = Player->WasInputKeyJustPressed(EKeys::PageUp) || (bPad && Player->WasInputKeyJustPressed(EKeys::Gamepad_DPad_Right));
-			const int32 Easier = Player->WasInputKeyJustPressed(EKeys::PageDown) || (bPad && Player->WasInputKeyJustPressed(EKeys::Gamepad_DPad_Left));
+			const int32 Harder = Player->WasInputKeyJustPressed(EKeys::Right) || Player->WasInputKeyJustPressed(EKeys::Gamepad_DPad_Right);
+			const int32 Easier = Player->WasInputKeyJustPressed(EKeys::Left) || Player->WasInputKeyJustPressed(EKeys::Gamepad_DPad_Left);
 			if (Harder != Easier)
 			{
 				AExcavator::SetLevel(AExcavator::GetLevel() + Harder - Easier);
 			}
 		}
-		if (AExcavator::IsAsked(*Player, EOperatorCommand::Finish)) { Finish(); }
 		if (AExcavator::IsAsked(*Player, EOperatorCommand::Overlay)) { SetOverlayShown(!bShowOverlay); }
 	}
 	if (Stage != EJobStage::Done && !ULoadingScreen::IsUp(GetWorld()))

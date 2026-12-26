@@ -59,7 +59,7 @@ You need Windows, Unreal Engine 5.9, Visual Studio 2022 and [Git LFS](https://gi
 2. Open `VizDig.uproject` and let it build.
 3. Open `Content/VizDig/Machine/L_MachinePreview` and press Play.
 
-An Xbox controller works best. The sticks follow the ISO lever pattern used in most cabs. [All controls](docs/controls.md).
+An Xbox controller works best. The sticks follow the ISO lever pattern used in most cabs, and the triggers drive the tracks. Esc or Menu pauses and shows every control. [All controls](docs/controls.md).
 
 ## More
 
