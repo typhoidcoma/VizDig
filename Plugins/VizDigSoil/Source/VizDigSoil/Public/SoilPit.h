@@ -144,6 +144,9 @@ public:
 	/** How far a point on the machine is past where it may go: into the ground or the pit's sides, or for the bucket, out of the soil's area. */
 	double Overrun(const FVector& WorldPoint, bool bOnBucket) const;
 
+	/** Height of the ground that can't be dug under a point: around the pit, or its floor. False where the pit's side is in the way. */
+	bool GetHardGround(const FVector& WorldPoint, double& OutWorldZ) const;
+
 	virtual void OnConstruction(const FTransform& Transform) override;
 
 private:

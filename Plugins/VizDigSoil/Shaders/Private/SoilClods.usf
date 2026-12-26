@@ -17,6 +17,8 @@ struct FSoilParticle
 uint ClodsPerParticle;
 float SpacingCm;
 float3 OriginCm;
+// Time the soil moved for since the last frame drawn.
+float MovedSeconds;
 StructuredBuffer<FSoilParticle> ParticlesIn;
 // The particles to draw, and how many.
 StructuredBuffer<uint> ShownList;
@@ -25,6 +27,8 @@ RWBuffer<uint> OutDrawArgs;
 RWBuffer<float> OutPositions;
 RWBuffer<uint> OutTangents;
 RWBuffer<uint> OutColors;
+// From each vertex to where it was last frame, in centimeters: two texture coordinates of two half floats. The material reads it.
+RWBuffer<uint> OutMotion;
 
 uint Hash(uint X)
 {
@@ -61,6 +65,9 @@ void BuildClod(FSoilParticle P, uint Slot, uint Seed)
 	const uint3 C = uint3(saturate(Tint) * 255.0);
 	const uint Color = C.b | (C.g << 8) | (C.r << 16) | 0xff000000u;
 
+	const float3 Back = -100.0 * MovedSeconds * P.Velocity;
+	const uint2 Motion = uint2(f32tof16(Back.x) | (f32tof16(Back.y) << 16), f32tof16(Back.z));
+
 	for (uint V = 0; V < 6; ++V)
 	{
 		float3 D = 0;
@@ -75,6 +82,8 @@ void BuildClod(FSoilParticle P, uint Slot, uint Seed)
 		OutTangents[Index * 2 + 0] = PackSigned(float4(T, 0));
 		OutTangents[Index * 2 + 1] = PackSigned(float4(D, 1));
 		OutColors[Index] = Color;
+		OutMotion[Index * 2 + 0] = Motion.x;
+		OutMotion[Index * 2 + 1] = Motion.y;
 	}
 }
 

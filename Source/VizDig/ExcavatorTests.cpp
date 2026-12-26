@@ -1,5 +1,6 @@
 #include "DumpTruck.h"
 #include "Excavator.h"
+#include "MachineBalance.h"
 #include "MachineSpec.h"
 #include "SoilBucket.h"
 #include "SoilSimulation.h"
@@ -204,6 +205,119 @@ bool FVizDigSpecTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Swings more slowly reaching out with a load"), Accel(Reach, 2500.0) < 0.75 * Accel(Tucked, 0.0));
 	AddInfo(FString::Printf(TEXT("MACHINE spec bucket_kN=%.0f stick_kN=%.0f all_levers=%.2f boom_up_s=%.2f curl_s=%.2f arm_weight_share=%.2f swing_accel_tucked=%.1f swing_accel_out_loaded=%.1f"),
 		Dig[2], Dig[1], Together, RaiseSeconds, CurlSeconds, Held, Accel(Tucked, 0.0), Accel(Reach, 2500.0)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigBalanceTest, "VizDig.Machine.TipsAndSlides", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigBalanceTest::RunTest(const FString& Parameters)
+{
+	constexpr double Dt = 1.0 / 60.0;
+	FVector Reach;
+	TestTrue(TEXT("Arm reaches 7.4 m at ground level"), AExcavator::SolveTeeth(740.0, 0.0, 8.0, Reach));
+	const auto Weights = [&](double Swing)
+	{
+		TStaticArray<FMachineWeight, 6> Out;
+		FMachineWeight W[6];
+		AExcavator::PlaceWeights(Reach.X, Reach.Y, Reach.Z, Swing, W);
+		for (int32 I = 0; I < 6; ++I) { Out[I] = W[I]; }
+		return Out;
+	};
+	const auto Run = [&](FMachineBalance& Body, double Swing, const FSoilPush& Soil, double Seconds)
+	{
+		for (double T = 0.0; T < Seconds && Body.GetTilt() < 0.2; T += Dt) { Body.Step(Dt, Weights(Swing), Soil, {}); }
+	};
+	double Mass = 0.0;
+	for (const FMachineWeight& W : Weights(0.0)) { Mass += W.Kg; }
+	TestNearlyEqual(TEXT("Weighs what the sheet says"), Mass, MachineSpec::OperatingKg, 1.0);
+
+	// Standing still, it stays put.
+	FMachineBalance Rest;
+	Rest.Reset(FVector2D(2.8, 0.0), 0.3, Weights(0.0));
+	const FVector Before = Rest.GetLocation();
+	Run(Rest, 0.0, FSoilPush(), 10.0);
+	TestTrue(TEXT("Stays put at rest"), FVector::Dist(Before, Rest.GetLocation()) < 1.0e-4);
+	TestTrue(TEXT("Stands level"), Rest.GetTilt() < 0.002 && FMath::Abs(Rest.GetLocation().Z) < 0.01);
+
+	// Hang a weight until it tips. The sheet's lift ratings are 75% of that, for a machine without its bucket.
+	const auto TipKg = [&](double Swing, double Radius)
+	{
+		double Low = 0.0, High = 40000.0;
+		TStaticArray<FMachineWeight, 6> Bare = Weights(Swing);
+		Bare[5].Kg = 1.0;
+		while (High - Low > 50.0)
+		{
+			const double Kg = 0.5 * (Low + High);
+			FMachineBalance Body;
+			Body.Reset(FVector2D::ZeroVector, 0.0, Bare);
+			FSoilPush Load;
+			Load.At = FRotator(0.0, Swing, 0.0).RotateVector(FVector(Radius, 0.0, 0.5));
+			Load.PayloadKg = Kg;
+			Load.Force = FVector(0.0, 0.0, -9.81 * Kg);
+			// Slowly, so it isn't dropped on.
+			for (double T = 0.0; T < 6.0 && Body.GetTilt() < 0.1; T += Dt)
+			{
+				FSoilPush Now = Load;
+				const double Share = FMath::Min(1.0, T / 2.0);
+				Now.PayloadKg *= Share;
+				Now.Force *= Share;
+				Body.Step(Dt, Bare, Now, {});
+			}
+			(Body.GetTilt() < 0.1 ? Low : High) = Kg;
+		}
+		return Low;
+	};
+	const double Side6 = 0.75 * TipKg(90.0, 6.0), Side75 = 0.75 * TipKg(90.0, 7.5), Front75 = 0.75 * TipKg(0.0, 7.5);
+	AddInfo(FString::Printf(TEXT("MACHINE stop rated_kg side_6.0m=%.0f side_7.5m=%.0f front_7.5m=%.0f"), Side6, Side75, Front75));
+	TestNearlyEqual(TEXT("Rated lift over the side at 6 m, kg (sheet: 9150 to 9850)"), Side6, 9500.0, 950.0);
+	TestNearlyEqual(TEXT("Rated lift over the side at 7.5 m, kg (sheet: 6750 to 7850)"), Side75, 7000.0, 850.0);
+	TestNearlyEqual(TEXT("Rated lift over the front at 7.5 m, kg (sheet: 10750 to 10950)"), Front75, 10850.0, 1100.0);
+
+	// Drag it by the bucket.
+	const auto Drag = [&](double KN, double LiftKN)
+	{
+		FMachineBalance Body;
+		Body.Reset(FVector2D::ZeroVector, 0.0, Weights(0.0));
+		FSoilPush Soil;
+		Soil.At = FVector(7.0, 0.0, 0.0);
+		Soil.Force = FVector(KN, 0.0, LiftKN) * 1000.0;
+		// Pulling the stick in, so the bucket keeps pushing into the soil.
+		for (double T = 0.0; T < 1.0; T += Dt)
+		{
+			Soil.At.X -= 0.5 * Dt;
+			Body.Step(Dt, Weights(0.0), Soil, {});
+		}
+		return Body.GetLocation().X;
+	};
+	TestTrue(TEXT("The strongest stick pull doesn't drag it"), Drag(165.0, 0.0) < 0.02);
+	TestTrue(TEXT("More than its grip does"), Drag(300.0, 0.0) > 0.02);
+
+	// Press the bucket onto hard ground by lowering the boom.
+	FMachineBalance Jack;
+	Jack.Reset(FVector2D::ZeroVector, 0.0, Weights(0.0));
+	double Pressed = 0.0, HighestLift = 0.0, Bounce = 0.0;
+	for (double T = 0.0; T < 6.0; T += Dt)
+	{
+		const double Down = FMath::Clamp(0.25 * (T - 0.5), 0.0, 0.5);
+		FPressPoint Points[2];
+		for (int32 I = 0; I < 2; ++I)
+		{
+			Points[I].At = FVector(7.4, I ? 0.8 : -0.8, 0.02 - Down);
+			Points[I].GroundZ = 0.0;
+		}
+		FSoilPush None;
+		None.At = Points[0].At;
+		Jack.Step(Dt, Weights(0.0), None, Points);
+		HighestLift = FMath::Max(HighestLift, Jack.GetLift());
+		Pressed = Jack.GetPressForce().Z / 1000.0;
+		Bounce = T > 4.5 ? FMath::Max(Bounce, FMath::Abs(Jack.GetLift() - HighestLift)) : 0.0;
+	}
+	AddInfo(FString::Printf(TEXT("MACHINE stop jack lift_cm=%.1f tilt_deg=%.2f press_kN=%.0f bounce_cm=%.2f slid_cm=%.1f"), 100.0 * Jack.GetLift(), FMath::RadiansToDegrees(Jack.GetTilt()), Pressed, 100.0 * Bounce, 100.0 * Jack.GetLocation().X));
+	TestTrue(TEXT("Pressing down raises the front of the tracks"), Jack.GetLift() > 0.1 && Jack.GetLift() < 0.35);
+	// By moments about the rear rollers.
+	double Moment = 0.0;
+	for (const FMachineWeight& W : Weights(0.0)) { Moment += W.Kg * 9.81 * (W.At.X + 0.5 * MachineSpec::RollerLengthM); }
+	TestNearlyEqual(TEXT("It takes the force that balances its weight, kN"), Pressed, Moment / (7.4 + 0.5 * MachineSpec::RollerLengthM) / 1000.0, 8.0);
 	return true;
 }
 

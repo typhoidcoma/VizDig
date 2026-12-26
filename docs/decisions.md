@@ -2,6 +2,14 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-26: The machine stands on its tracks by weight and friction
+
+The excavator is one rigid body on four track contacts, so pushing too hard lifts or drags it. Its balance is checked against Caterpillar's lift ratings (see `machine.md`). It is our own small solver, not Unreal's physics, because the arm is driven by cylinder lengths and the soil's force arrives a few frames late.
+
+## 2026-12-26: No motion blur
+
+Off for the whole project. The dirt also tells the renderer how it moved, or anti-aliasing smears it into streaks. That costs about 0.4 ms a frame.
+
 ## 2026-12-25: Realism comes before easy play
 
 The machine and dirt follow published figures for a 36 t excavator and loam, even where that makes the game slower. Every number and its source is in [machine.md](machine.md).

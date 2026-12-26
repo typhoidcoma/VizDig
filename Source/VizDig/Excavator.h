@@ -2,6 +2,8 @@
 
 #include "GameFramework/Pawn.h"
 #include "HydraulicLinkage.h"
+#include "MachineBalance.h"
+#include "SoilSimulation.h"
 #include "Excavator.generated.h"
 
 /** What the operator asks for. Each value is -1 to 1. */
@@ -125,6 +127,9 @@ public:
 	/** What the swing has to turn, in kg m2. Grows as the arm reaches out and the bucket fills. */
 	static double SwingInertia(double Boom, double Stick, double Bucket, double PayloadKg);
 
+	/** Where the machine's weight sits. Machine space. Doesn't count soil in the bucket. */
+	static void PlaceWeights(double Boom, double Stick, double Bucket, double SwingDegrees, FMachineWeight (&Out)[6]);
+
 	/** The operator asked for this just now, by key or by gamepad. Commands that throw work away need a button held for a second. */
 	static bool IsAsked(const class APlayerController& Player, EOperatorCommand Command);
 	/** The operator last used a gamepad, not the keyboard. */
@@ -147,6 +152,9 @@ public:
 	bool IsTrackLimit() const { return bTrackLimit; }
 	/** The operator is trying to drive with the bucket still in the ground. */
 	bool IsAnchored() const { return bAnchored; }
+	/** The arm is pushing hard enough to lift the tracks off the ground, or to drag them over it. */
+	bool IsLifting() const { return LiftTime > 0.0; }
+	bool IsSliding() const { return SlideTime > 0.0; }
 	/** The tracks are moving or being asked to. */
 	bool IsDriving() const { return DriveAxis.Speed != 0.0 || TurnAxis.Speed != 0.0 || LastLevers.Drive != 0.0 || LastLevers.TurnRight != 0.0; }
 	/**
@@ -156,10 +164,10 @@ public:
 	static int32 CountBlockedTrack(const FTransform& Machine, const struct FSoilHeightfield& Ground, const FTransform& GroundFrame, const class ADumpTruck* Truck);
 	/** What the operator or the script asked for this frame. */
 	const FExcavatorLevers& GetLevers() const { return LastLevers; }
-	/** Part of the bucket is below ground level. */
-	bool IsBucketInGround() const { return LowestPoint(BoomLength, StickLength, BucketLength) < 0.0; }
+	/** Part of the bucket is below ground level. Leaning on hard ground doesn't count, though it sinks in a little. */
+	bool IsBucketInGround() const;
 	/** Lowest point of the bucket above the ground, in centimeters. Negative when it is in the ground. */
-	double GetBucketHeight() const { return LowestPoint(BoomLength, StickLength, BucketLength); }
+	double GetBucketHeight() const;
 	/** The solver's bucket walls are thicker than the steel you see, so it leaves the ground this much below the bucket. Measured. */
 	static constexpr double CutsBelowCm = 3.5;
 	/**
@@ -186,6 +194,11 @@ private:
 	double Overrun() const { return Overrun(GetActorTransform()); }
 	/** The same, if the machine stood somewhere else. */
 	double Overrun(const FTransform& Machine) const;
+	/** Lets the machine tip, rock and slide on its tracks. */
+	void Balance(double Dt);
+	void ResetBalance();
+	/** What the soil and hard ground do to the bucket. World directions, newtons and newton-meters about the bucket frame. */
+	void GetBucketLoad(FVector& OutForce, FVector& OutTorque) const;
 	void DriveTracks(double Dt, const FExcavatorLevers& Levers);
 	/** Turns the tracks, and leaves their marks and dust. Ahead is in centimeters and Right in degrees. */
 	void RollTracks(double Ahead, double Right);
@@ -219,6 +232,13 @@ private:
 	double SinceDust[2] = {};
 	double LastPayloadKg = 0.0;
 	double SpilledKg = 0.0;
+	FMachineBalance Body;
+	FSoilHeightfield SlideGround;
+	/** Speed of the drive last frame, in m/s. */
+	double LastDriveSpeed = 0.0;
+	/** Keep the lifting and sliding messages up briefly. */
+	double LiftTime = 0.0;
+	double SlideTime = 0.0;
 	/** Where the machine starts. */
 	FTransform Home;
 	bool bAnchored = false;

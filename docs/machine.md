@@ -57,6 +57,26 @@ The two shop manual times came from search extracts. We have not seen the full m
 | Swing | 50°/s | 52.5°/s |
 | Travel | 110 cm/s | 130 cm/s |
 
+## Balance on the tracks
+
+The machine is one rigid body that stands on its tracks. Nothing holds it down but weight, and nothing holds it in place but friction. The arm's weight, its starts and stops, the load in the bucket and the push of the soil all act on it. So it can:
+
+- **Lift its tracks** when the arm pushes down harder than the machine's weight can hold. On hard ground you can jack it up.
+- **Slide** when the arm pulls harder than the tracks grip. Lifting the front takes weight off the tracks, so that happens sooner.
+- **Rock** when the arm stops suddenly.
+
+Its footprint is Caterpillar's: 4.04 m between end rollers and 2.59 m between tracks. The 3D model's tracks are slightly bigger.
+
+The sheet rates lifting at 75% of the load that would tip the machine. We hang a weight in the simulation until it tips and compare, without the bucket:
+
+| Rated lift | Ours | Caterpillar 336, 3.9 m stick |
+|---|---|---|
+| Over the side, 6 m out | 8,820 kg | 9,150 to 9,850 kg |
+| Over the side, 7.5 m out | 6,710 kg | 6,750 to 7,850 kg |
+| Over the front, 7.5 m out | 11,070 kg | 10,750 to 10,950 kg |
+
+One number was set to fit these: how far behind the swing center the house balances (1.2 m). `VizDig.Machine.TipsAndSlides` checks them on every test run.
+
 ## The dirt
 
 | Figure | Value | Source |
@@ -75,11 +95,15 @@ The two shop manual times came from search extracts. We have not seen the full m
 - The share of engine power that reaches the oil (85%), and the boom coming down on 30% of the usual oil
 - Where each part's weight sits
 - Track turning speed (20°/s)
+- How well the tracks grip: 0.7 times the weight on them. The sheet's strongest pull, 295 kN, is 0.82 times the weight, so real grip on good ground is at least that
+- How far the ground gives under the tracks (about 4 mm at rest)
 - How fast levers take effect (0.4 s to full cylinder speed, 0.25 s to stop)
 
 ## What it still can't do
 
-- The tracks never lift or slide, however hard the arm pushes. A real machine would rise off its front idlers.
+- The machine can't tip over. Past 15° the arm stops pushing it further.
+- The tracks don't sink into or follow the ground they stand on.
+- You can't drive with the bucket in the ground.
 - Loose dirt doesn't pack down again when pressed.
 - Soil is much softer than real ground when squeezed, so that it can run live.
 

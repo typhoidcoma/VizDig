@@ -630,6 +630,16 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 		Status = TEXT("Lift the bucket out of the ground to drive");
 		Dot = SignalYellow;
 	}
+	else if (Machine->IsLifting())
+	{
+		Status = TEXT("Pushing too hard: the tracks are off the ground");
+		Dot = SignalYellow;
+	}
+	else if (Machine->IsSliding())
+	{
+		Status = TEXT("Pushing too hard: the machine is sliding");
+		Dot = SignalYellow;
+	}
 	else if (Machine->IsAtLimit())
 	{
 		Status = Machine->IsTrackLimit() ? TEXT("Can't drive there: dug edge, pile, truck lane or edge of the work area") : TEXT("Arm limit: ground, pit wall, truck or edge of the work area");

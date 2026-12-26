@@ -33,6 +33,7 @@ class FSoilBuildClodsCS : public FGlobalShader
 		SHADER_PARAMETER(uint32, ClodsPerParticle)
 		SHADER_PARAMETER(float, SpacingCm)
 		SHADER_PARAMETER(FVector3f, OriginCm)
+		SHADER_PARAMETER(float, MovedSeconds)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FSoilParticle>, ParticlesIn)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, ShownList)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, ShownArgsIn)
@@ -40,6 +41,7 @@ class FSoilBuildClodsCS : public FGlobalShader
 		SHADER_PARAMETER_UAV(RWBuffer<float>, OutPositions)
 		SHADER_PARAMETER_UAV(RWBuffer<uint>, OutTangents)
 		SHADER_PARAMETER_UAV(RWBuffer<uint>, OutColors)
+		SHADER_PARAMETER_UAV(RWBuffer<uint>, OutMotion)
 	END_SHADER_PARAMETER_STRUCT()
 
 	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
@@ -142,6 +144,7 @@ public:
 		, Positions(TEXT("VizDig.SoilPositions"), NumClods * 6 * 12, PF_R32_FLOAT, PF_R32_FLOAT)
 		, Tangents(TEXT("VizDig.SoilTangents"), NumClods * 6 * 8, PF_R8G8B8A8_SNORM, PF_R32_UINT)
 		, Colors(TEXT("VizDig.SoilColors"), NumClods * 6 * 4, PF_R8G8B8A8, PF_R32_UINT)
+		, Motions(TEXT("VizDig.SoilMotions"), NumClods * 6 * 8, PF_G16R16F, PF_R32_UINT)
 		, Indices(NumClods)
 	{
 	}
@@ -151,6 +154,7 @@ public:
 		Positions.InitResource(RHICmdList);
 		Tangents.InitResource(RHICmdList);
 		Colors.InitResource(RHICmdList);
+		Motions.InitResource(RHICmdList);
 		Indices.InitResource(RHICmdList);
 		DrawArgs = RHICmdList.CreateBuffer(FRHIBufferCreateDesc::CreateVertex(TEXT("VizDig.SoilDrawArgs"), 5 * sizeof(uint32))
 			.AddUsage(EBufferUsageFlags::Static | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::DrawIndirect)
@@ -175,6 +179,7 @@ public:
 		Positions.ReleaseResource();
 		Tangents.ReleaseResource();
 		Colors.ReleaseResource();
+		Motions.ReleaseResource();
 		Indices.ReleaseResource();
 		DrawArgsView.SafeRelease();
 		DrawArgs.SafeRelease();
@@ -188,7 +193,8 @@ public:
 			RHICmdList.Transition({
 				FRHITransitionInfo(Positions.VertexBufferRHI, From, To),
 				FRHITransitionInfo(Tangents.VertexBufferRHI, From, To),
-				FRHITransitionInfo(Colors.VertexBufferRHI, From, To) });
+				FRHITransitionInfo(Colors.VertexBufferRHI, From, To),
+				FRHITransitionInfo(Motions.VertexBufferRHI, From, To) });
 		};
 		ReadTotals();
 		ReadSurface();
@@ -224,10 +230,12 @@ public:
 			Parameters->ClodsPerParticle = ClodsPerParticle;
 			Parameters->SpacingCm = Settings.CellSizeM * 50.f;
 			Parameters->OriginCm = OriginCm;
+			Parameters->MovedSeconds = NumSteps * StepSeconds;
 			Parameters->ParticlesIn = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(Solver.GetParticles()));
 			Parameters->OutPositions = Positions.WriteView;
 			Parameters->OutTangents = Tangents.WriteView;
 			Parameters->OutColors = Colors.WriteView;
+			Parameters->OutMotion = Motions.WriteView;
 			const TShaderMapRef<FSoilBuildClodsCS> Shader(ShaderMap);
 			// The graph can't see who reads the vertex buffers, so it must not drop this pass.
 			GraphBuilder.AddPass(RDG_EVENT_NAME("VizDigSoilClods"), Parameters, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull, [Parameters, Shader, ShownArgs](FRHICommandList& PassCmdList)
@@ -271,6 +279,7 @@ public:
 	FSoilVertexBuffer Positions;
 	FSoilVertexBuffer Tangents;
 	FSoilVertexBuffer Colors;
+	FSoilVertexBuffer Motions;
 	FSoilIndexBuffer Indices;
 
 private:
@@ -385,6 +394,8 @@ public:
 		, Relevance(Material->GetRelevance_Concurrent(GetScene().GetShaderPlatform()))
 	{
 		bVerifyUsedMaterials = false;
+		// The dirt moves though the component doesn't. Without this, anti-aliasing smears it.
+		bAlwaysHasVelocity = true;
 	}
 
 	virtual void CreateRenderThreadResources(FRHICommandListBase& RHICmdList) override
@@ -397,7 +408,8 @@ public:
 		Data.TangentsSRV = State->Tangents.ReadView;
 		Data.ColorComponent = FVertexStreamComponent(&State->Colors, 0, 4, VET_Color, EVertexStreamUsage::ManualFetch);
 		Data.ColorComponentsSRV = State->Colors.ReadView;
-		Data.TextureCoordinatesSRV = GNullColorVertexBuffer.VertexBufferSRV;
+		Data.TextureCoordinatesSRV = State->Motions.ReadView;
+		Data.NumTexCoords = 2;
 		Factory.SetData(RHICmdList, Data);
 		Factory.InitResource(RHICmdList);
 	}
@@ -448,6 +460,7 @@ public:
 		Result.bDynamicRelevance = true;
 		Result.bRenderInMainPass = ShouldRenderInMainPass();
 		Relevance.SetPrimitiveViewRelevance(Result);
+		Result.bVelocityRelevance = DrawsVelocity() && Result.bOpaque && Result.bRenderInMainPass;
 		return Result;
 	}
 
@@ -676,6 +689,19 @@ double ASoilPit::Overrun(const FVector& WorldPoint, bool bOnBucket) const
 	const FVector2D Margin(3.0 * Soil->CellSize);
 	Out = FMath::Max(Out, Outside(Soil->Area.Min + Margin, Soil->Area.Max - Margin));
 	return FMath::Max(Out, P.Z - (Soil->Headroom - Margin.X));
+}
+
+bool ASoilPit::GetHardGround(const FVector& WorldPoint, double& OutWorldZ) const
+{
+	const FVector P = GetActorTransform().InverseTransformPosition(WorldPoint);
+	const double Gap = 0.8 * Soil->CellSize;
+	const double Past = FMath::Max(FMath::Abs(P.X) - Soil->PitSize.X / 2, FMath::Abs(P.Y) - Soil->PitSize.Y / 2) + Gap;
+	if (Past > 0.0 && -P.Z > Past)
+	{
+		return false;
+	}
+	OutWorldZ = GetActorLocation().Z - (Past > 0.0 ? 0.0 : Soil->PitSize.Z - Gap);
+	return true;
 }
 
 void ASoilPit::MoveBucket(double Seconds, const FTransform& Start, const FTransform& End)

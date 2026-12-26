@@ -38,6 +38,18 @@ namespace MachineSpec
 	constexpr double CounterweightM = 3.0;
 	constexpr double HouseM = 1.7;
 
+	/** With the arm, bucket, fuel and operator. What isn't listed above is mostly track shoes, so it goes with the undercarriage. */
+	constexpr double OperatingKg = 36600.0;
+	constexpr double UndercarriageKg = OperatingKg - HouseKg - CounterweightKg - ArmKg[0] - ArmKg[1] - ArmKg[2];
+	/** Track length between end rollers, and between the middles of the tracks. The 3D model's tracks are a little bigger. */
+	constexpr double RollerLengthM = 4.04;
+	constexpr double GaugeM = 2.59;
+	/** How far behind the swing center the house balances. Set to match the sheet's lift ratings, which are 75% of the tipping load. */
+	constexpr double HouseBackM = 1.2;
+	/** Tracks on firm soil: sideways hold over weight, and newtons for each meter they sink. Estimates. */
+	constexpr double TrackGrip = 0.7;
+	constexpr double GroundStiffness = 1.0e8;
+
 	/**
 	 * How much of what the cylinders are asked for the pumps can give. Asked is in cm/s, positive for longer. Shares are how much of
 	 * its strength each cylinder is using. Swing is in radians per second. It is served first.
