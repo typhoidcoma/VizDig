@@ -10,7 +10,7 @@ The sun stands where it would on a fall afternoon in Texas, 24 to 38 degrees up,
 
 ## 2026-12-26: The pad doesn't repeat, and the pit blends into it
 
-Unreal's TextureVariation shuffles the dirt textures so they never line up in rows. Dry dirt has almost no shine on the pad or in the pit, because glare on the pad alone made the pit look dark. Undug ground takes the pad's color, and what comes from below is darker.
+Unreal's TextureVariation shuffles every dirt, grass and bank texture seen up close, and a second copy at another size and angle takes over in patches. TextureVariation alone still showed the same hollows at an even spacing. Any layer added later needs both. Undug soil is drawn as a closed crust, because gaps between its clods looked black. Dry dirt has almost no shine on the pad or in the pit, because glare on the pad alone made the pit look dark. Undug ground takes the pad's color, and what comes from below is darker.
 
 ## 2026-12-26: Paint follows the splash art
 
