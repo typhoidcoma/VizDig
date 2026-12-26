@@ -69,7 +69,7 @@ public:
 
 	/** Space above and around the pit that soil can move through. Use multiples of the cell size. */
 	UPROPERTY(EditAnywhere, Category = "Soil")
-	FBox2D Area = FBox2D(FVector2D(-650, -690), FVector2D(1350, 990));
+	FBox2D Area = FBox2D(FVector2D(-650, -970), FVector2D(1350, 710));
 
 	UPROPERTY(EditAnywhere, Category = "Soil", meta = (Units = "cm"))
 	double Headroom = 700.0;

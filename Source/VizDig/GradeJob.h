@@ -45,7 +45,7 @@ public:
 
 	/** Middle of the area to grade, from the middle of the pit. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (Units = "cm"))
-	FVector2D Center = FVector2D(60, 60);
+	FVector2D Center = FVector2D(60, -30);
 
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (Units = "cm"))
 	FVector2D Size = FVector2D(560, 400);

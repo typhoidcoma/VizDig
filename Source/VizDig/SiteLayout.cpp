@@ -698,8 +698,8 @@ double FSiteLayout::Read(const TArray<uint16>& Map, const FVector2D& P) const
 
 bool FSiteLayout::HasRoom(const FVector2D& P, double Radius) const
 {
-	// The truck's trip along its lane, and half its width. It keeps to the far side, clear of the excavator's tail.
-	static const FBox2D Lane(FVector2D(-650, LaneY - 185), FVector2D(2100, LaneY + 230));
+	// The truck's trip, and half its width. It is loaded on the excavator's left, where the operator can see into the bed, and stays clear of the tail.
+	static const FBox2D Lane(FVector2D(-650, -695), FVector2D(2100, -280));
 	if (PadDistance(P) > -Radius || BoxDistance(Lane, P) < Radius)
 	{
 		return false;

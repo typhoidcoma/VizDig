@@ -64,11 +64,11 @@ namespace
 	constexpr double LoadedAccel = 24.0;
 	constexpr double EmptyAccel = 32.0;
 	/** The bucket has to be all the way up before it swings past here, because it must not touch the truck. */
-	constexpr double ClearSwing = 12.0;
+	constexpr double ClearSwing = -18.5;
 
 	const FVector Carry(347, 385, 326);
 	const FVector Emptied(347, 360, 266);
-	constexpr double TruckSwing = 60.0;
+	constexpr double TruckSwing = -66.5;
 }
 
 void FGradeScript::PlanStations(const AExcavator& Machine, const AGradeJob& Job)
@@ -166,7 +166,7 @@ void FGradeScript::PlanDump(const AExcavator& Machine, const FVector& Lengths, d
 	bDumping = true;
 	const double At = Lanes[Current].Swing;
 	// Up out of the cut first, then the rest of the way up while it starts to swing.
-	const double Turned = FMath::Max(At, ClearSwing);
+	const double Turned = FMath::Min(At, ClearSwing);
 	AddPose(Machine, FMath::Max(1.0, SwingTime(Turned - At, LoadedAccel)), Carry, Turned);
 	AddPose(Machine, SwingTime(TruckSwing - Turned, LoadedAccel), Carry, TruckSwing);
 	AddPose(Machine, 2.2, Emptied, TruckSwing);
@@ -310,6 +310,14 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 			if (FMath::Abs(Left) > 2.0 && DriveTime < GiveUpDriving)
 			{
 				return Drive;
+			}
+			constexpr double CloseEnough = 40.0;
+			if (FMath::Abs(Left) > CloseEnough)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("Grade script is stuck %.0f cm from station %d, so it stops here."), Left, Station + 1);
+				bDone = true;
+				Job.Finish();
+				return FExcavatorLevers();
 			}
 			bArrived = true;
 			DriveTime = 0.0;

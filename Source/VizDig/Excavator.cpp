@@ -95,10 +95,10 @@ namespace
 		return Keys;
 	}
 	const FDemoKey PressDemo[] = {
-		{ 4.0, 320, 350, 260, -90 }, // over hard ground beside the pit
-		{ 9.0, 240, 350, 260, -90 }, // lean on it until the tracks lift
-		{ 11.0, 240, 350, 260, -70 }, // drag it round
-		{ 15.0, 320, 350, 260, -70 }, // set it down again
+		{ 4.0, 320, 350, 260, 90 }, // over hard ground beside the pit
+		{ 9.0, 240, 350, 260, 90 }, // lean on it until the tracks lift
+		{ 11.0, 240, 350, 260, 70 }, // drag it round
+		{ 15.0, 320, 350, 260, 70 }, // set it down again
 	};
 	const FDemoKey Demo[] = {
 		{ 2.0, 302, 366, 251, 0 }, // over the far end
@@ -107,9 +107,9 @@ namespace
 		{ 8.0, 287, 388, 266, 0 }, // start the curl
 		{ 9.5, 296, 386, 296, 0 }, // curl
 		{ 12.5, 347, 385, 326, 0 }, // lift, with the stick tucked in so the load sits level
-		{ 16.5, 347, 385, 326, 60 }, // swing over the truck
-		{ 20.0, 347, 360, 266, 60 }, // dump
-		{ 21.5, 347, 360, 266, 60 }, // let it fall
+		{ 16.5, 347, 385, 326, -66.5 }, // swing over the truck
+		{ 20.0, 347, 360, 266, -66.5 }, // dump
+		{ 21.5, 347, 360, 266, -66.5 }, // let it fall
 		{ 24.0, 347, 360, 266, 0 }, // swing back
 		{ 25.0, 302, 366, 251, 0 }, // back to the pit
 	};
@@ -387,10 +387,11 @@ double AExcavator::Overrun(const FTransform& Machine) const
 	return Worst;
 }
 
-int32 AExcavator::CountBlockedTrack(const FTransform& Machine, const FSoilHeightfield& Ground, const FTransform& GroundFrame, const FSiteLayout* Site)
+int32 AExcavator::CountBlockedTrack(const FTransform& Machine, const FSoilHeightfield& Ground, const FTransform& GroundFrame, const FSiteLayout* Site, const FTransform* From)
 {
 	// The tracks on the ground, in centimeters from the swing center: X forward, Y right.
-	constexpr double Back = -340.0, Front = 265.0, Inside = 112.0, Outside = 216.0, Step = 20.0;
+	// The far ends are whole steps from the near ones, so a small move always brings new ground under a sample.
+	constexpr double Back = -340.0, Front = 260.0, Inside = 112.0, Outside = 212.0, Step = 20.0, Same = 1.0e-3;
 	constexpr double DeepestM = -0.12, HighestM = 0.35;
 	int32 Blocked = 0;
 	for (double X = Back; X <= Front; X += Step)
@@ -400,6 +401,14 @@ int32 AExcavator::CountBlockedTrack(const FTransform& Machine, const FSoilHeight
 			for (const double Y : { -Out, Out })
 			{
 				const FVector World = Machine.TransformPosition(FVector(X, Y, 0.0));
+				if (From)
+				{
+					const FVector Was = From->InverseTransformPosition(World);
+					if (Was.X >= Back - Same && Was.X <= Front + Same && FMath::Abs(Was.Y) >= Inside - Same && FMath::Abs(Was.Y) <= Outside + Same)
+					{
+						continue;
+					}
+				}
 				const FVector2D P = FVector2D(GroundFrame.InverseTransformPosition(World)) / 100.0 - Ground.OriginM;
 				const FIntPoint Cell(FMath::FloorToInt32(P.X / Ground.CellSizeM), FMath::FloorToInt32(P.Y / Ground.CellSizeM));
 				bool bBad = Site ? !Site->IsOnPad(FVector2D(World)) || Site->SpoilHeight(FVector2D(World)) > 10.0 : !FSiteLayout::WorkArea.IsInside(FVector2D(World));
@@ -447,7 +456,9 @@ void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers, double O
 	{
 		return FTransform(FRotator(0.0, Right, 0.0) + Now.Rotator(), Now.GetLocation() + Ahead * FRotator(0.0, Now.Rotator().Yaw, 0.0).Vector(), Now.GetScale3D());
 	};
-	const auto IsClear = [&](const FTransform& To) { return CountBlockedTrack(To, Ground, GroundFrame, Site.Get()) <= TrackAllowed && Overrun(To) <= ArmAllowed; };
+	// Only new ground can stop it. A crumb at the toe of a track must not keep it from backing away.
+	const auto TracksClear = [&](const FTransform& To) { return CountBlockedTrack(To, Ground, GroundFrame, Site.Get()) <= TrackAllowed || CountBlockedTrack(To, Ground, GroundFrame, Site.Get(), &Now) == 0; };
+	const auto IsClear = [&](const FTransform& To) { return TracksClear(To) && Overrun(To) <= ArmAllowed; };
 	const double DriveDecel = DriveSpeed / 0.6, TurnDecel = TurnSpeed / 0.5;
 	const FMachineAxis StartDrive = DriveAxis, StartTurn = TurnAxis;
 	const auto Stop = [](double Speed, double Decel) { return FMath::Sign(Speed) * FMath::Square(Speed) / (2.0 * Decel); };
@@ -470,7 +481,7 @@ void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers, double O
 		}
 		LimitTime = 0.5;
 		// Or it may be the bucket that is up against something.
-		bTrackLimit = CountBlockedTrack(Moved(Ahead + Stop(DriveAxis.Speed, DriveDecel), Right + Stop(TurnAxis.Speed, TurnDecel)), Ground, GroundFrame, Site.Get()) > TrackAllowed;
+		bTrackLimit = !TracksClear(Moved(Ahead + Stop(DriveAxis.Speed, DriveDecel), Right + Stop(TurnAxis.Speed, TurnDecel)));
 	}
 	DriveAxis.Speed = TurnAxis.Speed = 0.0;
 }
@@ -1298,7 +1309,7 @@ void AExcavator::SetView(EExcavatorView NewView)
 	View = NewView;
 	bSpringSet = false;
 	// Bucket and operator angles are relative to the house, so those views swing with it.
-	Orbit = View == EExcavatorView::Machine ? FRotator(-20, 125, 0) : View == EExcavatorView::Bucket ? FRotator(-12, -100, 0) : FRotator(-12, 0, 0);
+	Orbit = View == EExcavatorView::Machine ? FRotator(-20, -95, 0) : View == EExcavatorView::Bucket ? FRotator(-12, -100, 0) : FRotator(-12, 0, 0);
 	OrbitDistance = View == EExcavatorView::Machine ? 1700.0 : 650.0;
 }
 

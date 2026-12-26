@@ -165,8 +165,9 @@ public:
 	/**
 	 * How much of the tracks would stand where they can't: over a dug edge, on a pile of dirt or off the site's pad.
 	 * Counted in 20 cm squares. Ground is the scanned pit, in the space of GroundFrame.
+	 * Given where it stands now (From), only ground it would newly move onto counts.
 	 */
-	static int32 CountBlockedTrack(const FTransform& Machine, const struct FSoilHeightfield& Ground, const FTransform& GroundFrame, const class FSiteLayout* Site = nullptr);
+	static int32 CountBlockedTrack(const FTransform& Machine, const struct FSoilHeightfield& Ground, const FTransform& GroundFrame, const class FSiteLayout* Site = nullptr, const FTransform* From = nullptr);
 	/** Where the job is dug from. The machine may start somewhere else. */
 	const FTransform& GetWorkSpot() const { return HasActorBegunPlay() || IsActorBeginningPlay() ? Home : GetActorTransform(); }
 	/** Which random start this is, or 0 if the machine started at the dig. */

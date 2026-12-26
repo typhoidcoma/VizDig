@@ -461,6 +461,14 @@ bool FVizDigTracksTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Drives over loose dirt"), Count(420.0), 0);
 	Fill(40, 0.6f);
 	TestTrue(TEXT("Not over a tall pile"), Count(420.0) > 0);
+	// One crumb of spilled dirt just behind the toe of a track.
+	Fill(0, 0.f);
+	Ground.HeightsM[50 * 90 + 34] = 0.38f;
+	const auto New = [&](double From, double To) { const FTransform Was(FVector(From, 0, 0)); return AExcavator::CountBlockedTrack(FTransform(FVector(To, 0, 0)), Ground, FTransform::Identity, nullptr, &Was); };
+	TestEqual(TEXT("Backs away from a crumb it stands on"), New(300.0, 285.0), 0);
+	TestTrue(TEXT("The crumb alone would have stopped it"), Count(285.0) > 0);
+	Fill(40, -0.3f);
+	TestTrue(TEXT("Can't creep over an edge in small steps"), New(339.99, 340.01) > 0);
 	TestTrue(TEXT("Stays on the site"), Count(-500.0) > 0);
 	return true;
 }

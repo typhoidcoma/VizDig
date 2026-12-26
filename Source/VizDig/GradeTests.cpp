@@ -102,7 +102,7 @@ bool FDigPlanTest::RunTest(const FString&)
 			const FString Name = FString::Printf(TEXT("level %d pit %d"), Level, Number);
 			// Its sides may slump to about 45 degrees.
 			TestTrue(Name + TEXT(" has room for its sides"), Pit.IsInsideOrOn(Area.Min - FVector2D(70, 70)) && Pit.IsInsideOrOn(Area.Max + FVector2D(70, 70)));
-			TestTrue(Name + TEXT(" is in reach without swinging the tail into the truck"), Area.Min.Y >= -140.0);
+			TestTrue(Name + TEXT(" is in reach without swinging the tail into the truck"), Area.Max.Y <= 190.0);
 			TestTrue(Name + TEXT(" stays well above the pit's floor"), Deepest <= 90.0);
 			TestTrue(Name + TEXT(" is all digging"), Shallowest >= 15.0);
 			TestTrue(Name + TEXT(" has a sane par time"), Plan.ParTime >= 80.0 && Plan.ParTime <= 1600.0);

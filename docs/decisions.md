@@ -2,6 +2,21 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-26: The truck loads on the operator's left
+
+The cab is on the machine's left, so a truck on that side is in plain view, and the boom doesn't block it. It used to stand on the right.
+
+- Only the truck, its lane and the dig moved. The site is the same.
+- The dig sits 30 cm further from the truck than a plain mirror would put it, because the boom is 37 cm right of the swing center and the bucket caught the pit's side wall.
+- The usual view is now from the left too.
+- The swing to the truck is about 66 degrees. Loading guides suggest about 45, which would need the truck parked further forward.
+- One scripted standard job took 517 s in 9 trips, against 587 s in 11 before. The score was about the same (77.5 against 77.9), with 66% in tolerance against 68%.
+- One level 5 pit took 1,002 s and scored 63.6, against 1,190 s and 56.9 before. Neither run touched the truck. The script still misses the goal there by a lot: 39% in tolerance against 80%.
+- That pit also showed that a crumb of spilled dirt at the toe of a track could keep the machine from backing away. Now only ground the tracks would newly move onto can stop them.
+- `ScriptRun.json` is the standard run, so older best runs no longer match the target.
+
+The new view faces the shaded side of the machine, so there is more sky and bounced light, and softer contrast in the shadows. A light haze now starts 5 m out, in place of the "height fog is off" rule below.
+
 ## 2026-12-26: A lidar on the cab, checked against the true ground
 
 The score uses the simulation's own ground, which no real machine has. The lidar shows what a machine could know instead, and how wrong it would be.
@@ -13,15 +28,15 @@ The score uses the simulation's own ground, which no real machine has. The lidar
 - Beams that slip between clods to the pit's hard floor are dropped. That is a flaw of the drawing, not of a sensor.
 - L, or a click of the left stick, shows it in place of the cut and fill map. It never affects the score. The job report saves how it compares.
 
-One scripted standard job:
+The scripted standard job that ships with the game:
 
 | At the end of the job | True ground | By the lidar |
 |---|---|---|
-| Within 3 cm of the target | 68% | 49% |
-| Median difference from the true ground | | 2.2 cm |
-| RMS difference from the true ground | | 3.9 cm |
+| Within 3 cm of the target | 66% | 48% |
+| Median difference from the true ground | | 2.5 cm |
+| RMS difference from the true ground | | 4.2 cm |
 
-The lidar reads 1.2 cm high on average. The likely reason is that it sees the tops of loose crumbs, while the true scan counts dirt at the density it had before digging. During the dig the RMS difference reaches 18 cm, mostly in places the bucket has changed since they were last seen. It costs about 3% of the frame rate, measured over 40 s of digging.
+The lidar reads 1.0 cm high on average. The likely reason is that it sees the tops of loose crumbs, while the true scan counts dirt at the density it had before digging. During the dig the RMS difference reaches 18 cm, mostly in places the bucket has changed since they were last seen. It costs about 3% of the frame rate, measured over 40 s of digging.
 
 ## 2026-12-26: The script fills the bucket before it swings
 

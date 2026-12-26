@@ -68,8 +68,8 @@ FDigPlan PlanDig(int32 Number, int32 Level)
 		{ { 560, 640 }, { 360, 420 }, { 45, 60 }, { 4, 6 }, 2.5 },
 	};
 	// Where the target may lie. The rest of the pit is room for its sides to slump.
-	// Any further along -Y, and reaching it from beside the truck swings the tail into the truck.
-	const FBox2D Room(FVector2D(-380, -140), FVector2D(380, 280));
+	// Any nearer the truck, and the far end of the first pass runs into the pit's side. Any further along +Y, and reaching it from beside the truck swings the tail into the truck.
+	const FBox2D Room(FVector2D(-380, -230), FVector2D(380, 190));
 	Level = FMath::Clamp(Level, 1, 5);
 	const FLevel& L = Levels[Level - 1];
 	FRandomStream Random(int32(HashCombine(GetTypeHash(Number), GetTypeHash(Level * 7919))));
