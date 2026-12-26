@@ -292,6 +292,25 @@ bool FVizDigBalanceTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The strongest stick pull doesn't drag it"), Drag(165.0, 0.0) < 0.02);
 	TestTrue(TEXT("More than its grip does"), Drag(300.0, 0.0) > 0.02);
 
+	// Drive forward at 0.5 m/s with the soil pushing back on the bucket.
+	const auto Push = [&](double KN)
+	{
+		FMachineBalance Body;
+		Body.Reset(FVector2D::ZeroVector, 0.0, Weights(0.0));
+		FSoilPush Soil;
+		Soil.At = FVector(6.0, 0.0, 0.0);
+		Soil.Force = FVector(-KN, 0.0, 0.0) * 1000.0;
+		for (double T = 0.0; T < 2.0; T += Dt)
+		{
+			Body.Drive(FVector2D(0.5 * Dt, 0.0), 0.0, Dt);
+			Body.Step(Dt, Weights(0.0), Soil, {});
+		}
+		AddInfo(FString::Printf(TEXT("MACHINE stop push kN=%.0f moved_m=%.2f track_kN=%.0f"), KN, Body.GetLocation().X, Body.GetTrackForce().X / 1000.0));
+		return Body.GetLocation().X;
+	};
+	TestTrue(TEXT("The tracks push a load they can grip against"), Push(150.0) > 0.95);
+	TestTrue(TEXT("Past their grip they spin"), Push(400.0) < 0.25);
+
 	// Press the bucket onto hard ground by lowering the boom.
 	FMachineBalance Jack;
 	Jack.Reset(FVector2D::ZeroVector, 0.0, Weights(0.0));

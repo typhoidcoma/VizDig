@@ -18,7 +18,7 @@
 #include "SoilPit.h"
 
 static TAutoConsoleVariable<int32> CVarMachineLog(TEXT("VizDig.Machine.Log"), 0, TEXT("Write the arm's motion and loads for every frame to Saved/MachineLog.csv when play ends."));
-static TAutoConsoleVariable<int32> CVarMachineDemo(TEXT("VizDig.Machine.Demo"), 0, TEXT("Work the levers from a script. 1 digs, swings and dumps in a loop. 2 digs too deep, to stall the arm. 3 digs the job's target grade. 4 leans on hard ground, to lift the tracks."));
+static TAutoConsoleVariable<int32> CVarMachineDemo(TEXT("VizDig.Machine.Demo"), 0, TEXT("Work the levers from a script. 1 digs, swings and dumps in a loop. 2 digs too deep, to stall the arm. 3 digs the job's target grade. 4 leans on hard ground, to lift the tracks. 5 pushes dirt by driving."));
 
 namespace
 {
@@ -58,7 +58,7 @@ namespace
 	double RestTravel(const FHydraulicLinkage& L) { return (L.RestLength() - L.MinLength) / (L.MaxLength - L.MinLength); }
 
 	/** Where the demo wants the cylinders (cm) and swing (degrees) until a given time. */
-	struct FDemoKey { double Until, Boom, Stick, Bucket, Swing; };
+	struct FDemoKey { double Until, Boom, Stick, Bucket, Swing, Drive = 0.0; };
 	const FDemoKey DeepDemo[] = {
 		{ 2.0, 300, 367, 243, 0 }, // over the far end
 		{ 5.0, 274, 361, 233, 0 }, // teeth to the bottom
@@ -67,6 +67,23 @@ namespace
 		{ 18.0, 332, 374, 322, 0 }, // lift
 		{ 20.0, 332, 374, 322, 0 }, // hold
 	};
+	/** Uses the bucket as a blade: teeth 15 cm down, then forward, back and up. */
+	const TArray<FDemoKey>& PushDemo()
+	{
+		static const TArray<FDemoKey> Keys = []
+		{
+			FVector Over(300, 366, 251), In(285, 364, 242);
+			AExcavator::SolveTeeth(460.0, 40.0, 0.0, Over);
+			AExcavator::SolveTeeth(460.0, -15.0, 0.0, In);
+			return TArray<FDemoKey>{
+				{ 4.0, Over.X, Over.Y, Over.Z, 0 },
+				{ 6.0, In.X, In.Y, In.Z, 0 },
+				{ 10.0, In.X, In.Y, In.Z, 0, 1.0 },
+				{ 14.0, In.X, In.Y, In.Z, 0, -1.0 },
+				{ 16.0, Over.X, Over.Y, Over.Z, 0 } };
+		}();
+		return Keys;
+	}
 	const FDemoKey PressDemo[] = {
 		{ 4.0, 320, 350, 260, -90 }, // over hard ground beside the pit
 		{ 9.0, 240, 350, 260, -90 }, // lean on it until the tracks lift
@@ -314,10 +331,17 @@ int32 AExcavator::CountBlockedTrack(const FTransform& Machine, const FSoilHeight
 	return Blocked;
 }
 
-void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers)
+void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers, double Oil)
 {
 	const bool bAsked = Levers.Drive != 0.0 || Levers.TurnRight != 0.0;
-	bAnchored = bAsked && GetBucketHeight() < 0.0;
+	{
+		// Each track's push against what its lever asks for.
+		const double Ahead = Body.GetTrackForce() | FVector2D(FRotator(0.0, GetActorRotation().Yaw, 0.0).Vector());
+		const double Twist = Body.GetTrackTwist() / MachineSpec::GaugeM;
+		const double Left = (0.5 * Ahead + Twist) * FMath::Sign(Levers.Drive + Levers.TurnRight), Right = (0.5 * Ahead - Twist) * FMath::Sign(Levers.Drive - Levers.TurnRight);
+		const double Share = FMath::Clamp(FMath::Max(Left, Right) / (0.5 * MachineSpec::DrawbarN), 0.0, 1.0);
+		TrackShare = Share + (TrackShare - Share) * FMath::Exp(-Dt / (Share > TrackShare ? 0.15 : 0.4));
+	}
 	if (!bAsked && DriveAxis.Speed == 0.0 && TurnAxis.Speed == 0.0)
 	{
 		if (bRolling)
@@ -343,7 +367,10 @@ void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers)
 	const double DriveDecel = DriveSpeed / 0.6, TurnDecel = TurnSpeed / 0.5;
 	const FMachineAxis StartDrive = DriveAxis, StartTurn = TurnAxis;
 	const auto Stop = [](double Speed, double Decel) { return FMath::Sign(Speed) * FMath::Square(Speed) / (2.0 * Decel); };
-	for (const double Give : { bAnchored ? 0.0 : 1.0, 0.0 })
+	// The engine's power runs out before the pressure does.
+	const double PowerSpeed = 100.0 * MachineSpec::HydraulicWatts / FMath::Max(1.0, TrackShare * MachineSpec::DrawbarN);
+	const double Strength = Oil * FMath::Min(MachineSpec::Relief(TrackShare), PowerSpeed / DriveSpeed);
+	for (const double Give : { Strength, 0.0 })
 	{
 		DriveAxis = StartDrive;
 		TurnAxis = StartTurn;
@@ -352,13 +379,14 @@ void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers)
 		// Look at where it would come to rest if the levers were let go now.
 		if (IsClear(Moved(Ahead + Stop(DriveAxis.Speed, DriveDecel), Right + Stop(TurnAxis.Speed, TurnDecel))) || (Give == 0.0 && IsClear(Moved(Ahead, Right))))
 		{
-			Body.Drive(FVector2D(Ahead / 100.0 * FRotator(0.0, Now.Rotator().Yaw, 0.0).Vector()), FMath::DegreesToRadians(Right));
+			Body.Drive(FVector2D(Ahead / 100.0 * FRotator(0.0, Now.Rotator().Yaw, 0.0).Vector()), FMath::DegreesToRadians(Right), Dt);
 			SetActorTransform(Moved(Ahead, Right));
 			RollTracks(Ahead, Right);
 			return;
 		}
 		LimitTime = 0.5;
-		bTrackLimit = true;
+		// Or it may be the bucket that is up against something.
+		bTrackLimit = CountBlockedTrack(Moved(Ahead + Stop(DriveAxis.Speed, DriveDecel), Right + Stop(TurnAxis.Speed, TurnDecel)), Ground, GroundFrame, Truck.Get()) > TrackAllowed;
 	}
 	DriveAxis.Speed = TurnAxis.Speed = 0.0;
 }
@@ -608,7 +636,7 @@ void AExcavator::WriteLog()
 {
 	if (!Log.IsEmpty())
 	{
-		FFileHelper::SaveStringToFile(TEXT("time,boom_cm,stick_cm,bucket_cm,swing_deg,boom_v,stick_v,bucket_v,swing_v,soil_n,boom_n,stick_n,bucket_n,swing_nm,effort,payload_kg,truck_kg,pitch_deg,roll_deg,lift_cm,slide_mps,moved_x_cm,bucket_cm_up\n") + Log, *(FPaths::ProjectSavedDir() / TEXT("MachineLog.csv")));
+		FFileHelper::SaveStringToFile(TEXT("time,boom_cm,stick_cm,bucket_cm,swing_deg,boom_v,stick_v,bucket_v,swing_v,soil_n,boom_n,stick_n,bucket_n,swing_nm,effort,payload_kg,truck_kg,pitch_deg,roll_deg,lift_cm,slide_mps,moved_x_cm,bucket_cm_up,drive_cms,track_n\n") + Log, *(FPaths::ProjectSavedDir() / TEXT("MachineLog.csv")));
 	}
 }
 
@@ -928,7 +956,7 @@ void AExcavator::Tick(float DeltaSeconds)
 	else if (CVarMachineDemo.GetValueOnGameThread() != 0)
 	{
 		DemoTime += Dt;
-		const TConstArrayView<FDemoKey> Script = CVarMachineDemo.GetValueOnGameThread() == 2 ? TConstArrayView<FDemoKey>(DeepDemo) : CVarMachineDemo.GetValueOnGameThread() == 4 ? TConstArrayView<FDemoKey>(PressDemo) : TConstArrayView<FDemoKey>(Demo);
+		const TConstArrayView<FDemoKey> Script = CVarMachineDemo.GetValueOnGameThread() == 2 ? TConstArrayView<FDemoKey>(DeepDemo) : CVarMachineDemo.GetValueOnGameThread() == 4 ? TConstArrayView<FDemoKey>(PressDemo) : CVarMachineDemo.GetValueOnGameThread() == 5 ? TConstArrayView<FDemoKey>(PushDemo()) : TConstArrayView<FDemoKey>(Demo);
 		if (DemoTime >= Script.Last().Until)
 		{
 			DemoTime = 0.0;
@@ -955,6 +983,7 @@ void AExcavator::Tick(float DeltaSeconds)
 		Levers.StickOut = -Toward(Key->Stick, StickLength, 12.0);
 		Levers.BucketCurl = Toward(Key->Bucket, BucketLength, 12.0);
 		Levers.SwingRight = Toward(Key->Swing, Swing, 25.0);
+		Levers.Drive = Key->Drive;
 	}
 
 	LastLevers = Levers;
@@ -1024,7 +1053,10 @@ void AExcavator::Tick(float DeltaSeconds)
 		AskedShare[I] = Shares[I][Asked[I] > 0.0 ? 1 : 0];
 	}
 	const bool bSwingSpeedingUp = Levers.SwingRight * SwingAxis.Speed > 0.0 && FMath::Abs(SwingAxis.Speed) < 0.95 * FMath::Abs(Levers.SwingRight) * SwingSpeed;
-	const double Pumps = MachineSpec::PumpShare(AskedSpeed, AskedShare, Levers.SwingRight != 0.0 ? FMath::DegreesToRadians(SwingAxis.Speed) : 0.0, bSwingSpeedingUp);
+	// Driving and digging at once share the oil.
+	const double DriveOil = FMath::Min(1.0, FMath::Abs(Levers.Drive) + FMath::Abs(Levers.TurnRight));
+	const double Oil = 1.0 / FMath::Max(1.0, DriveOil + (DriveOil > 0.0 ? MachineSpec::OilShare(AskedSpeed) : 0.0));
+	const double Pumps = Oil * MachineSpec::PumpShare(AskedSpeed, AskedShare, Levers.SwingRight != 0.0 ? FMath::DegreesToRadians(SwingAxis.Speed) : 0.0, bSwingSpeedingUp);
 	const auto Move = [&](int32 Joint, FMachineAxis& Axis, double& Length, const FHydraulicLinkage& Linkage)
 	{
 		const double Lever = Asked[Joint], MaxSpeed = Speeds.At(Joint, Lever != 0.0 ? Lever : Axis.Speed);
@@ -1042,7 +1074,7 @@ void AExcavator::Tick(float DeltaSeconds)
 	const double SwingShare = Resistance(3, Levers.SwingRight);
 	MoveWithin(SwingAxis, Swing, Levers.SwingRight * MachineSpec::Relief(SwingShare), SwingSpeed, SwingAccel * (1.0 - 0.8 * SwingShare), SwingAccel * (1.0 + 4.0 * SwingShare), -1.0e9, 1.0e9);
 	ApplyPose();
-	DriveTracks(Dt, Levers);
+	DriveTracks(Dt, Levers, Oil);
 	Balance(Dt);
 	DustFromBucket();
 	if (Pit.IsValid())
@@ -1052,9 +1084,9 @@ void AExcavator::Tick(float DeltaSeconds)
 	if (CVarMachineLog.GetValueOnGameThread() != 0)
 	{
 		LogTime += Dt;
-		Log += FString::Printf(TEXT("%.4f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.0f,%.0f,%.3f,%.3f,%.2f,%.3f,%.2f,%.2f\n"), LogTime, BoomLength, StickLength, BucketLength, Swing,
+		Log += FString::Printf(TEXT("%.4f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.0f,%.0f,%.3f,%.3f,%.2f,%.3f,%.2f,%.2f,%.1f,%.0f\n"), LogTime, BoomLength, StickLength, BucketLength, Swing,
 			BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed, SwingAxis.Speed, SoilForce, Loads[0], Loads[1], Loads[2], Loads[3], Effort, FMath::Max(0.0, GetPayloadKg()), Truck.IsValid() ? Truck->GetLoadKg() : 0.0,
-			GetActorRotation().Pitch, GetActorRotation().Roll, 100.0 * Body.GetLift(), Body.GetSlideSpeed(), GetActorLocation().X - Home.GetLocation().X, GetBucketHeight());
+			GetActorRotation().Pitch, GetActorRotation().Roll, 100.0 * Body.GetLift(), Body.GetSlideSpeed(), GetActorLocation().X - Home.GetLocation().X, GetBucketHeight(), DriveAxis.Speed, Body.GetTrackForce() | FVector2D(GetActorForwardVector()));
 	}
 }
 

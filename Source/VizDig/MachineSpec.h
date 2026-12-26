@@ -56,6 +56,11 @@ namespace MachineSpec
 	 */
 	VIZDIG_API double PumpShare(const FVector& Asked, const FVector& Shares, double Swing, bool bSwingSpeedingUp);
 
+	/** The most the tracks can pull, both together. */
+	constexpr double DrawbarN = 295000.0;
+	/** Share of the pumps' oil the cylinders are asking for. */
+	VIZDIG_API double OilShare(const FVector& Asked);
+
 	/** Speed left at a load, given as a share of strength. Oil escapes over the relief valve near the limit, down to a stall. */
 	inline double Relief(double Share)
 	{

@@ -150,8 +150,6 @@ public:
 	bool IsAtLimit() const { return LimitTime > 0.0; }
 	/** The last limit reached was the tracks', not the arm's. */
 	bool IsTrackLimit() const { return bTrackLimit; }
-	/** The operator is trying to drive with the bucket still in the ground. */
-	bool IsAnchored() const { return bAnchored; }
 	/** The arm is pushing hard enough to lift the tracks off the ground, or to drag them over it. */
 	bool IsLifting() const { return LiftTime > 0.0; }
 	bool IsSliding() const { return SlideTime > 0.0; }
@@ -199,7 +197,8 @@ private:
 	void ResetBalance();
 	/** What the soil and hard ground do to the bucket. World directions, newtons and newton-meters about the bucket frame. */
 	void GetBucketLoad(FVector& OutForce, FVector& OutTorque) const;
-	void DriveTracks(double Dt, const FExcavatorLevers& Levers);
+	/** Oil is the share of what the levers ask for that the pumps have left. */
+	void DriveTracks(double Dt, const FExcavatorLevers& Levers, double Oil);
 	/** Turns the tracks, and leaves their marks and dust. Ahead is in centimeters and Right in degrees. */
 	void RollTracks(double Ahead, double Right);
 	/** Dust from soil falling out of the bucket. */
@@ -241,7 +240,8 @@ private:
 	double SlideTime = 0.0;
 	/** Where the machine starts. */
 	FTransform Home;
-	bool bAnchored = false;
+	/** Share of their strongest pull the tracks are using, on the harder-working side. */
+	double TrackShare = 0.0;
 	bool bTrackLimit = false;
 	FExcavatorLevers LastLevers;
 	bool bAssist = false;

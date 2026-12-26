@@ -51,8 +51,10 @@ void FMachineBalance::Reset(const FVector2D& InLocation, double Yaw, TConstArray
 	}
 }
 
-void FMachineBalance::Drive(const FVector2D& Move, double Yaw)
+void FMachineBalance::Drive(const FVector2D& Move, double Yaw, double Dt)
 {
+	DriveVelocity = FVector(Move, 0.0) / FMath::Max(Dt, 1.0e-4);
+	DriveSpin = Yaw / FMath::Max(Dt, 1.0e-4);
 	const FVector2D Center(Location);
 	for (FContact& Contact : Tracks)
 	{
@@ -96,6 +98,8 @@ void FMachineBalance::Step(double Dt, TConstArrayView<FMachineWeight> Weights, c
 	StepStart = FVector2D(Location);
 	SlideSpeed = 0.0;
 	PressForce = PressTorque = FVector::ZeroVector;
+	TrackForce = FVector2D::ZeroVector;
+	TrackTwist = 0.0;
 	if (Dt <= 0.0 || Weights.IsEmpty())
 	{
 		return;
@@ -154,6 +158,7 @@ void FMachineBalance::Step(double Dt, TConstArrayView<FMachineWeight> Weights, c
 	const double H = Dt / Steps;
 	FVector Middle = Location + Rotation.RotateVector(Center);
 	FVector Moving = Velocity + (Spin ^ (Middle - Location));
+	const auto Driven = [&](const FVector& Arm) { return DriveVelocity + (FVector(0.0, 0.0, DriveSpin) ^ (Middle + Arm - Location)); };
 	for (int32 S = 0; S < Steps; ++S)
 	{
 		FVector Force = FVector(0.0, 0.0, -Mass * Gravity) - Mass * FVector(DriveAccel, 0.0) + Rotation.RotateVector(PartForce);
@@ -163,7 +168,7 @@ void FMachineBalance::Step(double Dt, TConstArrayView<FMachineWeight> Weights, c
 		// Soil can hold the bucket but not throw it, so its push fades once the bucket backs away. Its force also arrives a few
 		// frames late, and without this the machine would bounce on it.
 		constexpr double Fades = 0.1;
-		const double Away = (Moving + (Spin ^ SoilArm) + Rotation.RotateVector(ArmSpeed)) | Along;
+		const double Away = (Moving + (Spin ^ SoilArm) + Driven(SoilArm) + Rotation.RotateVector(ArmSpeed)) | Along;
 		const double Left = FMath::Clamp(1.0 - Away / Fades, 0.0, 1.0);
 		const FVector SoilForce = Carried + Left * Resisting;
 		Force += SoilForce;
@@ -175,12 +180,14 @@ void FMachineBalance::Step(double Dt, TConstArrayView<FMachineWeight> Weights, c
 			const FVector F = Push(Tracks[I], Middle + Arm, Moving + (Spin ^ Arm), 0.0, GroundStiffness / 4.0, 3.0e5, TrackGrip, SlideSpeed);
 			Force += F;
 			Torque += Arm ^ F;
+			TrackForce += FVector2D(F) / Steps;
+			TrackTwist += ((Middle + Arm - Location) ^ F).Z / Steps;
 		}
 		const double T = double(S + 1) / Steps;
 		for (int32 I = 0; I < Press.Num(); ++I)
 		{
 			const FVector Arm = Rotation.RotateVector(FMath::Lerp(LastPress[I], Press[I].At, T) - Center);
-			const FVector Speed = Moving + (Spin ^ Arm) + Rotation.RotateVector((Press[I].At - LastPress[I]) / Dt);
+			const FVector Speed = Moving + (Spin ^ Arm) + Driven(Arm) + Rotation.RotateVector((Press[I].At - LastPress[I]) / Dt);
 			double Unused = 0.0;
 			const FVector F = Push(PressContacts[I], Middle + Arm, Speed, Press[I].GroundZ, 4.0e6, 4.0e4, 0.5, Unused);
 			Force += F;
@@ -203,6 +210,8 @@ void FMachineBalance::Step(double Dt, TConstArrayView<FMachineWeight> Weights, c
 	{
 		LastPress[I] = Press[I].At;
 	}
+	DriveVelocity = FVector::ZeroVector;
+	DriveSpin = 0.0;
 	Location = Middle - Rotation.RotateVector(Center);
 	Velocity = Moving - (Spin ^ (Middle - Location));
 }

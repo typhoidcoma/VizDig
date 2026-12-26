@@ -38,8 +38,8 @@ class VIZDIG_API FMachineBalance
 public:
 	/** Stands the machine on level ground and lets it settle. */
 	void Reset(const FVector2D& Location, double Yaw, TConstArrayView<FMachineWeight> Weights);
-	/** The tracks drove it. Whatever tilt it has goes along. Yaw is in radians. */
-	void Drive(const FVector2D& Move, double Yaw);
+	/** The tracks drove it. Whatever tilt it has goes along. Yaw is in radians. Call before Step, with the same time. */
+	void Drive(const FVector2D& Move, double Yaw, double Dt);
 	/** Speeding up of the drive, in m/s2. */
 	void Step(double Dt, TConstArrayView<FMachineWeight> Weights, const FSoilPush& Soil, TConstArrayView<FPressPoint> Press, const FVector2D& DriveAccel = FVector2D::ZeroVector);
 	/** Undoes sideways motion in the last step, where the ground would not let the tracks go. */
@@ -53,6 +53,9 @@ public:
 	double GetTilt() const;
 	/** How fast the tracks are being dragged over the ground, in m/s. */
 	double GetSlideSpeed() const { return SlideSpeed; }
+	/** What the ground did to the tracks over the last step: force, and torque about the upright through the swing center. */
+	const FVector2D& GetTrackForce() const { return TrackForce; }
+	double GetTrackTwist() const { return TrackTwist; }
 	/** Force and torque from hard ground on the bucket over the last step. Torque is about where the soil pushes. */
 	const FVector& GetPressForce() const { return PressForce; }
 	const FVector& GetPressTorque() const { return PressTorque; }
@@ -80,6 +83,11 @@ private:
 	FVector PartTorque = FVector::ZeroVector;
 	FVector LastSoilAt = FVector::ZeroVector;
 	bool bHasLast = false;
+	/** How the tracks are carrying the machine, on top of Velocity and Spin. */
+	FVector DriveVelocity = FVector::ZeroVector;
+	double DriveSpin = 0.0;
+	FVector2D TrackForce = FVector2D::ZeroVector;
+	double TrackTwist = 0.0;
 	FVector2D StepStart = FVector2D::ZeroVector;
 	double SlideSpeed = 0.0;
 	FVector PressForce = FVector::ZeroVector;

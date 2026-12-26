@@ -625,19 +625,14 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 {
 	FString Status;
 	FLinearColor Dot = Steel;
-	if (Machine->IsAnchored())
-	{
-		Status = TEXT("Lift the bucket out of the ground to drive");
-		Dot = SignalYellow;
-	}
-	else if (Machine->IsLifting())
+	if (Machine->IsLifting())
 	{
 		Status = TEXT("Pushing too hard: the tracks are off the ground");
 		Dot = SignalYellow;
 	}
 	else if (Machine->IsSliding())
 	{
-		Status = TEXT("Pushing too hard: the machine is sliding");
+		Status = Machine->IsDriving() ? TEXT("The tracks are slipping") : TEXT("Pushing too hard: the machine is sliding");
 		Dot = SignalYellow;
 	}
 	else if (Machine->IsAtLimit())
@@ -647,7 +642,7 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 	}
 	else if (Machine->IsDriving())
 	{
-		Status = TEXT("Driving. The truck pulls up beside you when you stop");
+		Status = Machine->IsBucketInGround() ? TEXT("Driving with the bucket in the ground") : TEXT("Driving. The truck pulls up beside you when you stop");
 		Dot = P.Accent;
 	}
 	else if (Job.IsValid() && Job->GetStage() == EJobStage::Ready)

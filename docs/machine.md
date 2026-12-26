@@ -65,6 +65,8 @@ The machine is one rigid body that stands on its tracks. Nothing holds it down b
 - **Slide** when the arm pulls harder than the tracks grip. Lifting the front takes weight off the tracks, so that happens sooner.
 - **Rock** when the arm stops suddenly.
 
+You can drive with the bucket in the ground, to push or drag dirt. The tracks pull with up to 295 kN, as on the sheet, but they usually lose grip at about 250 kN and spin. They slow down as the load grows, because the engine has only so much power. Driving and working the arm at once share the oil.
+
 Its footprint is Caterpillar's: 4.04 m between end rollers and 2.59 m between tracks. The 3D model's tracks are slightly bigger.
 
 The sheet rates lifting at 75% of the load that would tip the machine. We hang a weight in the simulation until it tips and compare, without the bucket:
@@ -103,7 +105,7 @@ One number was set to fit these: how far behind the swing center the house balan
 
 - The machine can't tip over. Past 15° the arm stops pushing it further.
 - The tracks don't sink into or follow the ground they stand on.
-- You can't drive with the bucket in the ground.
+- The arm holds still however hard the tracks push. On a real machine a valve would let a cylinder give way.
 - Loose dirt doesn't pack down again when pressed.
 - Soil is much softer than real ground when squeezed, so that it can run live.
 

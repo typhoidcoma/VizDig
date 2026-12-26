@@ -20,4 +20,6 @@ The levers follow the ISO layout, as in most excavator cabs. The help line on sc
 | Watch the script, or take over | Hold RB for 1 s | P |
 | Gentler levers | Move the stick less | Hold Shift |
 
+You can drive with the bucket in the ground, to push or drag dirt. Push too much and the tracks spin.
+
 Sticks do nothing in the first 15% of their travel. After that the speed builds slowly, for fine work near the center.
