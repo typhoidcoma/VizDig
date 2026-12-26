@@ -10,7 +10,7 @@ The sun stands where it would on a fall afternoon in Texas, 24 to 38 degrees up,
 
 ## 2026-12-26: The pad doesn't repeat, and the pit blends into it
 
-Unreal's TextureVariation shuffles every dirt, grass and bank texture seen up close, and a second copy at another size and angle takes over in patches. TextureVariation alone still showed the same hollows at an even spacing. Any layer added later needs both. Undug soil is drawn as a closed crust, because gaps between its clods looked black. Dry dirt has almost no shine on the pad or in the pit, because glare on the pad alone made the pit look dark. Undug ground takes the pad's color, and what comes from below is darker.
+Unreal's TextureVariation shuffles every dirt, grass and bank texture seen up close, and a second copy at another size and angle takes over in patches. That still showed the same hollows at an even spacing, so a blurred copy of each dirt texture is divided out, which leaves only the grain. Broad noise makes the light and dark patches instead. Any dirt layer added later needs all three. Undug soil is drawn as a closed crust, because gaps between its clods looked black. Each clod is cut from its own piece of the pad's dirt texture and keeps it as it moves. Dry dirt has almost no shine on the pad or in the pit, because glare on the pad alone made the pit look dark. Undug ground takes the pad's color, and what comes from below is darker.
 
 ## 2026-12-26: Paint follows the splash art
 
@@ -27,11 +27,34 @@ One touch of the truck, a parked machine, a fence, a cone or any other prop ends
 - The truck parks 45 cm further out than before, clear of the counterweight while the script digs.
 - The rule applies while driving to the dig too, before the clock starts.
 
+## 2026-12-26: The truck moves under its load, and the cameras are sprung
+
+- The truck's body sits on a spring and damper at each tire. The solver's own force on the bed moves it, so it sinks, leans toward the load and rocks when dirt lands or the truck brakes. The wheels stay down, and the bed carries the dirt with it.
+- The amounts are real, so they are small: about 4 mm for a bucket and 5 cm for 25 t. Tire stiffness is from typical 23.5R25 figures. The truck's empty weight and suspension are estimates.
+- The operator's camera is a head on a sprung seat, and the bucket's hangs a little looser. A steady swing or drive doesn't leave them behind, only jolts do. The view around the machine isn't sprung, because it isn't on the machine.
+- The script sends the truck off when most of a bucket runs off the heap. Before, it kept loading past 9 t and lost the rest over the side.
+
+## 2026-12-26: The dig is random too, at five levels
+
+| Level | Area | Depth | Slope | Tolerance |
+|---|---|---|---|---|
+| 1 | 3.2 to 4 m by 2.4 to 3 m | 20 to 25 cm | none | 5 cm |
+| 2 | 4 to 4.8 m by 2.8 to 3.4 m | 25 to 35 cm | none | 4 cm |
+| 3 | 4.8 to 5.6 m by 3.2 to 4 m | 30 to 40 cm | up to 2% | 3 cm |
+| 4 | 5.2 to 6 m by 3.4 to 4 m | 40 to 50 cm | 2 to 4% | 3 cm |
+| 5 | 5.6 to 6.4 m by 3.6 to 4.2 m | 45 to 60 cm | 4 to 6% | 2.5 cm |
+
+- One level sets both the dig and the start. Play begins at 1. Reaching the goal moves the next job up a level, and Page Up and Page Down (or the D-pad on the report) change it by hand. `VizDig.Level` does the same.
+- Each level has 20 pits, so they come round again and there is a best run to beat. `VizDig.Job.Pit` picks one by number. 0 is the standard job.
+- Par time grows with the dirt to move and the exactness asked for.
+- No pit reaches further to the side than the standard job. A script run at level 5 showed that the tail hits the truck otherwise.
+- The script digs the standard job unless a pit is named, because its best run is for that one.
+
 ## 2026-12-26: The machine starts somewhere random
 
 Getting set up is part of the job, for a person or a future brain. Setup time is shown and saved, but isn't scored.
 
-- `VizDig.Machine.StartLevel` runs from 1 (a few meters off, nearly square) to 5 (anywhere on the pad, facing any way). The default is 3.
+- The job's level sets how far: 1 is a few meters off and nearly square, 5 is anywhere on the pad, facing any way.
 - `VizDig.Machine.Start` picks the place: -1 is random each time, 0 is at the dig, and any other number always gives the same place.
 - Every start has room to turn and a way to drive to the dig.
 - The script always starts at the dig, because it only shows the digging.

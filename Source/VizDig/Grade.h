@@ -52,3 +52,22 @@ VIZDIG_API FJobScore ScoreJob(const FGradeResult& Start, const FGradeResult& End
 
 /** Counts the cells whose centers are inside the target area. */
 VIZDIG_API FGradeResult EvaluateGrade(const FSoilHeightfield& Ground, const FGradeTarget& Target, double ToleranceCm);
+
+/** What to dig. Centimeters, from the middle of the pit. */
+struct FDigPlan
+{
+	FVector2D Center = FVector2D::ZeroVector;
+	FVector2D Size = FVector2D::ZeroVector;
+	/** At the middle of the area. */
+	double Depth = 0.0;
+	/** Rise along X, in percent. */
+	double Slope = 0.0;
+	double Tolerance = 0.0;
+	double ParTime = 0.0;
+};
+
+/**
+ * A dig of some difficulty, from 1 to 5. The same number and level always give the same dig.
+ * Higher levels are bigger, deeper and sloped, and allow less error. Every one fits in the pit with room for its sides to slump.
+ */
+VIZDIG_API FDigPlan PlanDig(int32 Number, int32 Level);

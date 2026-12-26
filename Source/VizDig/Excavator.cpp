@@ -23,7 +23,8 @@
 #include "SoilPit.h"
 
 static TAutoConsoleVariable<int32> CVarStart(TEXT("VizDig.Machine.Start"), -1, TEXT("Where the machine starts. -1: a new random place on the pad each time. 0: in place to dig. Any other number: that start, the same every time."));
-static TAutoConsoleVariable<int32> CVarStartLevel(TEXT("VizDig.Machine.StartLevel"), 3, TEXT("How hard random starts are to drive from. 1: a few meters off and nearly square. 5: anywhere on the pad, facing any way."));
+static TAutoConsoleVariable<int32> CVarView(TEXT("VizDig.Machine.View"), 0, TEXT("The view to start in. 0: around the machine. 1: the operator's. 2: the bucket."));
+static TAutoConsoleVariable<int32> CVarLevel(TEXT("VizDig.Level"), 1, TEXT("How hard the next job is, from 1 to 5. Sets how far off the machine starts, and how big, deep, sloped and exact the dig is."));
 static TAutoConsoleVariable<int32> CVarMachineLog(TEXT("VizDig.Machine.Log"), 0, TEXT("Write the arm's motion and loads for every frame to Saved/MachineLog.csv when play ends."));
 static TAutoConsoleVariable<int32> CVarMachineDemo(TEXT("VizDig.Machine.Demo"), 0, TEXT("Work the levers from a script. 1 digs, swings and dumps in a loop. 2 digs too deep, to stall the arm. 3 digs the job's target grade. 4 leans on hard ground, to lift the tracks. 5 pushes dirt by driving."));
 
@@ -158,6 +159,16 @@ namespace
 bool AExcavator::IsShortDemo()
 {
 	return CVarMachineDemo.GetValueOnGameThread() == 1;
+}
+
+int32 AExcavator::GetLevel()
+{
+	return FMath::Clamp(CVarLevel.GetValueOnGameThread(), 1, 5);
+}
+
+void AExcavator::SetLevel(int32 Level)
+{
+	CVarLevel->Set(FMath::Clamp(Level, 1, 5), ECVF_SetByConsole);
 }
 
 bool AExcavator::IsScripted()
@@ -632,7 +643,7 @@ AExcavator::AExcavator()
 	// Before the soil, so the soil sees where the bucket is this frame.
 	PrimaryActorTick.TickGroup = TG_PrePhysics;
 	AutoPossessPlayer = EAutoReceiveInput::Player0;
-	SetView(EExcavatorView::Machine);
+	SetView(EExcavatorView(FMath::Clamp(CVarView.GetValueOnGameThread(), 0, 2)));
 }
 
 USceneComponent* AExcavator::FindPart(const TCHAR* PartName) const
@@ -711,7 +722,7 @@ void AExcavator::GoToStart(bool bAtWork)
 {
 	const int32 Asked = CVarStart.GetValueOnGameThread();
 	StartNumber = 0;
-	StartLevel = FMath::Clamp(CVarStartLevel.GetValueOnGameThread(), 1, 5);
+	StartLevel = GetLevel();
 	FTransform At = Home;
 	if (!bAtWork && Asked != 0 && Site && Pit.IsValid())
 	{
@@ -738,7 +749,7 @@ void AExcavator::WriteLog()
 {
 	if (!Log.IsEmpty())
 	{
-		FFileHelper::SaveStringToFile(TEXT("time,boom_cm,stick_cm,bucket_cm,swing_deg,boom_v,stick_v,bucket_v,swing_v,soil_n,boom_n,stick_n,bucket_n,swing_nm,effort,payload_kg,truck_kg,pitch_deg,roll_deg,lift_cm,slide_mps,moved_x_cm,bucket_cm_up,drive_cms,track_n\n") + Log, *(FPaths::ProjectSavedDir() / TEXT("MachineLog.csv")));
+		FFileHelper::SaveStringToFile(TEXT("time,boom_cm,stick_cm,bucket_cm,swing_deg,boom_v,stick_v,bucket_v,swing_v,soil_n,boom_n,stick_n,bucket_n,swing_nm,effort,payload_kg,truck_kg,pitch_deg,roll_deg,lift_cm,slide_mps,moved_x_cm,bucket_cm_up,drive_cms,track_n,truck_mm,truck_nose_deg,truck_lean_deg,camera_cm\n") + Log, *(FPaths::ProjectSavedDir() / TEXT("MachineLog.csv")));
 	}
 }
 
@@ -1211,9 +1222,11 @@ void AExcavator::Tick(float DeltaSeconds)
 	if (CVarMachineLog.GetValueOnGameThread() != 0)
 	{
 		LogTime += Dt;
-		Log += FString::Printf(TEXT("%.4f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.0f,%.0f,%.3f,%.3f,%.2f,%.3f,%.2f,%.2f,%.1f,%.0f\n"), LogTime, BoomLength, StickLength, BucketLength, Swing,
+		Log += FString::Printf(TEXT("%.4f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.0f,%.0f,%.3f,%.3f,%.2f,%.3f,%.2f,%.2f,%.1f,%.0f,%.2f,%.3f,%.3f,%.2f\n"), LogTime, BoomLength, StickLength, BucketLength, Swing,
 			BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed, SwingAxis.Speed, SoilForce, Loads[0], Loads[1], Loads[2], Loads[3], Effort, FMath::Max(0.0, GetPayloadKg()), Truck.IsValid() ? Truck->GetLoadKg() : 0.0,
-			GetActorRotation().Pitch, GetActorRotation().Roll, 100.0 * Body.GetLift(), Body.GetSlideSpeed(), GetActorLocation().X - Home.GetLocation().X, GetBucketHeight(), DriveAxis.Speed, Body.GetTrackForce() | FVector2D(GetActorForwardVector()));
+			GetActorRotation().Pitch, GetActorRotation().Roll, 100.0 * Body.GetLift(), Body.GetSlideSpeed(), GetActorLocation().X - Home.GetLocation().X, GetBucketHeight(), DriveAxis.Speed, Body.GetTrackForce() | FVector2D(GetActorForwardVector()),
+			Truck.IsValid() ? 1000.0 * Truck->GetSuspension().GetHeave() : 0.0, Truck.IsValid() ? FMath::RadiansToDegrees(Truck->GetSuspension().GetTilt().X) : 0.0,
+			Truck.IsValid() ? FMath::RadiansToDegrees(Truck->GetSuspension().GetTilt().Y) : 0.0, bSpringSet ? FVector::Dist(SpringAt, SpringMount) : 0.0);
 	}
 }
 
@@ -1229,6 +1242,7 @@ void AExcavator::PossessedBy(AController* NewController)
 void AExcavator::SetView(EExcavatorView NewView)
 {
 	View = NewView;
+	bSpringSet = false;
 	// Bucket and operator angles are relative to the house, so those views swing with it.
 	Orbit = View == EExcavatorView::Machine ? FRotator(-20, 125, 0) : View == EExcavatorView::Bucket ? FRotator(-12, -100, 0) : FRotator(-12, 0, 0);
 	OrbitDistance = View == EExcavatorView::Machine ? 1700.0 : 650.0;
@@ -1254,6 +1268,35 @@ void AExcavator::ReadView(const APlayerController& Player, double Dt)
 	if (FMath::Abs(Zoom) > 0.1) { OrbitDistance = FMath::Clamp(OrbitDistance * FMath::Exp(-1.2 * Zoom * Dt), 250.0, 4000.0); }
 }
 
+FVector AExcavator::Spring(const FVector& Mount, double Dt, double Hertz, double Damping, double MaxCm)
+{
+	// Starting somewhere else is a cut, not a jolt.
+	if (!bSpringSet || Dt <= 0.0 || FVector::DistSquared(Mount, SpringMount) > FMath::Square(100.0))
+	{
+		if (!bSpringSet || Dt > 0.0)
+		{
+			SpringAt = SpringMount = Mount;
+			SpringSpeed = FVector::ZeroVector;
+			bSpringSet = true;
+		}
+		return SpringAt - Mount;
+	}
+	const FVector From = SpringMount, MountSpeed = (Mount - From) / Dt;
+	SpringMount = Mount;
+	const double Rate = UE_DOUBLE_TWO_PI * Hertz;
+	const int32 Substeps = FMath::Clamp(FMath::CeilToInt32(Dt / 0.004), 1, 25);
+	const double H = Dt / Substeps;
+	for (int32 Substep = 1; Substep <= Substeps; ++Substep)
+	{
+		// Pulled by where the mount is and damped by how it moves, so a steady swing or drive doesn't leave it behind.
+		SpringSpeed += (Rate * Rate * (FMath::Lerp(From, Mount, double(Substep) / Substeps) - SpringAt) + 2.0 * Damping * Rate * (MountSpeed - SpringSpeed)) * H;
+		SpringAt += SpringSpeed * H;
+	}
+	const FVector Off = (SpringAt - Mount).GetClampedToMaxSize(MaxCm);
+	SpringAt = Mount + Off;
+	return Off;
+}
+
 void AExcavator::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	OutResult.FOV = 70.f;
@@ -1274,11 +1317,23 @@ void AExcavator::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 		OutResult.Location = House->GetComponentTransform().TransformPosition(FVector(0, -30, 45) - HousePivot);
 		// The cab leans with the machine.
 		OutResult.Rotation = (FQuat::FindBetweenNormals(FVector::UpVector, GetActorUpVector()) * Turned.Quaternion()).Rotator();
+		// The operator's head sways on a sprung seat, and nods as it does.
+		const FVector Off = Spring(OutResult.Location, DeltaTime, 2.2, 0.35, 9.0);
+		const FVector Ahead = FRotator(0.0, Facing, 0.0).Vector(), Side = FVector::CrossProduct(FVector::UpVector, Ahead);
+		OutResult.Location += Off;
+		constexpr double DegreesPerCm = 0.22;
+		OutResult.Rotation.Pitch -= DegreesPerCm * (Off | Ahead);
+		OutResult.Rotation.Roll += DegreesPerCm * (Off | Side);
 		return;
 	}
-	const FVector Target = View == EExcavatorView::Machine
+	FVector Target = View == EExcavatorView::Machine
 		? GetActorLocation() + FRotator(0.0, GetActorRotation().Yaw, 0.0).RotateVector(FVector(560, 40, 110))
 		: Bucket->GetComponentTransform().TransformPosition(FVector(0, 40, -90));
+	if (View == EExcavatorView::Bucket)
+	{
+		// This one hangs from the arm, so it is looser.
+		Target += Spring(Target, DeltaTime, 1.6, 0.4, 25.0);
+	}
 	OutResult.Location = Target - Turned.Vector() * OrbitDistance;
 	OutResult.Location.Z = FMath::Max(OutResult.Location.Z, GetActorLocation().Z + 30.0);
 	OutResult.Rotation = (Target - OutResult.Location).Rotation();

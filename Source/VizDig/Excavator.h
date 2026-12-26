@@ -168,6 +168,9 @@ public:
 	const FTransform& GetWorkSpot() const { return HasActorBegunPlay() || IsActorBeginningPlay() ? Home : GetActorTransform(); }
 	/** Which random start this is, or 0 if the machine started at the dig. */
 	int32 GetStartNumber() const { return StartNumber; }
+	/** How hard the next job is, from 1 to 5. */
+	static int32 GetLevel();
+	static void SetLevel(int32 Level);
 	int32 GetStartLevel() const { return StartNumber > 0 ? StartLevel : 0; }
 	/** What the operator or the script asked for this frame. */
 	const FExcavatorLevers& GetLevers() const { return LastLevers; }
@@ -284,4 +287,11 @@ private:
 	FRotator Orbit = FRotator::ZeroRotator;
 	double OrbitDistance = 0.0;
 	void SetView(EExcavatorView NewView);
+	/** Where the camera is and how fast it moves, held to its mount by a spring. World space. */
+	FVector SpringAt = FVector::ZeroVector;
+	FVector SpringSpeed = FVector::ZeroVector;
+	FVector SpringMount = FVector::ZeroVector;
+	bool bSpringSet = false;
+	/** Follows Mount like a head on a neck or a camera on a rubber mount. Returns how far it is from the mount, in centimeters. */
+	FVector Spring(const FVector& Mount, double Dt, double Hertz, double Damping, double MaxCm);
 };

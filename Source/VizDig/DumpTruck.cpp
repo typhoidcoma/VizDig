@@ -66,16 +66,29 @@ USceneComponent* ADumpTruck::FindPart(const TCHAR* PartName) const
 
 FTransform ADumpTruck::BedFrame() const
 {
-	return FTransform(SideTurn(FMath::DegreesToRadians(Tip)), ToModel(Hinge)) * GetActorTransform();
+	return FTransform(SideTurn(FMath::DegreesToRadians(Tip)), ToModel(Hinge)) * Suspension.GetSway() * GetActorTransform();
 }
 
 void ADumpTruck::ApplyPose()
 {
 	SetActorLocation(Home.TransformPosition(FVector(0.0, -Travel, 0.0)));
 	const double Angle = FMath::DegreesToRadians(Tip);
+	const FTransform Sway = Suspension.GetSway();
+	const auto Set = [&](USceneComponent* Part, const FTransform& Rest)
+	{
+		const FTransform Now = Rest * Sway;
+		Part->SetRelativeLocationAndRotation(Now.GetLocation(), Now.GetRotation());
+	};
+	for (const TPair<TWeakObjectPtr<USceneComponent>, FTransform>& Part : Sprung)
+	{
+		if (Part.Key.IsValid())
+		{
+			Set(Part.Key.Get(), Part.Value);
+		}
+	}
 	if (USceneComponent* Bed = FindPart(TEXT("Bed")))
 	{
-		Bed->SetRelativeLocationAndRotation(ToModel(Hinge), SideTurn(Angle));
+		Set(Bed, FTransform(SideTurn(Angle), ToModel(Hinge)));
 	}
 	const FVector2D Arm = RamTop - Hinge;
 	const FVector2D Top = Hinge + FVector2D(FMath::Cos(Angle) * Arm.X - FMath::Sin(Angle) * Arm.Y, FMath::Sin(Angle) * Arm.X + FMath::Cos(Angle) * Arm.Y);
@@ -83,11 +96,11 @@ void ADumpTruck::ApplyPose()
 	const FQuat Lean = SideTurn(FMath::Atan2(FVector2D::CrossProduct(Rest, Now), FVector2D::DotProduct(Rest, Now)));
 	if (USceneComponent* Barrel = FindPart(TEXT("RamBarrel")))
 	{
-		Barrel->SetRelativeLocationAndRotation(ToModel(RamBase), Lean);
+		Set(Barrel, FTransform(Lean, ToModel(RamBase)));
 	}
 	if (USceneComponent* Rod = FindPart(TEXT("RamRod")))
 	{
-		Rod->SetRelativeLocationAndRotation(ToModel(Top), Lean);
+		Set(Rod, FTransform(Lean, ToModel(Top)));
 	}
 	for (const TCHAR* Name : { TEXT("Wheel0"), TEXT("Wheel1"), TEXT("Wheel2") })
 	{
@@ -110,6 +123,15 @@ void ADumpTruck::BeginPlay()
 		Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 		Mesh->SetGenerateOverlapEvents(false);
 	}
+	for (USceneComponent* Part : RootComponent->GetAttachChildren())
+	{
+		// The wheels stay on the ground, and the rest are posed on their own.
+		const FString PartName = Part->GetName();
+		if (!PartName.StartsWith(TEXT("Wheel")) && PartName != TEXT("Bed") && !PartName.StartsWith(TEXT("Ram")))
+		{
+			Sprung.Emplace(Part, Part->GetRelativeTransform());
+		}
+	}
 	for (ASoilPit* Found : TActorRange<ASoilPit>(GetWorld()))
 	{
 		Pit = Found;
@@ -130,6 +152,8 @@ void ADumpTruck::Reset()
 	Passes = 0;
 	bHeldUp = false;
 	DriveAxis = TipAxis = FMachineAxis();
+	Suspension.Reset();
+	LastSpeed = 0.0;
 	ApplyPose();
 	if (Pit.IsValid())
 	{
@@ -174,6 +198,33 @@ void ADumpTruck::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	// The same clamp as the excavator, so truck and soil stay in step.
 	const double Dt = FMath::Min(double(DeltaSeconds), 1.0 / 30.0);
+	Work(Dt);
+	Sway(Dt);
+	ApplyPose();
+	MarkGround();
+	if (Pit.IsValid())
+	{
+		Pit->Soil->SetContainer(BedShape(), BedFrame());
+	}
+}
+
+void ADumpTruck::Sway(double Dt)
+{
+	if (!Pit.IsValid() || Dt <= 0.0)
+	{
+		return;
+	}
+	const FSoilLoad Load = Pit->Soil->GetLoad();
+	const FTransform ToTruck = GetActorTransform();
+	// It reverses as Travel grows.
+	const double Speed = -DriveAxis.Speed, Accel = (Speed - LastSpeed) / Dt / 100.0;
+	LastSpeed = Speed;
+	Suspension.Step(Dt, Load.ContainerKg, ToTruck.InverseTransformPositionNoScale(BedFrame().GetLocation()) / 100.0,
+		ToTruck.InverseTransformVectorNoScale(Load.ContainerForce), ToTruck.InverseTransformVectorNoScale(Load.ContainerTorque), FMath::Clamp(Accel, -3.0, 3.0));
+}
+
+void ADumpTruck::Work(double Dt)
+{
 	if (Stage == ETruckStage::Parked)
 	{
 		CountPasses(Dt);
@@ -261,12 +312,6 @@ void ADumpTruck::Tick(float DeltaSeconds)
 	}
 	default:
 		break;
-	}
-	ApplyPose();
-	MarkGround();
-	if (Pit.IsValid())
-	{
-		Pit->Soil->SetContainer(BedShape(), BedFrame());
 	}
 }
 

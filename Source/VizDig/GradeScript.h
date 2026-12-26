@@ -85,6 +85,9 @@ private:
 	/** How long the machine has been driving to where it stands next. */
 	double DriveTime = 0.0;
 	int32 Buckets = 0;
+	/** What was in the bucket and the truck before the last dump. */
+	double BucketKg = 0.0;
+	double TruckKg = 0.0;
 	/** Passes since the last dump. */
 	int32 Passes = 0;
 	/** The moves under way end at the truck. */

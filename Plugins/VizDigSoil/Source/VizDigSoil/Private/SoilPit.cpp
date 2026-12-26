@@ -373,6 +373,8 @@ private:
 					Load.Force = Totals[0].Force(Settings, Slot.Seconds);
 					Load.Torque = Totals[0].Torque(Settings, Slot.Seconds);
 					Load.PayloadKg = Totals[0].CavityParticles(Slot.NumSteps) * Settings.ParticleMassKg();
+					Load.ContainerForce = Totals[1].Force(Settings, Slot.Seconds);
+					Load.ContainerTorque = Totals[1].Torque(Settings, Slot.Seconds);
 					Load.NumAwake = Totals[0].NumAwake();
 					Load.ContainerKg = Totals[1].CavityParticles(Slot.NumSteps) * Settings.ParticleMassKg();
 				}
@@ -615,6 +617,8 @@ FSoilLoad USoilComponent::GetLoad() const
 		Load = State->GetLoad();
 		Load.Force = GetComponentQuat().RotateVector(Load.Force);
 		Load.Torque = GetComponentQuat().RotateVector(Load.Torque);
+		Load.ContainerForce = GetComponentQuat().RotateVector(Load.ContainerForce);
+		Load.ContainerTorque = GetComponentQuat().RotateVector(Load.ContainerTorque);
 	}
 	return Load;
 }

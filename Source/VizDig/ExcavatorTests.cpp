@@ -364,6 +364,51 @@ bool FVizDigTruckBedTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigTruckSuspensionTest, "VizDig.Machine.TruckSettlesUnderLoad", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigTruckSuspensionTest::RunTest(const FString& Parameters)
+{
+	const FVector Hinge(0.0, -3.08, 1.43);
+	for (const double Dt : { 1.0 / 144.0, 1.0 / 60.0, 1.0 / 30.0 })
+	{
+		FTruckSuspension Truck;
+		// Soil's push comes three frames late, and includes the load being shaken by the bed.
+		TArray<double> Late = { 0.0, 0.0, 0.0 };
+		double LastHeave = 0.0, LastSpeed = 0.0, Lowest = 0.0, Biggest = 0.0;
+		const auto Run = [&](double Kg, const FVector& Middle, double Seconds)
+		{
+			Lowest = Biggest = 0.0;
+			for (double T = 0.0; T < Seconds; T += Dt)
+			{
+				const double Speed = (Truck.GetHeave() - LastHeave) / Dt;
+				Late.Add(-Kg * (9.81 + (Speed - LastSpeed) / Dt));
+				LastHeave = Truck.GetHeave();
+				LastSpeed = Speed;
+				const FVector Force(0.0, 0.0, Late[0]);
+				Late.RemoveAt(0);
+				Truck.Step(Dt, Kg, Hinge, Force, FVector::CrossProduct(Middle - Hinge, Force), 0.0);
+				Lowest = FMath::Min(Lowest, Truck.GetHeave());
+				Biggest = T > Seconds - 1.0 ? FMath::Max(Biggest, FMath::Abs(Truck.GetHeave() - LastHeave) / Dt) : 0.0;
+			}
+		};
+		Run(2000.0, FVector(0.6, -1.5, 2.0), 6.0);
+		const double Bucket = Truck.GetHeave(), Lean = Truck.GetTilt().Y, BucketLowest = Lowest;
+		Run(25000.0, FVector(0.0, -1.5, 2.0), 10.0);
+		const double Full = Truck.GetHeave(), Pitch = Truck.GetTilt().X, Shake = Biggest;
+		Run(0.0, FVector::ZeroVector, 10.0);
+		AddInfo(FString::Printf(TEXT("MACHINE truck dt=%.4f bucket_mm=%.1f (lowest %.1f) lean_deg=%.3f full_mm=%.1f pitch_deg=%.2f shake_mm_s=%.2f empty_mm=%.3f"), Dt, 1000.0 * Bucket, 1000.0 * BucketLowest,
+			FMath::RadiansToDegrees(Lean), 1000.0 * Full, FMath::RadiansToDegrees(Pitch), 1000.0 * Shake, 1000.0 * Truck.GetHeave()));
+		TestTrue(TEXT("One bucket sinks it a few millimeters"), Bucket < -0.002 && Bucket > -0.015);
+		TestTrue(TEXT("It dips further before it settles"), BucketLowest < 1.1 * Bucket);
+		TestTrue(TEXT("It leans toward the load"), Lean > 0.0);
+		TestTrue(TEXT("A full load sinks it 4 to 10 cm"), Full < -0.04 && Full > -0.10);
+		TestTrue(TEXT("A load near the back lifts the nose"), Pitch > 0.0);
+		TestTrue(TEXT("A full load comes to rest"), Shake < 0.001);
+		TestNearlyEqual(TEXT("Empty again, it rises back"), Truck.GetHeave(), 0.0, 0.0005);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigAxisTest, "VizDig.Machine.CylindersStopSoftly", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FVizDigAxisTest::RunTest(const FString& Parameters)

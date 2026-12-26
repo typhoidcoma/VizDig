@@ -26,8 +26,10 @@ Buffer<uint> ShownArgsIn;
 RWBuffer<uint> OutDrawArgs;
 RWBuffer<float> OutPositions;
 RWBuffer<uint> OutTangents;
+// Red: shade over 1.25. Green and blue: where the vertex lies on the clod, seen along one of its own axes. Alpha: random for each clod.
 RWBuffer<uint> OutColors;
 // From each vertex to where it was last frame, in centimeters: two texture coordinates of two half floats. The material reads it.
+// The fourth is random for each clod. With alpha, it picks the piece of the texture the clod is cut from.
 RWBuffer<uint> OutMotion;
 
 // The insides of the steel containers, in the solver's frame and in meters. Match the solver's limits.
@@ -100,17 +102,19 @@ void BuildClod(FSoilParticle P, uint Slot, uint Seed)
 	const float3 Center = OriginCm + KeepInside(P.Position, P.Position * 100.0 + Offset, 1.3 * Size);
 
 	const float Shade = lerp(0.8, 1.15, Random(Seed));
-	const float3 Tint = lerp(float3(0.44, 0.35, 0.27), float3(0.29, 0.20, 0.14), saturate(P.Pad)) * Shade;
-	const uint3 C = uint3(saturate(Tint) * 255.0);
-	const uint Color = C.b | (C.g << 8) | (C.r << 16) | 0xff000000u;
+	// Deeper soil is darker.
+	const uint Tone = uint(saturate(Shade * lerp(1.0, 0.58, saturate(P.Pad)) / 1.25) * 255.0);
+	const uint Piece = uint(Random(Seed) * 255.0);
 
 	const float3 Back = -100.0 * MovedSeconds * P.Velocity;
-	const uint2 Motion = uint2(f32tof16(Back.x) | (f32tof16(Back.y) << 16), f32tof16(Back.z));
+	const uint2 Motion = uint2(f32tof16(Back.x) | (f32tof16(Back.y) << 16), f32tof16(Back.z) | (f32tof16(Random(Seed)) << 16));
 
 	for (uint V = 0; V < 6; ++V)
 	{
 		float3 D = 0;
 		D[V >> 1] = (V & 1) ? 1.0 : -1.0;
+		// The clod's own X and Y. No face is edge-on to that view, so the texture never smears.
+		const uint2 On = uint2(round(127.5 + 127.5 * D.xy));
 		D += 2.0 * cross(Q.xyz, cross(Q.xyz, D) + Q.w * D);
 		const float3 Corner = Center + D * Size * lerp(0.7, 1.3, Random(Seed));
 		const uint Index = Slot * 6 + V;
@@ -120,7 +124,7 @@ void BuildClod(FSoilParticle P, uint Slot, uint Seed)
 		const float3 T = normalize(cross(D, abs(D.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0)));
 		OutTangents[Index * 2 + 0] = PackSigned(float4(T, 0));
 		OutTangents[Index * 2 + 1] = PackSigned(float4(D, 1));
-		OutColors[Index] = Color;
+		OutColors[Index] = On.y | (On.x << 8) | (Tone << 16) | (Piece << 24);
 		OutMotion[Index * 2 + 0] = Motion.x;
 		OutMotion[Index * 2 + 1] = Motion.y;
 	}

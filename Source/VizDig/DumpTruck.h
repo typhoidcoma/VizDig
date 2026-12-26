@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "HydraulicLinkage.h"
 #include "SoilBucket.h"
+#include "TruckSuspension.h"
 #include "DumpTruck.generated.h"
 
 class ASoilPit;
@@ -55,6 +56,9 @@ public:
 	/** Waiting for the machine to get out of its way. */
 	bool IsHeldUp() const { return bHeldUp; }
 
+	/** How the body sits on its springs. */
+	const FTruckSuspension& GetSuspension() const { return Suspension; }
+
 	/** Soil in the bed, up to its rim. */
 	double GetLoadKg() const;
 
@@ -82,6 +86,10 @@ private:
 	USceneComponent* FindPart(const TCHAR* PartName) const;
 	FTransform BedFrame() const;
 	void ApplyPose();
+	/** The body moves on its springs under the load and the brakes. */
+	void Sway(double Dt);
+	/** Drives, tips and parks. */
+	void Work(double Dt);
 	void CountPasses(double Dt);
 	/** Leaves tire marks and dust. */
 	void MarkGround();
@@ -109,6 +117,11 @@ private:
 	double Tip = 0.0;
 	FMachineAxis DriveAxis;
 	FMachineAxis TipAxis;
+	FTruckSuspension Suspension;
+	/** Everything that rides on the springs, and where it rests. */
+	TArray<TPair<TWeakObjectPtr<USceneComponent>, FTransform>> Sprung;
+	/** Forward speed last frame, in cm/s. */
+	double LastSpeed = 0.0;
 	bool bHeldUp = false;
 	int32 Passes = 0;
 	/** Load when the last pass was counted, and last frame, in kilograms. */

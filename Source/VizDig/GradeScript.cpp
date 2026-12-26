@@ -176,7 +176,7 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	const FSoilHeightfield& Ground = Job.GetGround();
 	const FGradeTarget Target = Job.GetTarget();
 	FLane* Lane = nullptr;
-	double MostCut = 0.0, Height = 0.0;
+	double MostCut = 0.0, Left = 0.0;
 	const bool bLoaded = LoadKg > LeastLoadKg;
 	const double RoomM3 = bLoaded ? (MostFull / Job.FillFactor(1.0) - LoadKg) / Job.GetPit()->Soil->GetDensity() : UE_BIG_NUMBER;
 	for (FLane& Try : Lanes)
@@ -192,12 +192,12 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 			const FVector2D At = Ground.OriginM + FVector2D(I % Ground.Size.X + 0.5, I / Ground.Size.X + 0.5) * Ground.CellSizeM;
 			const double Above = Ground.HeightsM[I] - Target.HeightAt(At);
 			Cut += Above > 0.01 * Job.Tolerance ? Above * FMath::Square(Ground.CellSizeM) : 0.0;
-			Sum += 100.0 * Ground.HeightsM[I] / Try.Cells.Num();
+			Sum += 100.0 * Above / Try.Cells.Num();
 		}
 		if (Cut > MostCut && Cut < RoomM3)
 		{
 			MostCut = Cut;
-			Height = Sum;
+			Left = Sum;
 			Lane = &Try;
 		}
 	}
@@ -216,12 +216,18 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	++Passes;
 	const double Near = Lane->Near, Far = Lane->Far, At = Lane->Swing;
 	// Take the last few centimeters in one go rather than leave a sliver for another pass.
-	const double Left = Height + Job.Depth;
 	const bool bFinal = Left < 1.4 * LayerCm;
 	Lane->FinalPasses += bFinal;
 	// Teeth down to cut. To finish, lay the bucket flat so its floor planes the ground instead of the teeth raking it.
 	const bool bShave = Lane->FinalPasses > 1 && Lane->TimesStuck == 0;
-	const double Deep = (bFinal ? Job.Depth - (bShave ? SpareCm : LeaveCm) : -Height + LayerCm) - AExcavator::CutsBelowCm;
+	const double Above = (bFinal ? (bShave ? SpareCm : LeaveCm) : Left - LayerCm) + AExcavator::CutsBelowCm;
+	// The cut runs parallel to the finished surface, which may slope.
+	const FTransform ToPit = Machine.GetActorTransform() * Job.GetPit()->Soil->GetComponentTransform().Inverse();
+	const auto Floor = [&](double Reach)
+	{
+		const FVector2D P(FMath::Cos(FMath::DegreesToRadians(At)) * Reach, FMath::Sin(FMath::DegreesToRadians(At)) * Reach);
+		return 100.0 * Target.HeightAt(FVector2D(ToPit.TransformPosition(FVector(P, 0.0))) / 100.0) + Above;
+	};
 
 	// Top speed over average speed.
 	const auto Peak = [](EPace Pace) { return Pace == EPace::Steady ? 1.0 : Pace == EPace::SlowToStop ? 2.0 : 1.5; };
@@ -250,20 +256,20 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	// With dirt already on its floor, the bucket goes in flatter so it doesn't pour out.
 	const double Entry = bLoaded ? 14.0 : 25.0;
 	Bucket(FMath::Max(2.0, SwingTime(Swing - At)), Far + 34, 30, Entry, false, EPace::EaseBothEnds);
-	Bucket(1.2, Far + 34, -Deep, Entry);
+	Bucket(1.2, Far + 34, Floor(Far + 34), Entry);
 	const double Cutting = bShave ? 1.0 : 6.0;
-	Bucket(1.0, Far - 5, -Deep, 14);
-	Bucket(0.7, Far - 45, -Deep, 7);
+	Bucket(1.0, Far - 5, Floor(Far - 5), 14);
+	Bucket(0.7, Far - 45, Floor(Far - 45), 7);
 	if (bShave)
 	{
 		// Not until the heel, which is well behind the teeth, is off the bank at the far end.
-		Bucket(1.7, Far - 210, -Deep, Cutting);
+		Bucket(1.7, Far - 210, Floor(Far - 210), Cutting);
 	}
-	Bucket(bShave ? 1.2 : 2.9, Near - 6, -Deep, Cutting);
+	Bucket(bShave ? 1.2 : 2.9, Near - 6, Floor(Near - 6), Cutting);
 	// The boom is dropping fast by now. Feather it to a stop before the curl, or the bucket plunges.
-	Bucket(1.0, Near - 46, -Deep, Cutting, true, EPace::SlowToStop);
+	Bucket(1.0, Near - 46, Floor(Near - 46), Cutting, true, EPace::SlowToStop);
 	// Lift while it curls, because the heel rolls under the load and presses in.
-	Bucket(2.4, Near - 72, -Deep + 8, -30, true, EPace::EaseBothEnds);
+	Bucket(2.4, Near - 72, Floor(Near - 72) + 8, -30, true, EPace::EaseBothEnds);
 	Bucket(1.0, Near - 75, 30, -40);
 	Lifted = Keys.Num();
 	return true;
@@ -303,6 +309,8 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 		else if (Passes > 0 && Machine.GetPayloadKg() > LeastLoadKg)
 		{
 			++Buckets;
+			BucketKg = Machine.GetPayloadKg();
+			TruckKg = Truck ? Truck->GetLoadKg() : 0.0;
 			PlanDump(Machine, Lengths, Swing);
 		}
 		else if (Passes >= MaxPasses)
@@ -385,8 +393,9 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 	else if ((Time >= Key.Seconds && Behind < 1.0) || Stalled > GiveUpAfter)
 	{
 		Time = Stalled = 0.0;
-		// The truck leaves when it has no room for another bucket, as on a real job.
-		if (++Next == Keys.Num() && bDumping && Truck && Truck->IsFull(1.0 / Job.FillFactor(1.0)))
+		// The truck leaves when it has no room for another bucket, as on a real job. Or when most of this one ran off the heap.
+		constexpr double Kept = 0.4;
+		if (++Next == Keys.Num() && bDumping && Truck && (Truck->IsFull(1.0 / Job.FillFactor(1.0)) || Truck->GetLoadKg() - TruckKg < Kept * BucketKg))
 		{
 			Truck->StartTrip();
 		}

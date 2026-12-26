@@ -79,6 +79,9 @@ public:
 	const ADumpTruck* GetTruck() const { return Truck.Get(); }
 	const ASoilPit* GetPit() const { return Pit.Get(); }
 	FGradeTarget GetTarget() const;
+	/** Which random dig this is, and how hard. Zero for the standard job. */
+	int32 GetPitNumber() const { return PitNumber; }
+	int32 GetPitLevel() const { return PitNumber > 0 ? PitLevel : 0; }
 	/** Error before any digging. */
 	double GetStartRmsCm() const { return StartResult.RmsCm; }
 	/** Soil put in the truck since the job began. */
@@ -120,6 +123,8 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
+	/** Sets the target: a random dig, or the standard one set on this actor. */
+	void ChoosePit();
 	void UpdateOverlay();
 	void WriteReport();
 	/** Finds the best earlier runs of this same job among the saved reports. */
@@ -137,6 +142,10 @@ private:
 	TWeakObjectPtr<AExcavator> Machine;
 	TWeakObjectPtr<ADumpTruck> Truck;
 	EJobStage Stage = EJobStage::Ready;
+	/** The target set on this actor. */
+	FDigPlan Standard;
+	int32 PitNumber = 0;
+	int32 PitLevel = 0;
 	FSoilHeightfield Ground;
 	FGradeResult Result;
 	FCycleTimer Timer;

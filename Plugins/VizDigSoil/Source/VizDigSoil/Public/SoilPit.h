@@ -19,6 +19,9 @@ struct FSoilLoad
 	FVector Torque = FVector::ZeroVector;
 	/** Soil inside the bucket. */
 	double PayloadKg = 0.0;
+	/** What the soil does to the container, its weight included. Torque is about the container's origin. World directions. */
+	FVector ContainerForce = FVector::ZeroVector;
+	FVector ContainerTorque = FVector::ZeroVector;
 	/** Soil inside the container, up to its rim. */
 	double ContainerKg = 0.0;
 	/** Particles being simulated. The rest are asleep. */

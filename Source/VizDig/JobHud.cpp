@@ -202,7 +202,8 @@ void UJobHud::PaintGrade(FHudPainter& P) const
 	constexpr float W = 380.f;
 	P.Panel(A, FVector2f(W, 262.f));
 	P.Title(TEXT("GRADE"), A + FVector2f(Pad, 14), W - 2.f * Pad);
-	P.Label(FString::Printf(TEXT("Target %.0f cm deep, \u00B1%.0f cm"), Job->Depth, Job->Tolerance), A + FVector2f(W - Pad, 16), EAlign::Right);
+	const FString Slope = Job->Slope != 0.0 ? FString::Printf(TEXT(", %.0f%% slope"), FMath::Abs(Job->Slope)) : FString();
+	P.Label(FString::Printf(TEXT("%s%.0f cm deep%s, \u00B1%g cm"), Job->GetPitNumber() > 0 ? *FString::Printf(TEXT("Level %d: "), Job->GetPitLevel()) : TEXT(""), Job->Depth, *Slope, Job->Tolerance), A + FVector2f(W - Pad, 16), EAlign::Right);
 	P.Value(Number(Now.RmsCm, 1), TEXT("cm"), A + FVector2f(Pad, 42), 40.f, Bone);
 	P.Label(TEXT("RMS grade error"), A + FVector2f(Pad, 104));
 	P.Value(Number(100.0 * Now.InTolerance, 0), TEXT("%"), A + FVector2f(W - Pad, 42), 40.f, Bone, EAlign::Right);
@@ -545,18 +546,19 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 	const float Y = P.Height - Margin - 20.f;
 	const FString Keys = Machine->IsOnGamepad()
 		? TEXT("L stick: stick, swing    R stick: boom, bucket    LB + sticks: tracks    A truck    B grade assist    X overlay    Y view    D-pad look    LT/RT zoom    Hold: View finish, Menu restart, RB script")
-		: TEXT("W/S stick    A/D swing    Up/Down boom    Left/Right bucket    Space + WASD drive    Shift slow    F grade assist    T truck    G overlay    J finish    R restart    P watch script    1 2 3 views");
+		: TEXT("W/S stick    A/D swing    Up/Down boom    Left/Right bucket    Space + WASD drive    Shift slow    F grade assist    T truck    G overlay    J finish    R restart    P watch script    1 2 3 views    PgUp/PgDn next level ") + FString::FromInt(AExcavator::GetLevel());
 	const FSlateFontInfo Font = P.Words(12.f);
 	const float W = P.Measure(Keys, Font).X + 36.f;
 	P.Panel(FVector2f(Margin, Y - 7.f), FVector2f(W, 30));
 	P.Text(Keys, FVector2f(Margin + 18.f, Y - 1.f), Font, Bone);
 	if (Now.Fps > 0.0 && Job.IsValid())
 	{
-		const FString Speed = FString::Printf(TEXT("%.0f fps   %.1f ms GPU   %s of %s grains awake"), Now.Fps, Now.GpuMs,
-			*FText::AsNumber(Job->GetPit()->Soil->GetLoad().NumAwake).ToString(), *FText::AsNumber(Job->GetPit()->Soil->GetNumParticles()).ToString());
+		const FString Speed = FString::Printf(TEXT("%.0f fps   %.1f ms GPU   %s grains awake"), Now.Fps, Now.GpuMs, *FText::AsNumber(Job->GetPit()->Soil->GetLoad().NumAwake).ToString());
 		const float SpeedWidth = P.Measure(Speed, Font).X + 28.f;
-		P.Panel(FVector2f(P.Width - Margin - SpeedWidth, Y - 7.f), FVector2f(SpeedWidth, 30));
-		P.Text(Speed, FVector2f(P.Width - Margin - 14.f, Y - 1.f), Font, Steel, EAlign::Right);
+		// Above the keys if there is no room beside them.
+		const float SpeedY = Margin + W + 12.f > P.Width - Margin - SpeedWidth ? Y - 40.f : Y;
+		P.Panel(FVector2f(P.Width - Margin - SpeedWidth, SpeedY - 7.f), FVector2f(SpeedWidth, 30));
+		P.Text(Speed, FVector2f(P.Width - Margin - 14.f, SpeedY - 1.f), Font, Steel, EAlign::Right);
 	}
 }
 
@@ -629,7 +631,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 		FSlateDrawElement::MakeLines(P.Out, P.Layer + 4, P.At(Tick, FVector2f(26, 26)), TArray<FVector2f>{ { 7.f, 13.5f }, { 11.5f, 18.f }, { 19.f, 9.f } }, ESlateDrawEffect::None, Carbon, true, 3.f);
 	}
 	const int32 Seconds = FMath::RoundToInt(Timer.GetElapsed());
-	P.Label(FString::Printf(TEXT("Site %d     %d:%02d on the clock"), Job->GetSiteSeed(), Seconds / 60, Seconds % 60), A + FVector2f(W - Edge, 62), EAlign::Right);
+	P.Label(FString::Printf(TEXT("%s     %d:%02d on the clock"), Job->GetPitNumber() > 0 ? *FString::Printf(TEXT("Level %d, pit %d"), Job->GetPitLevel(), Job->GetPitNumber()) : TEXT("Standard pit"), Seconds / 60, Seconds % 60), A + FVector2f(W - Edge, 62), EAlign::Right);
 
 	// Headline numbers.
 	const float TileW = (W - 2.f * Edge) / 5.f;
@@ -641,7 +643,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 		P.Label(Note, At + FVector2f(0, 72));
 	};
 	Tile(0, TEXT("RMS grade error"), Number(Grade.RmsCm, 1), TEXT("cm"), FString::Printf(TEXT("from %.1f cm"), Job->GetStartRmsCm()));
-	Tile(1, TEXT("In tolerance"), Number(100.0 * Grade.InTolerance, 0), TEXT("%"), FString::Printf(TEXT("goal %.0f%% within \u00B1%.0f cm"), Job->Goal, Job->Tolerance));
+	Tile(1, TEXT("In tolerance"), Number(100.0 * Grade.InTolerance, 0), TEXT("%"), FString::Printf(TEXT("goal %.0f%% within \u00B1%g cm"), Job->Goal, Job->Tolerance));
 	Tile(2, TEXT("Dug too deep"), Number(Grade.FillM3, 2), TEXT("m\u00B3"), FString::Printf(TEXT("%.2f m\u00B3 left to cut"), Grade.CutM3));
 	Tile(3, TEXT("Moved"), Tonnes(Job->GetMovedKg()), TEXT("t"), FString::Printf(TEXT("%.0f t/h"), Job->GetTonnesPerHour()));
 	Tile(4, TEXT("Average work cycle"), Number(Average.Working(), 1), TEXT("s"), FString::Printf(TEXT("%.0f%% bucket fill"), 100.0 * Job->FillFactor(Average.LoadKg)));
@@ -702,7 +704,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	P.Box(A + FVector2f(Edge, H - 58), FVector2f(W - 2.f * Edge, 1), Line);
 	const FString Saved = Job->GetReportPath().IsEmpty() ? FString(TEXT("The report could not be saved.")) : FString::Printf(TEXT("Saved as %s"), *FPaths::GetCleanFilename(Job->GetReportPath()));
 	P.Text(Saved, A + FVector2f(Edge, H - 41), P.Words(12.f), Steel);
-	P.Text(Machine->IsOnGamepad() ? TEXT("Hold Menu to dig again     Hold RB to watch the script") : TEXT("R to dig again     P to watch the script"), A + FVector2f(W - Edge, H - 41), P.Words(13.f, true), Bone, EAlign::Right);
+	P.Text(Machine->IsOnGamepad() ? FString::Printf(TEXT("D-pad left/right: next level %d     Hold Menu to dig again     Hold RB to watch the script"), AExcavator::GetLevel()) : FString::Printf(TEXT("PgUp/PgDn: next level %d     R to dig again     P to watch the script"), AExcavator::GetLevel()), A + FVector2f(W - Edge, H - 41), P.Words(13.f, true), Bone, EAlign::Right);
 	P.Layer -= 4;
 }
 

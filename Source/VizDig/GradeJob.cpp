@@ -21,8 +21,13 @@
 #include "SoilPit.h"
 #include "TextureResource.h"
 
+static TAutoConsoleVariable<int32> CVarPit(TEXT("VizDig.Job.Pit"), -1, TEXT("What to dig after the next restart. -1: a random pit of the current level, or the standard one for the script. 0: the standard pit. Otherwise the number of a random pit, which is always the same."));
+
 namespace
 {
+	/** Few enough that a pit comes round again, so there is a best run to beat. */
+	constexpr int32 PitsPerLevel = 20;
+
 	template <typename T>
 	T* FindFirst(UWorld* World)
 	{
@@ -52,9 +57,27 @@ FGradeTarget AGradeJob::GetTarget() const
 	return Target;
 }
 
+void AGradeJob::ChoosePit()
+{
+	const int32 Asked = CVarPit.GetValueOnGameThread();
+	PitLevel = AExcavator::GetLevel();
+	// The script's own best is for the standard job.
+	PitNumber = Asked >= 0 ? Asked : AExcavator::IsScripted() ? 0 : FMath::RandRange(1, PitsPerLevel);
+	const FDigPlan Plan = PitNumber > 0 ? PlanDig(PitNumber, PitLevel) : Standard;
+	Center = Plan.Center;
+	Size = Plan.Size;
+	Depth = Plan.Depth;
+	Slope = Plan.Slope;
+	Tolerance = Plan.Tolerance;
+	ParTime = Plan.ParTime;
+	UE_LOG(LogTemp, Display, TEXT("PIT number=%d level=%d size=%.0fx%.0f at=%.0f,%.0f depth=%.0f slope=%.0f tolerance=%.1f par=%.0f"), PitNumber, GetPitLevel(), Size.X, Size.Y, Center.X, Center.Y, Depth, Slope, Tolerance, ParTime);
+}
+
 void AGradeJob::BeginPlay()
 {
 	Super::BeginPlay();
+	Standard = { Center, Size, Depth, Slope, Tolerance, ParTime };
+	ChoosePit();
 	Pit = FindFirst<ASoilPit>(GetWorld());
 	Machine = FindFirst<AExcavator>(GetWorld());
 	Truck = FindFirst<ADumpTruck>(GetWorld());
@@ -85,6 +108,7 @@ void AGradeJob::Restart()
 	SetupSeconds = 0.0;
 	TouchedThing.Reset();
 	ReportPath.Reset();
+	ChoosePit();
 	// The run that just ended may be the new best.
 	ReadBestRuns();
 }
@@ -97,6 +121,11 @@ void AGradeJob::Finish()
 		Stage = EJobStage::Done;
 		Timer.Finish();
 		WriteReport();
+		// Meeting the goal earns a harder job.
+		if (!bScripted && PitNumber > 0 && PitLevel == AExcavator::GetLevel() && HasReachedGoal())
+		{
+			AExcavator::SetLevel(PitLevel + 1);
+		}
 	}
 }
 
@@ -238,6 +267,17 @@ void AGradeJob::Tick(float DeltaSeconds)
 	if (const APlayerController* Player = Cast<APlayerController>(Machine->GetController()))
 	{
 		if (AExcavator::IsAsked(*Player, EOperatorCommand::Restart) || AExcavator::IsAsked(*Player, EOperatorCommand::WatchScript)) { Restart(); }
+		if (!ULoadingScreen::IsUp(GetWorld()))
+		{
+			// The D-pad turns the camera until the report is up.
+			const bool bPad = Stage == EJobStage::Done;
+			const int32 Harder = Player->WasInputKeyJustPressed(EKeys::PageUp) || (bPad && Player->WasInputKeyJustPressed(EKeys::Gamepad_DPad_Right));
+			const int32 Easier = Player->WasInputKeyJustPressed(EKeys::PageDown) || (bPad && Player->WasInputKeyJustPressed(EKeys::Gamepad_DPad_Left));
+			if (Harder != Easier)
+			{
+				AExcavator::SetLevel(AExcavator::GetLevel() + Harder - Easier);
+			}
+		}
 		if (AExcavator::IsAsked(*Player, EOperatorCommand::Finish)) { Finish(); }
 		if (AExcavator::IsAsked(*Player, EOperatorCommand::Overlay)) { SetOverlayShown(!bShowOverlay); }
 	}
@@ -381,6 +421,8 @@ void AGradeJob::WriteReport()
 	Json->WriteValue(TEXT("cell_cm"), double(Pit->Soil->CellSize));
 	Json->WriteObjectEnd();
 	Json->WriteObjectStart(TEXT("target"));
+	Json->WriteValue(TEXT("pit"), PitNumber);
+	Json->WriteValue(TEXT("level"), GetPitLevel());
 	Json->WriteValue(TEXT("length_m"), Size.X / 100.0);
 	Json->WriteValue(TEXT("width_m"), Size.Y / 100.0);
 	Json->WriteValue(TEXT("center_x_m"), Center.X / 100.0);

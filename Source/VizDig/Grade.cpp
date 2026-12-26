@@ -49,3 +49,36 @@ FJobScore ScoreJob(const FGradeResult& Start, const FGradeResult& End, double Se
 	Out.Speed = 20.0 * Dug * FMath::Min(1.0, ParSeconds / Seconds);
 	return Out;
 }
+
+FDigPlan PlanDig(int32 Number, int32 Level)
+{
+	struct FRange { double Low, High; };
+	struct FLevel { FRange Length, Width, Depth, Slope; double Tolerance; };
+	static const FLevel Levels[] =
+	{
+		{ { 320, 400 }, { 240, 300 }, { 20, 25 }, { 0, 0 }, 5.0 },
+		{ { 400, 480 }, { 280, 340 }, { 25, 35 }, { 0, 0 }, 4.0 },
+		{ { 480, 560 }, { 320, 400 }, { 30, 40 }, { 0, 2 }, 3.0 },
+		{ { 520, 600 }, { 340, 400 }, { 40, 50 }, { 2, 4 }, 3.0 },
+		{ { 560, 640 }, { 360, 420 }, { 45, 60 }, { 4, 6 }, 2.5 },
+	};
+	// Where the target may lie. The rest of the pit is room for its sides to slump.
+	// Any further along -Y, and reaching it from beside the truck swings the tail into the truck.
+	const FBox2D Room(FVector2D(-380, -140), FVector2D(380, 280));
+	Level = FMath::Clamp(Level, 1, 5);
+	const FLevel& L = Levels[Level - 1];
+	FRandomStream Random(int32(HashCombine(GetTypeHash(Number), GetTypeHash(Level * 7919))));
+	const auto Pick = [&](const FRange& Range, double Step) { return FMath::Clamp(FMath::GridSnap(FMath::Lerp(Range.Low, Range.High, double(Random.GetFraction())), Step), Range.Low, Range.High); };
+	FDigPlan Plan;
+	Plan.Size = FVector2D(Pick(L.Length, 20.0), Pick(L.Width, 20.0));
+	Plan.Depth = Pick(L.Depth, 5.0);
+	const double Rise = Pick(L.Slope, 1.0);
+	Plan.Slope = Random.GetFraction() < 0.5f && Rise > 0.0 ? -Rise : Rise;
+	Plan.Tolerance = L.Tolerance;
+	const FBox2D Middle(Room.Min + Plan.Size / 2, Room.Max - Plan.Size / 2);
+	Plan.Center = FVector2D(Pick({ Middle.Min.X, Middle.Max.X }, 10.0), Pick({ Middle.Min.Y, Middle.Max.Y }, 10.0));
+	// The standard job is 6.72 m3 to within 3 cm in 550 s. More dirt and a closer finish take longer, but even a small job takes a while.
+	const double VolumeM3 = Plan.Size.X * Plan.Size.Y * Plan.Depth / 1.0e6;
+	Plan.ParTime = FMath::GridSnap((150.0 + 400.0 * VolumeM3 / 6.72) * FMath::Sqrt(3.0 / Plan.Tolerance), 10.0);
+	return Plan;
+}
