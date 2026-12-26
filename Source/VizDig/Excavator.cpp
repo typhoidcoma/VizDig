@@ -11,6 +11,7 @@
 #include "JobHud.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "SiteEffects.h"
 #include "SiteLayout.h"
 #include "SoilPit.h"
 
@@ -271,6 +272,10 @@ void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers)
 	bAnchored = bAsked && IsBucketInGround();
 	if (!bAsked && DriveAxis.Speed == 0.0 && TurnAxis.Speed == 0.0)
 	{
+		if (bRolling)
+		{
+			RollTracks(0.0, 0.0);
+		}
 		return;
 	}
 	FSoilHeightfield Ground;
@@ -300,12 +305,71 @@ void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers)
 		if (IsClear(Moved(Ahead + Stop(DriveAxis.Speed, DriveDecel), Right + Stop(TurnAxis.Speed, TurnDecel))) || (Give == 0.0 && IsClear(Moved(Ahead, Right))))
 		{
 			SetActorTransform(Moved(Ahead, Right));
+			RollTracks(Ahead, Right);
 			return;
 		}
 		LimitTime = 0.5;
 		bTrackLimit = true;
 	}
 	DriveAxis.Speed = TurnAxis.Speed = 0.0;
+}
+
+void AExcavator::RollTracks(double Ahead, double Right)
+{
+	// Middle of each track across the machine, and where it lies on the ground, in centimeters from the swing center.
+	constexpr double Across = 164.0, Width = 100.0, Middle = -37.0, Length = 484.0;
+	constexpr double ShoePitch = 22.06;
+	static const TCHAR* Meshes[2] = { TEXT("SM_tire1_pCylinder25"), TEXT("SM_tire1_pCylinder26") };
+	bRolling = Ahead != 0.0 || Right != 0.0;
+	USiteEffects* Effects = USiteEffects::Get(GetWorld());
+	for (int32 I = 0; I < 2; ++I)
+	{
+		const double Side = I == 0 ? -1.0 : 1.0;
+		const double Moved = Ahead - Side * FMath::DegreesToRadians(Right) * Across;
+		TrackTravel[I] += Moved;
+		double Offset = FMath::Fmod(TrackTravel[I], ShoePitch);
+		Offset += Offset < 0.0 ? ShoePitch : 0.0;
+		if (UPrimitiveComponent* Track = Cast<UPrimitiveComponent>(FindPart(Meshes[I])))
+		{
+			// Now and last frame, so the renderer knows how the shoes moved and keeps them sharp.
+			Track->SetCustomPrimitiveDataVector2(0, FVector2D(Offset, Offset - Moved));
+		}
+		SinceMark[I] += FMath::Abs(Moved);
+		SinceDust[I] += FMath::Abs(Moved);
+		if (!Effects)
+		{
+			continue;
+		}
+		const FTransform& Machine = GetActorTransform();
+		if (SinceMark[I] > 6.0)
+		{
+			SinceMark[I] = 0.0;
+			// A shoe on the ground stays where it is while the machine passes over it, so its rib is pressed in the same place each time.
+			Effects->Press(FVector2D(Machine.TransformPosition(FVector(Middle, Side * Across, 0.0))), GetActorRotation().Yaw, Length, Width, ShoePitch, 4.5, -TrackTravel[I]);
+		}
+		if (SinceDust[I] > 28.0)
+		{
+			SinceDust[I] = 0.0;
+			const FVector At = Machine.TransformPosition(FVector(Middle + FMath::FRandRange(-0.5, 0.5) * Length, Side * (Across + FMath::FRandRange(-40.0, 60.0)), 12.0));
+			Effects->Puff(At, -30.0 * FMath::Sign(Moved) * GetActorForwardVector() + FVector(0.0, 0.0, 35.0), 85.0, 0.5);
+		}
+	}
+}
+
+void AExcavator::DustFromBucket()
+{
+	const double Now = FMath::Max(0.0, GetPayloadKg());
+	SpilledKg = GetBucketHeight() > 30.0 ? SpilledKg + FMath::Max(0.0, LastPayloadKg - Now) : 0.0;
+	LastPayloadKg = Now;
+	constexpr double KgPerPuff = 70.0;
+	if (SpilledKg > KgPerPuff)
+	{
+		SpilledKg = 0.0;
+		if (USiteEffects* Effects = USiteEffects::Get(GetWorld()))
+		{
+			Effects->Puff(GetBucketLocation() + FVector(FMath::FRandRange(-60.0, 60.0), FMath::FRandRange(-60.0, 60.0), -110.0), FVector(0.0, 0.0, -60.0), 130.0, 0.6);
+		}
+	}
 }
 
 FTransform AExcavator::BucketFrame() const
@@ -557,6 +621,10 @@ void AExcavator::Tick(float DeltaSeconds)
 		{
 			SetActorTransform(Home);
 			LoadStart();
+			if (USiteEffects* Effects = USiteEffects::Get(GetWorld()))
+			{
+				Effects->ClearMarks();
+			}
 			DemoTime = 0.0;
 			DemoLoads = 0;
 			GradeScript->Reset();
@@ -704,6 +772,7 @@ void AExcavator::Tick(float DeltaSeconds)
 	MoveWithin(SwingAxis, Swing, Levers.SwingRight * (1.0 - SwingShare), SwingSpeed, SwingSpeed / (1.6 * Inertia), SwingSpeed / (1.1 * Inertia) * (1.0 + 4.0 * SwingShare), -1.0e9, 1.0e9);
 	ApplyPose();
 	DriveTracks(Dt, Levers);
+	DustFromBucket();
 	if (Pit.IsValid())
 	{
 		Pit->MoveBucket(Dt, BucketStart, BucketFrame());

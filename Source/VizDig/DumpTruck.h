@@ -83,6 +83,8 @@ private:
 	FTransform BedFrame() const;
 	void ApplyPose();
 	void CountPasses(double Dt);
+	/** Leaves tire marks and dust. */
+	void MarkGround();
 	/** Where to stop to be beside the machine, as a distance reversed from the start. */
 	double FindSpot() const;
 	/** The machine has settled somewhere new, and its bucket is out of the way. */
@@ -96,6 +98,10 @@ private:
 	double Spot = 0.0;
 	/** How long the machine has stood still, in seconds. */
 	double StillTime = 0.0;
+	/** Distance reversed when the tires last left marks and last raised dust, and the load when tipping last did. */
+	double MarkedAt = 0.0;
+	double DustedAt = 0.0;
+	double TipDustKg = 0.0;
 	ETruckStage Stage = ETruckStage::Parked;
 	double StageTime = 0.0;
 	/** Distance reversed from the start, in centimeters. */

@@ -160,6 +160,10 @@ private:
 	/** The same, if the machine stood somewhere else. */
 	double Overrun(const FTransform& Machine) const;
 	void DriveTracks(double Dt, const FExcavatorLevers& Levers);
+	/** Turns the tracks, and leaves their marks and dust. Ahead is in centimeters and Right in degrees. */
+	void RollTracks(double Ahead, double Right);
+	/** Dust from soil falling out of the bucket. */
+	void DustFromBucket();
 	/** The bucket's frame as the soil sees it, in world space. */
 	FTransform BucketFrame() const;
 	void UpdateLoads(double Dt);
@@ -180,6 +184,14 @@ private:
 	FMachineAxis SwingAxis;
 	FMachineAxis DriveAxis;
 	FMachineAxis TurnAxis;
+	/** How far each track has run, in centimeters. Left, right. */
+	double TrackTravel[2] = {};
+	bool bRolling = false;
+	/** Travel since each track last left marks, and since it last raised dust. */
+	double SinceMark[2] = {};
+	double SinceDust[2] = {};
+	double LastPayloadKg = 0.0;
+	double SpilledKg = 0.0;
 	/** Where the machine starts. */
 	FTransform Home;
 	bool bAnchored = false;

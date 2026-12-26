@@ -10,6 +10,7 @@ class FSiteLayout;
 class UMaterialInterface;
 class UMaterialParameterCollection;
 class UPCGComponent;
+class USiteEffects;
 class UProceduralMeshComponent;
 
 /**
@@ -37,6 +38,9 @@ public:
 
 	UPROPERTY(VisibleAnywhere, Category = "Site")
 	TObjectPtr<UPCGComponent> Dressing;
+
+	UPROPERTY(VisibleAnywhere, Category = "Site")
+	TObjectPtr<USiteEffects> Effects;
 
 	/** Picks a new seed and builds that site. */
 	UFUNCTION(CallInEditor, BlueprintCallable, Category = "Site")

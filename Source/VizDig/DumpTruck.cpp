@@ -2,6 +2,7 @@
 
 #include "EngineUtils.h"
 #include "Excavator.h"
+#include "SiteEffects.h"
 #include "SoilPit.h"
 
 namespace
@@ -116,7 +117,7 @@ void ADumpTruck::BeginPlay()
 void ADumpTruck::Reset()
 {
 	Stage = ETruckStage::Parked;
-	StageTime = Travel = Spot = StillTime = Tip = CountedKg = LastKg = SteadyTime = HauledKg = TripKg = 0.0;
+	StageTime = Travel = MarkedAt = DustedAt = TipDustKg = Spot = StillTime = Tip = CountedKg = LastKg = SteadyTime = HauledKg = TripKg = 0.0;
 	Passes = 0;
 	DriveAxis = TipAxis = FMachineAxis();
 	ApplyPose();
@@ -248,10 +249,54 @@ void ADumpTruck::Tick(float DeltaSeconds)
 		break;
 	}
 	ApplyPose();
+	MarkGround();
 	if (Pit.IsValid())
 	{
 		Pit->Soil->SetContainer(BedShape(), BedFrame());
 	}
+}
+
+void ADumpTruck::MarkGround()
+{
+	USiteEffects* Effects = USiteEffects::Get(GetWorld());
+	if (!Effects)
+	{
+		return;
+	}
+	// Axles along the truck, and the middle of the tires across it, in centimeters.
+	constexpr double Axles[] = { 327.6, -109.1, -285.9 };
+	constexpr double Across = 97.0, TireWidth = 52.0;
+	const FTransform& Now = GetActorTransform();
+	const double Yaw = GetActorRotation().Yaw + 90.0;
+	if (FMath::Abs(Travel - MarkedAt) > 6.0)
+	{
+		// Long enough to cover the ground passed since the last mark.
+		const double Length = FMath::Abs(Travel - MarkedAt) + 24.0;
+		MarkedAt = Travel;
+		for (const double Axle : Axles)
+		{
+			for (const double Side : { -Across, Across })
+			{
+				Effects->Press(FVector2D(Now.TransformPosition(FVector(Side, Axle, 0.0))), Yaw, Length, TireWidth, 16.0, 5.0, Travel + 0.5 * Length);
+			}
+		}
+	}
+	if (FMath::Abs(Travel - DustedAt) > 32.0)
+	{
+		DustedAt = Travel;
+		const double Speed = FMath::Clamp(FMath::Abs(DriveAxis.Speed) / DriveSpeed, 0.2, 1.0);
+		for (const double Side : { -Across, Across })
+		{
+			Effects->Puff(Now.TransformPosition(FVector(1.45 * Side, Axles[FMath::RandRange(0, 2)], 25.0)), FVector(0.0, 0.0, 45.0), 130.0, 0.8 * Speed);
+		}
+	}
+	const double Load = GetLoadKg();
+	if (Tip > 5.0 && TipDustKg - Load > 90.0)
+	{
+		TipDustKg = Load;
+		Effects->Puff(Now.TransformPosition(FVector(FMath::FRandRange(-120.0, 120.0), -470.0, 50.0)), -40.0 * Now.GetUnitAxis(EAxis::Y) + FVector(0.0, 0.0, 50.0), 170.0, 0.7);
+	}
+	TipDustKg = Tip > 5.0 ? FMath::Max(TipDustKg, Load) : Load;
 }
 
 void ADumpTruck::CountPasses(double Dt)

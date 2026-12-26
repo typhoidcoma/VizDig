@@ -224,6 +224,7 @@ The pit holds 933,120 particles.
 |---|---|
 | Scripted job, 5.6 x 4 m and 30 cm deep, two positions, 14 buckets, 432 s with three truck trips | 2.6 cm RMS, 84% within ±3 cm, 0.08 m³ over-dug, 12.1 t moved, score 87 |
 | Frame rate at 1920 x 1080 in `-game` mode over that job, in 5-second averages | 91 fps typical, 65 fps lowest |
+| First 100 s of that job again, with track marks and dust added | 87.1 fps average against 87.9 without, 65 fps lowest in both |
 | Simulated keys: drive, turn, restart | Work |
 | Simulated keys: drive with the bucket buried, at a dug edge, and into the truck's lane | Stopped each time, and could back away from the edge |
 

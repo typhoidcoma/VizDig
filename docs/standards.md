@@ -27,7 +27,7 @@
 | Material instance | `MI_` | Data Asset | `DA_` |
 | Texture | `T_` | Niagara system | `NS_` |
 | Level | `L_` | Level sequence | `LS_` |
-| Font face | `FF_` | | |
+| Font face | `FF_` | Render target | `RT_` |
 
 Texture suffixes: `_BC` base color, `_N` normal, `_ORM` occlusion/roughness/metallic, `_H` height.
 

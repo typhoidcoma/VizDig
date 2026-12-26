@@ -12,6 +12,7 @@
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "PCGComponent.h"
 #include "ProceduralMeshComponent.h"
+#include "SiteEffects.h"
 #include "SiteLayout.h"
 #include "SoilPit.h"
 
@@ -44,6 +45,7 @@ AJobSite::AJobSite()
 	RootComponent = Bounds;
 	Dressing = CreateDefaultSubobject<UPCGComponent>(TEXT("Dressing"));
 	Dressing->GenerationTrigger = EPCGComponentGenerationTrigger::GenerateOnDemand;
+	Effects = CreateDefaultSubobject<USiteEffects>(TEXT("Effects"));
 }
 
 void AJobSite::NewSite()
@@ -96,13 +98,14 @@ void AJobSite::PostRegisterAllComponents()
 
 void AJobSite::BeginPlay()
 {
-	Super::BeginPlay();
 	// Playing in the editor copies the preview's meshes but not PCG's record of them, so it would dress the site twice.
 	TInlineComponentArray<UInstancedStaticMeshComponent*> Copied(this);
 	for (UInstancedStaticMeshComponent* Mesh : Copied)
 	{
 		Mesh->DestroyComponent();
 	}
+	// After that, because the effects make an instanced mesh of their own.
+	Super::BeginPlay();
 	Rebuild();
 }
 
@@ -271,6 +274,10 @@ void AJobSite::OnDressed(UPCGComponent* Component)
 	TInlineComponentArray<UInstancedStaticMeshComponent*> Instanced(this);
 	for (const UInstancedStaticMeshComponent* Mesh : Instanced)
 	{
+		if (Mesh->ComponentHasTag(USiteEffects::Tag))
+		{
+			continue;
+		}
 		const uint32 Name = Mesh->GetStaticMesh() ? GetTypeHash(Mesh->GetStaticMesh()->GetName()) : 0;
 		for (int32 I = 0; I < Mesh->GetInstanceCount(); ++I)
 		{

@@ -2,6 +2,17 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25: Driving effects are cheap by design
+
+The tracks turn, tracks and tires leave marks, and driving, dumping and tipping raise dust.
+
+- **The tracks turn in the material.** Every shoe is the same, so the shoes slide around the loop by up to one shoe (22.06 cm) and wrap unseen. The material also gets last frame's position. Without it, moving shoes blur into a smooth belt.
+- **Marks go into one 2048 x 1318 texture** over the flat work area, about 1.3 cm per pixel. It is drawn into only while something drives. The ground and the live dirt read it.
+- **Dust is a fixed pool of 96 soft puffs**, not a particle system, so it can't run away. It is hidden when nothing is in the air.
+- `VizDig.Site.Effects 0` turns off new marks and dust, to measure them.
+
+Limits: marks are paint, not dents, so the dirt under the tracks doesn't sink. Marks on live dirt show only near ground level, so digging removes them.
+
 ## 2026-12-25: The machine drives, so the dig can be longer than its reach
 
 Holding Space puts the left hand on the tracks: W and S drive, A and D turn. The target is now 5.6 x 4 m and 30 cm deep, in a 9 x 7.2 m pit. It takes two positions to dig.
@@ -13,7 +24,7 @@ Holding Space puts the left hand on the tracks: W and S drive, A and D turn. The
 - An empty bucket may leave the area where soil is simulated. A loaded one may not.
 - The machine and truck start 2.8 m further along than before. The site itself didn't change.
 
-Limits: the tracks don't visibly turn yet, they leave no marks, and undug soil doesn't sink under them. The truck lane stops the machine from turning more than about 20 to 25 degrees while it is beside the lane.
+Limits: undug soil doesn't sink under the tracks. The truck lane stops the machine from turning more than about 20 to 25 degrees while it is beside the lane.
 
 ## 2026-12-25: A bigger pit, made affordable by letting still soil sleep
 
