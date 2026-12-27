@@ -2,6 +2,28 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27: Stay inside the lines
+
+The script reached its grade partly by digging outside the box. It went in half a meter past the far line, dragged out past the near one, and cut slanted sides because a swung arm digs on an arc. On the standard job it dug 1.8 m³ more than 15 cm past the lines, next to a 6.7 m³ pit. On a real trench that dirt has to be put back and compacted, often at the contractor's cost. The game didn't notice, for the script or for a person.
+
+- **The game measures it now.** Ground dug more than 15 cm past the lines and more than 5 cm deep counts as past the lines. It shows live, is red on the map, is in the report, and costs Care points at the same rate as digging too deep. The 15 cm is the 6 inches each side that [a Miami Beach public works spec](https://www.miamibeachfl.gov/city-hall/public-works/engineering-division/section-5-1-general/section-5-9-excavation/) allows for one kind of digging. The 5 cm leaves out track ruts.
+- **The script works the way [Caterpillar advises](https://www.cat.com/en_US/articles/for-owners/tips-for-digging-and-trenching-with-your-excavator.html).** At the far line the bucket goes in as upright as the arm can hold it, about 60 degrees, and flattens as it comes away. At the near line it stops, curls and lifts straight up.
+- **It moves over to dig the other side.** For each side it stands where the arm points straight along that line. That makes four places to stand instead of two on the standard job, about a minute of driving.
+- **It empties the bucket after nearly every pass.** Going back for more with dirt aboard spilled 100 to 250 kg each time. Before, much of that landed outside the box, where it didn't show.
+
+One run each, all scored with today's rule:
+
+| | Past the lines | Score | Within 3 cm | RMS | Time |
+|---|---|---|---|---|---|
+| Standard job, before | 1.84 m³ | 65.3 | 59% | 4.0 cm | 381 s |
+| Standard job, now | 0.11 m³ | 69.7 | 55% | 5.4 cm | 540 s |
+| Level 3 pit 3, before (loam, with a truck) | 2.11 m³ | 62.2 | 53% | 4.2 cm | 481 s |
+| Level 3 pit 3, now | 0.21 m³ | 74.8 | 63% | 4.3 cm | 510 s |
+
+Levels 2, 4 and 5 have not been run with this version. Most of what is left to cut is a strip about 30 cm wide along the near and far lines.
+
+With a truck there is no room to move over, so the sides are still cut on an arc.
+
 ## 2026-12-27: Newton's tests, not its solver
 
 NVIDIA's Newton has an implicit soil solver in the same family as ours. It takes bigger steps. We looked again at switching and stayed with our own.

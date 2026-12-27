@@ -104,6 +104,8 @@ public:
 
 	/** Height of the lowest point of the bucket and stick above the tracks, in centimeters, for the given cylinder lengths. */
 	static double LowestPoint(double Boom, double Stick, double Bucket);
+	/** How far the bucket reaches away from the machine past its teeth, below ground level, with its lowest point Depth down and tilted by Pitch degrees. */
+	static double BucketBehindTeeth(double Pitch, double Depth);
 
 	/**
 	 * Cylinder lengths (boom, stick, bucket) that put the bucket's teeth at a point in front of the machine.

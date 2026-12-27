@@ -54,6 +54,7 @@ private:
 		double InTolerance = 0.0;
 		double CutM3 = 0.0;
 		double FillM3 = 0.0;
+		double OutsideM3 = 0.0;
 		double BucketKg = 0.0;
 		double BucketFill = 0.0;
 		double TruckKg = 0.0;

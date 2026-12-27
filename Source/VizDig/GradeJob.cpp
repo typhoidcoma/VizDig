@@ -514,6 +514,7 @@ void AGradeJob::WriteReport()
 	Json->WriteValue(TEXT("in_tolerance_percent"), Round(Result.InTolerance * 100.0, 0.1));
 	Json->WriteValue(TEXT("cut_left_m3"), Round(Result.CutM3, 0.001));
 	Json->WriteValue(TEXT("over_dug_m3"), Round(Result.FillM3, 0.001));
+	Json->WriteValue(TEXT("outside_m3"), Round(Result.OutsideM3, 0.001));
 	Json->WriteObjectEnd();
 	// How well a real sensor would have known that same ground.
 	Json->WriteObjectStart(TEXT("cab_lidar"));

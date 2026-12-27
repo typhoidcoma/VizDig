@@ -19,7 +19,7 @@ struct FGradeTarget
 /** How the ground compares with the target. */
 struct FGradeResult
 {
-	/** Height above the target for each cell of the heightfield, in centimeters. Outside the target area it is Outside. */
+	/** Height above the target for each cell of the heightfield, in centimeters. Ground dug past the lines has its height above ground level, which is negative. The rest of the ground outside the area is Outside. */
 	TArray<float> ErrorCm;
 	static constexpr float Outside = MAX_flt;
 
@@ -32,6 +32,12 @@ struct FGradeResult
 	double CutM3 = 0.0;
 	/** Soil missing below the target, from digging too deep. Never cancels out CutM3. */
 	double FillM3 = 0.0;
+	/** Soil dug from outside the area, further out than PastLinesCm. */
+	double OutsideM3 = 0.0;
+	/** How far past the lines digging may go. Public works specs allow 6 inches each side. */
+	static constexpr double PastLinesCm = 15.0;
+	/** Shallower than this outside the lines is a track rut or a scuff. */
+	static constexpr double ScuffCm = 5.0;
 };
 
 /** Points for a job, out of 100. */
@@ -39,7 +45,7 @@ struct FJobScore
 {
 	/** Out of 70: half a point for each percent in tolerance, and up to 20 for how much of the starting error is gone. */
 	double Accuracy = 0.0;
-	/** Out of 10. Over-digging a quarter of the job's volume loses them all. */
+	/** Out of 10. Digging too deep or past the lines loses them all once it adds up to a quarter of the job's volume. */
 	double Care = 0.0;
 	/** Out of 20. All of them at par time or faster. */
 	double Speed = 0.0;
@@ -50,7 +56,7 @@ struct FJobScore
 /** Care and speed only count for the share of the dirt that was dug, so doing nothing quickly scores nothing. */
 VIZDIG_API FJobScore ScoreJob(const FGradeResult& Start, const FGradeResult& End, double Seconds, double ParSeconds);
 
-/** Counts the cells whose centers are inside the target area. Skips cells whose height is not a number, which a sensor has not seen. */
+/** Grades the cells whose centers are inside the target area, and adds up what was dug past its lines. Skips cells whose height is not a number, which a sensor has not seen. */
 VIZDIG_API FGradeResult EvaluateGrade(const FSoilHeightfield& Ground, const FGradeTarget& Target, double ToleranceCm);
 
 /** What to dig. Centimeters, from the middle of the pit. */

@@ -14,14 +14,20 @@ FGradeResult EvaluateGrade(const FSoilHeightfield& Ground, const FGradeTarget& T
 		for (int32 X = 0; X < Ground.Size.X; ++X)
 		{
 			const FVector2D P = Ground.OriginM + FVector2D(X + 0.5, Y + 0.5) * Ground.CellSizeM;
-			if (!Target.Area.IsInside(P))
-			{
-				continue;
-			}
 			const int32 Index = X + Ground.Size.X * Y;
 			if (!FMath::IsFinite(Ground.HeightsM[Index]))
 			{
 				// Never seen.
+				continue;
+			}
+			if (!Target.Area.IsInside(P))
+			{
+				const double Height = Ground.HeightsM[Index];
+				if (100.0 * Height < -FGradeResult::ScuffCm && Target.Area.ComputeSquaredDistanceToPoint(P) > FMath::Square(0.01 * FGradeResult::PastLinesCm + UE_KINDA_SMALL_NUMBER))
+				{
+					Out.ErrorCm[Index] = float(100.0 * Height);
+					Out.OutsideM3 -= Height * CellArea;
+				}
 				continue;
 			}
 			const double Error = Ground.HeightsM[Index] - Target.HeightAt(P);
@@ -50,7 +56,7 @@ FJobScore ScoreJob(const FGradeResult& Start, const FGradeResult& End, double Se
 	const double Dug = FMath::Clamp(1.0 - End.CutM3 / Start.CutM3, 0.0, 1.0);
 	const double Improvement = FMath::Clamp(1.0 - End.RmsCm / Start.RmsCm, 0.0, 1.0);
 	Out.Accuracy = 50.0 * End.InTolerance + 20.0 * Improvement;
-	Out.Care = 10.0 * Dug * FMath::Clamp(1.0 - End.FillM3 / (0.25 * Start.CutM3), 0.0, 1.0);
+	Out.Care = 10.0 * Dug * FMath::Clamp(1.0 - (End.FillM3 + End.OutsideM3) / (0.25 * Start.CutM3), 0.0, 1.0);
 	Out.Speed = 20.0 * Dug * FMath::Min(1.0, ParSeconds / Seconds);
 	return Out;
 }

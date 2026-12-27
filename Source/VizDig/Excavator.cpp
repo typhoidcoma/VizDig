@@ -228,11 +228,12 @@ namespace
 		return FVector(Local.Y, -Local.X, Local.Z);
 	}
 
+	/** The bucket from the side, at rest. The first point is the teeth. */
+	const FVector2D BucketOutline[] = { { 364, -224 }, { 411, -225 }, { 505, -226 }, { 560, -215 }, { 580, -181 }, { 581, -163 }, { 571, -133 }, { 537, -111 } };
 	/** Calls Visit(point in the machine's side plane, half width) for corners of the bucket and stick. */
 	template <typename FVisit>
 	void VisitOutline(double Boom, double Stick, double Bucket, FVisit&& Visit)
 	{
-		static const FVector2D BucketOutline[] = { { 364, -224 }, { 411, -225 }, { 505, -226 }, { 560, -215 }, { 580, -181 }, { 581, -163 }, { 571, -133 }, { 537, -111 } };
 		static const FVector2D StickOutline[] = { { 420, -71 }, { 458, -71 }, { 478, 265 }, { 531, 212 } };
 		const FHydraulicLinkage& B = AExcavator::BoomLinkage;
 		const FHydraulicLinkage& S = AExcavator::StickLinkage;
@@ -349,6 +350,33 @@ double AExcavator::LowestPoint(double Boom, double Stick, double Bucket)
 	double Lowest = UE_BIG_NUMBER;
 	VisitOutline(Boom, Stick, Bucket, [&](const FVector2D& P, double) { Lowest = FMath::Min(Lowest, P.Y - TrackBottom); });
 	return Lowest;
+}
+
+double AExcavator::BucketBehindTeeth(double Pitch, double Depth)
+{
+	constexpr int32 Num = UE_ARRAY_COUNT(BucketOutline);
+	FVector2D P[Num];
+	double Lowest = UE_BIG_NUMBER, Out = 0.0;
+	for (int32 I = 0; I < Num; ++I)
+	{
+		P[I] = Turn(BucketOutline[I] - BucketOutline[0], FMath::DegreesToRadians(Pitch));
+		Lowest = FMath::Min(Lowest, P[I].Y);
+	}
+	const double Ground = Lowest + Depth;
+	for (int32 I = 0; I < Num; ++I)
+	{
+		const FVector2D& A = P[I];
+		const FVector2D& B = P[(I + 1) % Num];
+		if (A.Y < Ground)
+		{
+			Out = FMath::Max(Out, A.X);
+		}
+		if ((A.Y < Ground) != (B.Y < Ground))
+		{
+			Out = FMath::Max(Out, FMath::Lerp(A.X, B.X, (Ground - A.Y) / (B.Y - A.Y)));
+		}
+	}
+	return Out;
 }
 
 double AExcavator::GetBucketHeight() const

@@ -3,6 +3,7 @@
 #include "DumpTruck.h"
 #include "GradeJob.h"
 #include "MachineSpec.h"
+#include "SiteLayout.h"
 #include "Algo/MaxElement.h"
 #include "Algo/MinElement.h"
 #include "SoilPit.h"
@@ -17,15 +18,17 @@ namespace
 	constexpr double DigFrom = 430.0;
 	constexpr double DigLength = 280.0;
 	/** Neighboring lanes overlap, and each pass shaves off a little more than it should. The last passes stay this much higher. */
-	constexpr double SpareCm = 2.5;
+	constexpr double SpareCm = 1.4;
 	/** The first pass with the teeth down rakes below the bucket's floor, so it leaves this much to shave off. */
 	constexpr double LeaveCm = 4.5;
 	constexpr int32 MaxFinalPasses = 3;
 	constexpr int32 MoreForTallBanks = 2;
+	/** A lane with this much still in it after its last pass gets one more, in case something spilled there. */
+	constexpr double SpilledM3 = 0.07;
 	constexpr int32 MaxBuckets = 60;
-	/** A bucket at least this full goes to the truck, because a fuller one pours out when it is set down for another pass.
+	/** A bucket at least this full gets emptied, because a fuller one spills back into the cut when it is set down for another pass.
 	 * A pass is only added if the total should stay under the second figure. */
-	constexpr double FullEnough = 0.7;
+	constexpr double FullEnough = 0.12;
 	constexpr double MostFull = 1.0;
 	constexpr int32 MaxPasses = 4;
 	/** Length of the bucket's flat floor behind its teeth, in centimeters. */
@@ -38,6 +41,17 @@ namespace
 	constexpr double LaneHalfWidth = 60.0;
 	/** The bucket hangs this far to the right of the machine's swing center. */
 	constexpr double BucketRight = 37.0;
+	/** Half the width of the bucket itself. */
+	constexpr double BucketHalfWidth = 72.0;
+	/** The teeth go this far past the line, to clear the ground right up to it. The allowance is 15 cm. */
+	constexpr double PastWall = 12.0;
+	constexpr double PastFarWall = 14.0;
+	/** Reaching further out holds the bucket more upright, so it stands this much further back for the far wall. */
+	constexpr double BackForWall = 50.0;
+	constexpr int32 MaxLoadedPasses = 2;
+	/** Upright, a loaded bucket would pour out. With dirt in it, it stays flat and goes in this far from the far wall, where its back clears it. */
+	constexpr double LoadedOff = 95.0;
+	constexpr double LoadedPitch = 15.0;
 
 	/** Puts the bucket's lowest point at a height. As it curls, that is its back, not its teeth. */
 	bool SolveLowest(const FVector& Line, FVector& Out)
@@ -73,43 +87,144 @@ namespace
 	constexpr double EmptyKg = 250.0;
 	constexpr double EmptySeconds = 1.2;
 
-	/** Where a load goes, and the arm's poses on the way there. */
-	struct FDumpSpot
-	{
-		FVector Carry;
-		FVector Emptied;
-		/** The bucket has to be up before it swings past ClearSwing, with its lowest point at ClearHeight, so it doesn't hit what stands there. */
-		double ClearSwing;
-		double ClearHeight;
-		/** It starts to open this many degrees before the swing stops. The dirt takes a moment to let go. */
-		double OpenEarly;
-	};
+	using FDumpSpot = FGradeScript::FDumpSpot;
 	const FDumpSpot IntoTruck = { FVector(347, 385, 326), FVector(347, 360, 266), -18.5, 288.0, 35.0 };
 	/** Lower, because a pile is lower than a truck. */
 	const FDumpSpot OntoPile = { FVector(325, 384, 311), FVector(325, 360, 250), -28.0, 150.0, 25.0 };
 	constexpr double TruckSwing = -66.5;
-	/** Loads go to each of these in turn, for a row along the cut instead of one tall heap. The dirt stays about 60 cm back from the edge, the usual rule for trenches. */
-	constexpr double PileSwings[] = { -50.0, -60.0, -70.0 };
 	const FVector Rest(344, 350, 262);
 
-	const FDumpSpot& SpotFor(const ADumpTruck* Truck) { return Truck ? IntoTruck : OntoPile; }
+	/** The middle of the pile is this far past the pit's edge, which leaves the dirt about 60 cm back from it, the usual rule for trenches. */
+	constexpr double PileBack = 200.0;
+	/** Where the dirt lands with the arm in OntoPile.Emptied, from the swing center. */
+	constexpr double PourReach = 600.0;
+	/** Loads go to each of three spots in turn, for a row along the cut instead of one tall heap. They are this far apart. */
+	constexpr double PileStep = 105.0;
+
+	/** How to reach the pile from this far across from it. The first of its spots is at OutSwing. */
+	FDumpSpot PileFrom(double Across, double& OutSwing, double& OutStep)
+	{
+		// From the far side the arm reaches further out, so it doesn't have to swing past its own tracks.
+		constexpr double MostReach = 720.0, Steepest = 62.0;
+		const double Reach = FMath::Clamp(Across / FMath::Sin(FMath::DegreesToRadians(Steepest)), PourReach, MostReach);
+		OutSwing = -FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(Across / Reach, 0.3, 1.0)));
+		OutStep = -FMath::RadiansToDegrees(PileStep / Reach);
+		FDumpSpot Out = OntoPile;
+		if (Reach > PourReach)
+		{
+			// The same pose, further out.
+			AExcavator::SolveTeeth(645.0 + Reach - PourReach, 200.0, 46.0, Out.Emptied);
+		}
+		Out.ClearSwing = OutSwing + 22.0;
+		return Out;
+	}
 }
 
-void FGradeScript::PlanStations(const AExcavator& Machine, const AGradeJob& Job)
+void FGradeScript::PlanStations(const AExcavator& Machine, const AGradeJob& Job, const ADumpTruck* Truck)
 {
 	const FBox2D Area = Job.GetTarget().Area;
 	const FTransform ToWorld = Job.GetPit()->Soil->GetComponentTransform();
-	const FVector Forward = Machine.GetActorForwardVector();
-	const double A = ToWorld.TransformPosition(FVector(Area.Min * 100.0, 0.0)) | Forward, B = ToWorld.TransformPosition(FVector(Area.Max * 100.0, 0.0)) | Forward;
-	const double Near = FMath::Min(A, B), Far = FMath::Max(A, B);
+	Ahead = FVector2D(ToWorld.GetUnitAxis(EAxis::X)).GetSafeNormal();
+	Ahead *= (Ahead | FVector2D(Machine.GetActorForwardVector())) < 0.0 ? -1.0 : 1.0;
+	FBox2D Box(ForceInit);
+	Box += ToPlan(ToWorld.TransformPosition(FVector(Area.Min * 100.0, 0.0)));
+	Box += ToPlan(ToWorld.TransformPosition(FVector(Area.Max * 100.0, 0.0)));
+	const double Near = Box.Min.X, Far = Box.Max.X;
+	const FVector2D HalfPit = FVector2D(Job.GetPit()->Soil->PitSize) / 2.0;
+	PileAcross = FMath::Min(ToPlan(ToWorld.TransformPosition(FVector(-HalfPit, 0.0))).Y, ToPlan(ToWorld.TransformPosition(FVector(HalfPit, 0.0))).Y) - PileBack;
+	// Beside a truck it stays in line with it. Otherwise it stands once for each side, so that the lane along that line needs no swing.
+	struct FColumn { double Stand, Low, High; };
+	TArray<FColumn> Columns;
+	constexpr double ToLine = LaneHalfWidth + 5.0;
+	if (Truck)
+	{
+		Columns.Add({ ToPlan(Machine.GetActorLocation()).Y, Box.Min.Y, Box.Max.Y });
+	}
+	else
+	{
+		const double Middle = Box.GetCenter().Y;
+		Columns.Add({ Box.Min.Y + ToLine - BucketRight, Box.Min.Y, Middle });
+		Columns.Add({ Box.Max.Y - ToLine - BucketRight, Middle, Box.Max.Y });
+	}
 	// Reaching a little further is quicker than moving once more.
 	const int32 Count = FMath::Max(1, FMath::CeilToInt32((Far - Near) / DigLength - 0.1));
 	for (int32 I = 0; I < Count; ++I)
 	{
 		const double From = FMath::Lerp(Far, Near, double(I + 1) / Count);
-		Stations.Add({ From - DigFrom, From, FMath::Lerp(Far, Near, double(I) / Count) });
-		UE_LOG(LogTemp, Display, TEXT("Grade script station %d: stand at %.0f, dig %.0f to %.0f"), I + 1, Stations[I].Stand, Stations[I].From, Stations[I].To);
+		const double To = FMath::Lerp(Far, Near, double(I) / Count);
+		for (int32 J = 0; J < Columns.Num(); ++J)
+		{
+			// Back along the side it is on, then over to the other.
+			const FColumn& C = Columns[I % 2 ? Columns.Num() - 1 - J : J];
+			const double Stand = From - DigFrom - (I == 0 && Count > 1 ? BackForWall : 0.0);
+			Stations.Add({ FVector2D(Stand, C.Stand), FBox2D(FVector2D(From, C.Low), FVector2D(To, C.High)), I == Count - 1, I == 0 });
+			UE_LOG(LogTemp, Display, TEXT("Grade script station %d: stand at %.0f,%.0f, dig %.0f to %.0f by %.0f to %.0f"), Stations.Num(), Stand, C.Stand, From, To, C.Low, C.High);
+		}
 	}
+}
+
+bool FGradeScript::Drive(const AExcavator& Machine, const ADumpTruck* Truck, const FVector& Lengths, double Swing, FExcavatorLevers& Out)
+{
+	const FVector2D Here = ToPlan(Machine.GetActorLocation()), To = Stations[Station].Stand;
+	const double Yaw = FMath::RadiansToDegrees(FMath::Atan2(ToPlan(Machine.GetActorForwardVector()).Y, ToPlan(Machine.GetActorForwardVector()).X));
+	if (!bSetOff)
+	{
+		bSetOff = true;
+		LegYaw = 0.0;
+		Legs.Reset();
+		const FVector2D Way = To - Here;
+		constexpr double InLine = 5.0, Gentle = 1.5;
+		if (FMath::Abs(Way.Y) > InLine && FMath::Abs(Way.X) < Gentle * FMath::Abs(Way.Y))
+		{
+			// Tracks can't go sideways. Back out at an angle until it is in line, then go straight in.
+			// At 45 degrees where there is room behind it, and steeper where the work area ends.
+			constexpr double TracksBehind = 400.0;
+			const FBox2D& Site = FSiteLayout::WorkArea;
+			const double Edge = FMath::Min(ToPlan(FVector(Site.Min, 0.0)).X, ToPlan(FVector(Site.Max, 0.0)).X) + TracksBehind;
+			const double From = FMath::Min(Here.X, To.X), Across = FMath::Abs(Way.Y);
+			Legs.Add({ FVector2D(From - FMath::Clamp(From - Edge, 0.15 * Across, Across), To.Y), true });
+		}
+		Legs.Add({ To, Legs.Num() == 0 && Way.X < 0.0 });
+	}
+	// The arm stays tucked in and pointing ahead, clear of the pile, while the tracks turn under it.
+	double Seconds = 0.0;
+	Out = FullSpeed(Machine, Lengths, (Truck ? IntoTruck : OntoPile).Carry, Seconds);
+	Out.SwingRight = FMath::Clamp((-Yaw - Swing) / 15.0, -1.0, 1.0);
+	const auto Steer = [&](double Degrees, double Forward)
+	{
+		const double Turn = FMath::Clamp(Degrees / 20.0, -1.0, 1.0);
+		Out.LeftTrack = FMath::Clamp(Forward + Turn, -1.0, 1.0);
+		Out.RightTrack = FMath::Clamp(Forward - Turn, -1.0, 1.0);
+	};
+	if (Legs.Num() > 0)
+	{
+		const FLeg& Leg = Legs[0];
+		const FVector2D Way = Leg.To - Here;
+		// Close by, a small miss to the side would turn it right around, so it holds its heading.
+		constexpr double HoldWithin = 60.0;
+		const double Far = Way.Size();
+		if (Far > HoldWithin)
+		{
+			LegYaw = FMath::RadiansToDegrees(FMath::Atan2(Leg.bBack ? -Way.Y : Way.Y, Leg.bBack ? -Way.X : Way.X));
+		}
+		const double Facing = FMath::DegreesToRadians(LegYaw), Left = Way | FVector2D(FMath::Cos(Facing), FMath::Sin(Facing));
+		if ((Leg.bBack ? -Left : Left) < 2.0)
+		{
+			Legs.RemoveAt(0);
+			return false;
+		}
+		const double Off = FMath::FindDeltaAngleDegrees(Yaw, LegYaw);
+		constexpr double TurnFirst = 8.0;
+		Steer(FMath::Abs(Off) > TurnFirst ? 2.0 * Off : Off, FMath::Abs(Off) > TurnFirst ? 0.0 : FMath::Clamp(Left / 80.0, -1.0, 1.0));
+		return false;
+	}
+	constexpr double Straight = 0.3;
+	if (FMath::Abs(Yaw) > Straight)
+	{
+		Steer(-4.0 * Yaw, 0.0);
+		return false;
+	}
+	return true;
 }
 
 void FGradeScript::PlanLanes(const AExcavator& Machine, const AGradeJob& Job)
@@ -121,14 +236,15 @@ void FGradeScript::PlanLanes(const AExcavator& Machine, const AGradeJob& Job)
 	struct FCell { int32 Index; FVector2D P; double Low, High; };
 	TArray<FCell> Open;
 	const FStation& Here = Stations[Station];
-	const double Stand = Machine.GetActorLocation() | Machine.GetActorForwardVector();
+	const FTransform ToWorld = Job.GetPit()->Soil->GetComponentTransform();
 	for (int32 I = 0; I < Ground.HeightsM.Num(); ++I)
 	{
 		const FVector2D At = Ground.OriginM + FVector2D(I % Ground.Size.X + 0.5, I / Ground.Size.X + 0.5) * Ground.CellSizeM;
 		if (Target.Area.IsInside(At))
 		{
 			const FVector2D P(ToMachine.TransformPosition(FVector(At * 100.0, 0.0)));
-			if (P.X + Stand < Here.From || P.X + Stand >= Here.To)
+			const FVector2D Where = ToPlan(ToWorld.TransformPosition(FVector(At * 100.0, 0.0)));
+			if (Where.X < Here.Part.Min.X || Where.X >= Here.Part.Max.X || Where.Y < Here.Part.Min.Y || Where.Y >= Here.Part.Max.Y)
 			{
 				continue;
 			}
@@ -140,9 +256,8 @@ void FGradeScript::PlanLanes(const AExcavator& Machine, const AGradeJob& Job)
 	while (Open.Num() > 0)
 	{
 		FLane& Lane = Lanes.AddDefaulted_GetRef();
-		// The last lane goes a little past the edge, because loose dirt slumps back in, but no further. That keeps the bucket off the pit's side.
-		constexpr double PastEdge = 0.8;
-		Lane.Swing = FMath::Min(Algo::MinElementBy(Open, &FCell::High)->High, Algo::MaxElementBy(Open, &FCell::Low)->Low + PastEdge);
+		// The last lane goes no further than it has to. That keeps the bucket off the pit's side.
+		Lane.Swing = FMath::Min(Algo::MinElementBy(Open, &FCell::High)->High, Algo::MaxElementBy(Open, &FCell::Low)->Low);
 		Lane.Near = UE_BIG_NUMBER;
 		const FVector2D Forward(FMath::Cos(FMath::DegreesToRadians(Lane.Swing)), FMath::Sin(FMath::DegreesToRadians(Lane.Swing)));
 		for (int32 I = Open.Num() - 1; I >= 0; --I)
@@ -153,8 +268,22 @@ void FGradeScript::PlanLanes(const AExcavator& Machine, const AGradeJob& Job)
 				Lane.Near = FMath::Min(Lane.Near, Out);
 				Lane.Far = FMath::Max(Lane.Far, Out);
 				Lane.Cells.Add(Open[I].Index);
+				Lane.Outs.Add(Out);
 				Open.RemoveAtSwap(I);
 			}
+		}
+		// Swung to the side, one corner of the teeth gets to the line first.
+		const FVector2D At = ToPlan(Machine.GetActorLocation());
+		Lane.bNearWall = Here.bNearWall;
+		Lane.bFarWall = Here.bFarWall;
+		const double Left = (BucketRight - BucketHalfWidth) * Forward.Y, Right = (BucketRight + BucketHalfWidth) * Forward.Y;
+		if (Lane.bFarWall)
+		{
+			Lane.Far = (Here.Part.Max.X - At.X + PastFarWall + FMath::Min(Left, Right)) / Forward.X;
+		}
+		if (Lane.bNearWall)
+		{
+			Lane.Near = (Here.Part.Min.X - At.X - PastWall + FMath::Max(Left, Right)) / Forward.X;
 		}
 		UE_LOG(LogTemp, Display, TEXT("Grade script lane %d: swing %.1f, %.0f to %.0f cm out, %d cells"), Lanes.Num(), Lane.Swing, Lane.Near, Lane.Far, Lane.Cells.Num());
 	}
@@ -208,12 +337,22 @@ void FGradeScript::StartLoading(const AExcavator& Machine, const ADumpTruck* Tru
 	Time = Stalled = 0.0;
 	Loading = ELoading::Swing;
 	LoadingTime = 0.0;
-	DumpSwing = Truck ? TruckSwing : PileSwings[Buckets % UE_ARRAY_COUNT(PileSwings)];
+	DumpSwing = TruckSwing;
+	if (!Truck)
+	{
+		double Step = 0.0;
+		Spot = PileFrom(ToPlan(Machine.GetActorLocation()).Y - PileAcross, DumpSwing, Step);
+		DumpSwing += (Buckets % 3) * Step;
+	}
+	else
+	{
+		Spot = IntoTruck;
+	}
 }
 
 FExcavatorLevers FGradeScript::Load(double Dt, const AExcavator& Machine, AGradeJob& Job, ADumpTruck* Truck, const FVector& Lengths, double Swing, double SwingRate)
 {
-	const auto& [Carry, Emptied, ClearSwing, ClearHeight, OpenEarly] = SpotFor(Truck);
+	const auto& [Carry, Emptied, ClearSwing, ClearHeight, OpenEarly] = Spot;
 	// What the swing motor can do with this load at this reach. A little is kept back so it can always stop in time.
 	const double Accel = 0.8 * FMath::RadiansToDegrees(MachineSpec::SwingTorqueKNm * 1000.0 / AExcavator::SwingInertia(Lengths.X, Lengths.Y, Lengths.Z, Machine.GetPayloadKg()));
 	// Full lever until it is time to slow down.
@@ -278,6 +417,16 @@ FExcavatorLevers FGradeScript::Load(double Dt, const AExcavator& Machine, AGrade
 		const bool bClear = !bFromTruck || Swing + 0.15 * SwingRate > ClearSwing;
 		Out = FullSpeed(Machine, Lengths, bClear ? Start.Lengths : Emptied, Seconds);
 		Out.SwingRight = SwingTo(Start.Swing);
+		if (!bFromTruck && Machine.GetPayloadKg() > LeastLoadKg)
+		{
+			// Going back for more, it stays curled as long as it can, to spill less.
+			const FCylinderSpeeds Speeds = Machine.GetSpeeds();
+			const FVector Left = Start.Lengths - Lengths;
+			if (FMath::Max(FMath::Abs(Left.X) / Speeds.At(0, Left.X), FMath::Abs(Left.Y) / Speeds.At(1, Left.Y)) > FMath::Abs(Left.Z) / Speeds.At(2, Left.Z))
+			{
+				Out.BucketCurl = 0.0;
+			}
+		}
 		if ((bClear && Seconds < 0.05 && FMath::Abs(Swing - Start.Swing) < 1.0) || bGiveUp)
 		{
 			Loading = ELoading::None;
@@ -310,22 +459,29 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	for (FLane& Try : Lanes)
 	{
 		// The bucket goes in flatter with a load in it, and its floor can come down on ground that isn't dug yet. After a jam, come back empty.
-		if (Try.TimesStuck > (bLoaded ? 0 : 2) || Try.FinalPasses >= MostPasses)
+		if (Try.TimesStuck > (bLoaded ? 0 : 2) || Try.FinalPasses > MostPasses || (bLoaded && Try.LoadedPasses >= MaxLoadedPasses))
 		{
 			continue;
 		}
 		double Cut = 0.0, Sum = 0.0;
-		for (const int32 I : Try.Cells)
+		int32 Count = 0;
+		for (int32 J = 0; J < Try.Cells.Num(); ++J)
 		{
+			const int32 I = Try.Cells[J];
+			if (bLoaded && Try.bFarWall && Try.Outs[J] > Try.Far - LoadedOff)
+			{
+				continue;
+			}
 			const FVector2D At = Ground.OriginM + FVector2D(I % Ground.Size.X + 0.5, I / Ground.Size.X + 0.5) * Ground.CellSizeM;
 			const double Above = Ground.HeightsM[I] - Target.HeightAt(At);
 			Cut += Above > 0.01 * Job.Tolerance ? Above * FMath::Square(Ground.CellSizeM) : 0.0;
-			Sum += 100.0 * Above / Try.Cells.Num();
+			Sum += 100.0 * Above;
+			++Count;
 		}
-		if (Cut > MostCut && Cut < RoomM3)
+		if (Cut > MostCut && Cut < RoomM3 && (Try.FinalPasses < MostPasses || Cut > SpilledM3))
 		{
 			MostCut = Cut;
-			Left = Sum;
+			Left = Sum / Count;
 			Lane = &Try;
 		}
 	}
@@ -343,7 +499,10 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	++Passes;
 	const double Near = Lane->Near, Far = Lane->Far, At = Lane->Swing;
 	const bool bFinal = Left < LastLayerCm;
-	Lane->FinalPasses += bFinal;
+	// One that leaves the strip along the wall doesn't count.
+	const bool bOffWall = bLoaded && Lane->bFarWall;
+	Lane->FinalPasses += bFinal && !bOffWall;
+	Lane->LoadedPasses += bOffWall;
 	// Teeth down to cut. To finish, lay the bucket flat so its floor planes the ground instead of the teeth raking it.
 	const bool bShave = Lane->FinalPasses > 1 && Lane->TimesStuck == 0;
 	const double Above = (bFinal ? (bShave ? SpareCm : LeaveCm) : Left - LayerCm) + AExcavator::CutsBelowCm;
@@ -386,23 +545,73 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	// In deep dirt, go in on the teeth and curl through the pull, as operators do. In a thin layer that leaves half of it behind.
 	const bool bBite = !bFinal && !bLoaded;
 	const double Entry = FMath::Max(bLoaded ? 14.0 : bBite ? 45.0 : 25.0, HeelClears);
-	Bucket(FMath::Max(1.5, SwingTime(Swing - At)), Far + 34, 30, Entry, false, EPace::EaseBothEnds);
-	Bucket(0.7, Far + 34, Floor(Far + 34), Entry);
 	const double Cutting = bShave ? 1.0 : bBite ? 12.0 : 6.0;
 	// Only the finish needs a slow, even pull.
 	const double Pull = bShave ? 1.0 : 0.65;
 	// Tilted, the teeth rake and leave loose dirt behind, so they finish lower than a flat bucket does.
 	const double Rake = bShave && HeelClears > 0.0 ? 4.0 : 0.0;
-	Bucket(1.0 * Pull, Far - 5, Floor(Far - 5) - Rake, FMath::Max(bBite ? 40.0 : 14.0, HeelClears));
-	Bucket(0.7 * Pull, Far - 45, Floor(Far - 45) - Rake, FMath::Max(bBite ? 34.0 : 7.0, HeelClears));
-	if (HeelClears > 0.0 && Far - FloorLength > Near)
+	if (bOffWall)
 	{
-		Bucket(1.3 * Pull, Far - FloorLength, Floor(Far - FloorLength) - Rake, HeelClears);
+		Bucket(FMath::Max(1.5, SwingTime(Swing - At)), Far - LoadedOff, 30, LoadedPitch, false, EPace::EaseBothEnds);
+		Bucket(0.7, Far - LoadedOff, Floor(Far - LoadedOff), LoadedPitch);
+		if (Far - LoadedOff - 40 > Near + 45)
+		{
+			Bucket(0.7, Far - LoadedOff - 40, Floor(Far - LoadedOff - 40), FMath::Max(8.0, Cutting));
+		}
 	}
-	if (bShave)
+	else if (Lane->bFarWall)
 	{
-		// Not until the heel, which is well behind the teeth, is off the bank at the far end.
-		Bucket(1.7, Far - 210, Floor(Far - 210), Cutting);
+		// Straight down along the line with the bucket upright, as upright as the arm can hold it. Coming away, it flattens only as fast as its back clears the wall.
+		// Tilted, the teeth rake and leave loose dirt behind, the more so the steeper they are. So they finish lower than a flat bucket does.
+		const auto Lower = [&](double Pitch) { return bShave ? 0.2 * Pitch : 0.0; };
+		const auto Teeth = [&](double Pitch) { return Far - AExcavator::BucketBehindTeeth(Pitch, Bank); };
+		double Upright = 80.0;
+		for (FVector Unused; Upright > 40.0 && !(SolveLowest(FVector(Teeth(Upright), 30.0, Upright), Unused) && SolveLowest(FVector(Teeth(Upright), Floor(Teeth(Upright)), Upright), Unused)); Upright -= 2.0) {}
+		double Reach = Teeth(Upright);
+		Bucket(FMath::Max(1.5, SwingTime(Swing - At)), Reach, 30, Upright, false, EPace::EaseBothEnds);
+		Bucket(0.7, Reach, Floor(Reach) - Lower(Upright), Upright);
+		for (const double Pitch : { 65.0, 50.0, 35.0, 25.0, 15.0, 8.0 })
+		{
+			const double Soon = Teeth(Pitch), Tilt = bBite ? FMath::Max(Pitch, FMath::Lerp(38.0, Cutting, FMath::Clamp((Far - Soon) / (Far - Near), 0.0, 1.0))) : Pitch;
+			constexpr double EndRoom = 60.0;
+			if (Pitch >= Upright || Soon > Reach - 4.0 || Soon < Near + EndRoom || Pitch < Cutting)
+			{
+				continue;
+			}
+			Bucket((Reach - Soon) / (bShave ? 45.0 : 65.0), Soon, Floor(Soon) - Lower(Pitch), Tilt);
+			Reach = Soon;
+		}
+		const double Flat = Far - 210.0;
+		if (bShave && Flat > Near + 40.0)
+		{
+			Bucket((Reach - Flat) / 60.0, Flat, Floor(Flat), Cutting);
+		}
+	}
+	else
+	{
+		Bucket(FMath::Max(1.5, SwingTime(Swing - At)), Far + 34, 30, Entry, false, EPace::EaseBothEnds);
+		Bucket(0.7, Far + 34, Floor(Far + 34), Entry);
+		Bucket(1.0 * Pull, Far - 5, Floor(Far - 5) - Rake, FMath::Max(bBite ? 40.0 : 14.0, HeelClears));
+		Bucket(0.7 * Pull, Far - 45, Floor(Far - 45) - Rake, FMath::Max(bBite ? 34.0 : 7.0, HeelClears));
+		if (HeelClears > 0.0 && Far - FloorLength > Near)
+		{
+			Bucket(1.3 * Pull, Far - FloorLength, Floor(Far - FloorLength) - Rake, HeelClears);
+		}
+		if (bShave)
+		{
+			// Not until the heel, which is well behind the teeth, is off the bank at the far end.
+			Bucket(1.7, Far - 210, Floor(Far - 210), Cutting);
+		}
+	}
+	if (Lane->bNearWall)
+	{
+		// Up to the line and no further. Then it curls and lifts straight up, backing off a little so the teeth don't scrape the wall down behind them.
+		Bucket(bShave ? 1.2 : 2.6 * Pull, Near + 40, Floor(Near + 40), Cutting);
+		Bucket(1.0, Near, Floor(Near) + (bShave ? -4.0 : 2.0), bShave ? Cutting : -4.0, true, EPace::SlowToStop);
+		Bucket(1.7, Near + 8, Floor(Near + 8) + 8, -30, true, EPace::Brisk);
+		Bucket(1.0, Near + 12, 30, -40);
+		Lifted = Keys.Num();
+		return true;
 	}
 	Bucket(bShave ? 1.2 : 2.9 * Pull, Near - 6, Floor(Near - 6), Cutting);
 	// The boom is dropping fast by now. Feather it to a stop before the curl, or the bucket plunges.
@@ -434,24 +643,24 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 		{
 			if (Stations.Num() == 0)
 			{
-				PlanStations(Machine, Job);
+				PlanStations(Machine, Job, Truck);
 			}
 			if (bTruckAway)
 			{
 				// Don't drive while the truck is moving.
 				return FExcavatorLevers();
 			}
-			const double Left = Stations[Station].Stand - (Machine.GetActorLocation() | Machine.GetActorForwardVector());
-			FExcavatorLevers Drive;
-			Drive.LeftTrack = Drive.RightTrack = FMath::Clamp(Left / 80.0, -1.0, 1.0);
+			FExcavatorLevers Levers;
 			DriveTime += Dt;
-			constexpr double GiveUpDriving = 20.0;
-			if (FMath::Abs(Left) > 2.0 && DriveTime < GiveUpDriving)
+			constexpr double GiveUpDriving = 40.0;
+			if (!Drive(Machine, Truck, Lengths, Swing, Levers) && DriveTime < GiveUpDriving)
 			{
-				return Drive;
+				return Levers;
 			}
+			const double Left = FVector2D::Distance(ToPlan(Machine.GetActorLocation()), Stations[Station].Stand);
+			UE_LOG(LogTemp, Display, TEXT("Grade script reached station %d in %.1f s, off by %.0f cm"), Station + 1, DriveTime, Left);
 			constexpr double CloseEnough = 40.0;
-			if (FMath::Abs(Left) > CloseEnough)
+			if (Left > CloseEnough)
 			{
 				UE_LOG(LogTemp, Warning, TEXT("Grade script is stuck %.0f cm from station %d, so it stops here."), Left, Station + 1);
 				bDone = true;
@@ -488,7 +697,7 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 		else if (Buckets < MaxBuckets && Station + 1 < Stations.Num())
 		{
 			++Station;
-			bArrived = false;
+			bArrived = bSetOff = false;
 		}
 		else
 		{
@@ -531,10 +740,10 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 			SolveLowest(Line, OutLengths);
 		}
 	};
-	FVector Target, Ahead;
+	FVector Target, Shortly;
 	double TargetSwing = 0.0, AheadSwing = 0.0;
 	At(FMath::Min(Time / Key.Seconds, 1.0), Target, TargetSwing);
-	At(FMath::Min((Time + Dt) / Key.Seconds, 1.0), Ahead, AheadSwing);
+	At(FMath::Min((Time + Dt) / Key.Seconds, 1.0), Shortly, AheadSwing);
 	// Let the plan wait when heavy soil holds the arm back.
 	const double Behind = FMath::Max((Target - Lengths).GetAbsMax() / 6.0, FMath::Abs(TargetSwing - Swing) / 14.0);
 	const double Rate = FMath::Clamp(1.6 - Behind, 0.0, 1.0);
@@ -545,9 +754,9 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 		const double Speed = Rate * (Soon - To) / Dt + 6.0 * (To - Now);
 		return FMath::Clamp(Speed / (Speed > 0.0 ? Up : Down), -1.0, 1.0);
 	};
-	Out.BoomUp = Follow(Target.X, Ahead.X, Lengths.X, Speeds.Longer.X, Speeds.Shorter.X);
-	Out.StickOut = -Follow(Target.Y, Ahead.Y, Lengths.Y, Speeds.Longer.Y, Speeds.Shorter.Y);
-	Out.BucketCurl = Follow(Target.Z, Ahead.Z, Lengths.Z, Speeds.Longer.Z, Speeds.Shorter.Z);
+	Out.BoomUp = Follow(Target.X, Shortly.X, Lengths.X, Speeds.Longer.X, Speeds.Shorter.X);
+	Out.StickOut = -Follow(Target.Y, Shortly.Y, Lengths.Y, Speeds.Longer.Y, Speeds.Shorter.Y);
+	Out.BucketCurl = Follow(Target.Z, Shortly.Z, Lengths.Z, Speeds.Longer.Z, Speeds.Shorter.Z);
 	Out.SwingRight = Follow(TargetSwing, AheadSwing, Swing, Machine.SwingSpeed, Machine.SwingSpeed);
 
 	Time += Dt * Rate;
@@ -572,7 +781,8 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 	{
 		Time = Stalled = 0.0;
 		// With a full bucket there is no need to finish the last move. Lift and swing in one go.
-		if (++Next == Lifted - 1 && !bTruckAway && Machine.GetPayloadKg() * Job.FillFactor(1.0) >= FullEnough)
+		// Not at a wall, though. It has to go straight up there first.
+		if (++Next == Lifted - 1 && !Lanes[Current].bNearWall && !bTruckAway && Machine.GetPayloadKg() * Job.FillFactor(1.0) >= FullEnough)
 		{
 			StartLoading(Machine, Truck);
 		}

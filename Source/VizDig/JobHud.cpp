@@ -116,6 +116,7 @@ void UJobHud::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 		Now.InTolerance = Grade.InTolerance;
 		Now.CutM3 = Grade.CutM3;
 		Now.FillM3 = Grade.FillM3;
+		Now.OutsideM3 = Grade.OutsideM3;
 		Now.BucketKg = Machine->GetPayloadKg();
 		Now.BucketFill = Job->FillFactor(Now.BucketKg);
 		Now.TruckKg = Machine->GetTruck() ? Machine->GetTruck()->GetLoadKg() : 0.0;
@@ -231,7 +232,7 @@ void UJobHud::UpdateMap()
 	FColor* Pixels = new FColor[Num];
 	for (int32 I = 0; I < Num; ++I)
 	{
-		// Ground outside the area is only shown as relief.
+		// Ground outside the area is only shown as relief, unless it was dug.
 		const float Relief = FMath::GetMappedRangeValueClamped(FVector2f(-60.f, 30.f), FVector2f(0.012f, 0.10f), 100.f * Ground.HeightsM[I]);
 		// Away from the machine is up, as the operator sees it.
 		const int32 X = I % Ground.Size.X, Y = I / Ground.Size.X;
@@ -307,7 +308,9 @@ void UJobHud::PaintGrade(FHudPainter& P) const
 		P.Value(Number(M3, 2), TEXT("m\u00B3"), A + FVector2f(X, 214), 19.f, Bone);
 	};
 	Volume(Pad, SignalYellow, TEXT("Cut left"), Now.CutM3);
-	Volume(W * 0.5f + 10, UtilityRed, TEXT("Too deep"), Now.FillM3);
+	const float Column = (W - 2.f * Pad) / 3.f;
+	Volume(Pad + Column, UtilityRed, TEXT("Too deep"), Now.FillM3);
+	Volume(Pad + 2.f * Column, UtilityRed, TEXT("Past lines"), Now.OutsideM3);
 }
 
 void UJobHud::PaintLoad(FHudPainter& P) const
@@ -801,7 +804,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	};
 	Tile(0, TEXT("RMS grade error"), Number(Grade.RmsCm, 1), TEXT("cm"), FString::Printf(TEXT("from %.1f cm"), Job->GetStartRmsCm()));
 	Tile(1, TEXT("In tolerance"), Number(100.0 * Grade.InTolerance, 0), TEXT("%"), FString::Printf(TEXT("goal %.0f%% within \u00B1%g cm"), Job->Goal, Job->Tolerance));
-	Tile(2, TEXT("Dug too deep"), Number(Grade.FillM3, 2), TEXT("m\u00B3"), FString::Printf(TEXT("%.2f m\u00B3 left to cut"), Grade.CutM3));
+	Tile(2, TEXT("Dug past the lines"), Number(Grade.OutsideM3, 2), TEXT("m\u00B3"), FString::Printf(TEXT("%.2f m\u00B3 too deep"), Grade.FillM3));
 	Tile(3, TEXT("Moved"), Tonnes(Job->GetMovedKg()), TEXT("t"), FString::Printf(TEXT("%.0f t/h"), Job->GetTonnesPerHour()));
 	Tile(4, TEXT("Average work cycle"), Number(Average.Working(), 1), TEXT("s"), FString::Printf(TEXT("%.0f%% bucket fill"), 100.0 * Job->FillFactor(Average.LoadKg)));
 	P.Box(A + FVector2f(0, 254), FVector2f(Inner, 1), Line);

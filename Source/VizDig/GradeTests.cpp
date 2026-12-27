@@ -24,7 +24,8 @@ bool FGradeKnownDigTest::RunTest(const FString&)
 		for (int32 I = 0; I < Ground.HeightsM.Num(); ++I)
 		{
 			const double X = Ground.OriginM.X + (I % 50 + 0.5) * 0.1;
-			if (X > MinX && X < MaxX)
+			const double Y = Ground.OriginM.Y + (I / 50 + 0.5) * 0.1;
+			if (X > MinX && X < MaxX && FMath::Abs(Y) < 1.0)
 			{
 				Ground.HeightsM[I] = float(Height);
 			}
@@ -50,9 +51,16 @@ bool FGradeKnownDigTest::RunTest(const FString&)
 	TestNearlyEqual(TEXT("Over-dug: fill"), R.FillM3, 0.3, 1e-4);
 	TestNearlyEqual(TEXT("Over-dug: cut"), R.CutM3, 0.06, 1e-4);
 
-	// Digging outside the area changes nothing.
-	Dig(1.6, 2.5, -1.0);
-	TestNearlyEqual(TEXT("Outside: fill"), EvaluateGrade(Ground, Target, 3.0).FillM3, 0.3, 1e-4);
+	// Up to 15 cm past the lines is allowed, and that includes a cell right on the limit. So are track ruts.
+	Dig(1.5, 1.7, -0.4);
+	Dig(1.7, 2.5, -0.04);
+	TestNearlyEqual(TEXT("On the lines: outside"), EvaluateGrade(Ground, Target, 3.0).OutsideM3, 0.0, 1e-6);
+	// Further out counts, and doesn't touch the grade inside. 0.8 x 2 m, 50 cm deep.
+	Dig(1.7, 2.5, -0.5);
+	R = EvaluateGrade(Ground, Target, 3.0);
+	TestNearlyEqual(TEXT("Past the lines: outside"), R.OutsideM3, 0.8 * 2.0 * 0.5, 1e-4);
+	TestNearlyEqual(TEXT("Past the lines: fill"), R.FillM3, 0.3, 1e-4);
+	TestEqual(TEXT("Past the lines: cells in the area"), R.NumCells, 600);
 
 	// A 5% slope is 15 cm over 3 m.
 	Target.Slope = 0.05;
@@ -80,6 +88,9 @@ bool FJobScoreTest::RunTest(const FString&)
 	const FJobScore Hole = ScoreJob(Start, Make(60, 0, 0, 2), 60, 120);
 	TestNearlyEqual(TEXT("A deep hole earns speed only"), Hole.Total(), 20.0, 1e-6);
 	TestTrue(TEXT("Over-digging costs points"), ScoreJob(Start, Make(5, 0.5, 0, 0.1), 60, 120).Total() < ScoreJob(Start, Make(5, 0.5, 0, 0), 60, 120).Total());
+	FGradeResult Wide = Make(5, 0.5, 0, 0);
+	Wide.OutsideM3 = 0.1;
+	TestNearlyEqual(TEXT("Past the lines costs as much as too deep"), ScoreJob(Start, Wide, 60, 120).Total(), ScoreJob(Start, Make(5, 0.5, 0, 0.1), 60, 120).Total(), 1e-9);
 	return true;
 }
 
