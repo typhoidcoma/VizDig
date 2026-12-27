@@ -13,9 +13,9 @@ struct FExcavatorLevers
 	double StickOut = 0.0;
 	double BoomUp = 0.0;
 	double BucketCurl = 0.0;
-	/** Tracks. */
-	double Drive = 0.0;
-	double TurnRight = 0.0;
+	/** Each track has its own lever. Positive rolls it forward. */
+	double LeftTrack = 0.0;
+	double RightTrack = 0.0;
 };
 
 /** Things an operator asks for that aren't levers. */
@@ -101,9 +101,6 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (ClampMin = "1", ForceUnits = "cm/s"))
 	double DriveSpeed = 130.0;
 
-	UPROPERTY(EditAnywhere, Category = "Machine|Speed", meta = (ClampMin = "1", Units = "deg/s"))
-	double TurnSpeed = 20.0;
-
 	/** Height of the lowest point of the bucket and stick above the tracks, in centimeters, for the given cylinder lengths. */
 	static double LowestPoint(double Boom, double Stick, double Bucket);
 
@@ -164,7 +161,7 @@ public:
 	bool IsLifting() const { return LiftTime > 0.0; }
 	bool IsSliding() const { return SlideTime > 0.0; }
 	/** The tracks are moving or being asked to. */
-	bool IsDriving() const { return DriveAxis.Speed != 0.0 || TurnAxis.Speed != 0.0 || LastLevers.Drive != 0.0 || LastLevers.TurnRight != 0.0; }
+	bool IsDriving() const { return Tracks[0].Speed != 0.0 || Tracks[1].Speed != 0.0 || LastLevers.LeftTrack != 0.0 || LastLevers.RightTrack != 0.0; }
 	/**
 	 * How much of the tracks would stand where they can't: over a dug edge, on a pile of dirt or off the site's pad.
 	 * Counted in 20 cm squares. Ground is the scanned pit, in the space of GroundFrame.
@@ -245,8 +242,11 @@ private:
 	FMachineAxis StickAxis;
 	FMachineAxis BucketAxis;
 	FMachineAxis SwingAxis;
-	FMachineAxis DriveAxis;
-	FMachineAxis TurnAxis;
+	/** Left, right. In cm/s over the ground. */
+	FMachineAxis Tracks[2];
+	/** Top speed now, as a share of high gear. The travel motors shift down under load, and back up once it eases. */
+	double Gear = 1.0;
+	bool bLowGear = false;
 	/** How far each track has run, in centimeters. Left, right. */
 	double TrackTravel[2] = {};
 	bool bRolling = false;

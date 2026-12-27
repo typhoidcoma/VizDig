@@ -7,9 +7,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
 Playing it showed the controller was all over the place. This replaces the earlier gamepad choices below.
 
 - **The boom ran backwards on a real controller.** Unreal flips the up and down axis of the right stick on its way to the game. Earlier tests put values in after that point, so they missed it. It also made the right track run against the left. Checks now go in where a real controller does.
-- **The sticks only ever work the arm.** Each hand has one track, on its trigger and bumper, like the pedals in a cab. Nothing changes meaning while another button is held.
+- **The sticks only ever work the arm.** Each hand has one track, like the pedals in a cab: the trigger is how hard, and holding the bumper above it is backward. So backing up is as fine as going forward.
 - **One dead zone, not two.** The engine and the game each had one, so more than a third of the stick did nothing.
 - **Escape or Menu pauses**, and shows every control beside restart, finish, level, script and quit. None of those have a key of their own any more, so a slip cannot throw away a job. The help line is gone from the screen.
+- **Each track has its own motor.** Drive and turn used to be two speeds for the whole machine, so a stopped track still crept forward. Turning now drags the tracks and shifts to low gear by load. See [machine.md](machine.md).
+- **The bottom of the view stays clear.** Cycle timing moved from there to the left, under the load.
 - **Dust is the color of the clay it comes from.** It was mostly a fixed pale tan, which the sky turned white.
 
 ## 2026-12-26: Prints come from the real tread, and dust stays put

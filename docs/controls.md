@@ -8,8 +8,8 @@ The levers follow the ISO layout, as in most excavator cabs. The same list is in
 | Stick out, in | Left stick, forward and back | W, S |
 | Boom down, up | Right stick, forward and back | Down, Up |
 | Bucket curl, dump | Right stick, left and right | Left, Right |
-| Left track forward, back | LT, LB | Hold Space, then W, S to drive |
-| Right track forward, back | RT, RB | Hold Space, then A, D to turn |
+| Left track | LT. Hold LB as well to go back | Hold Space, then W, S to drive |
+| Right track | RT. Hold RB as well to go back | Hold Space, then A, D to turn |
 | Send the truck | A | T |
 | Grade assist | B | F |
 | Grade colors on the ground | X | G |
@@ -22,7 +22,7 @@ The levers follow the ISO layout, as in most excavator cabs. The same list is in
 
 The pause menu also has restart, finish and score, the level of the next pit, watching the script dig, and quit. On the job report, A or Enter digs again, and left and right change the level.
 
-Both triggers drive straight ahead. One trigger alone turns the machine, and a trigger with the opposite bumper turns it on the spot. The arm keeps working while you drive.
+Both triggers drive straight ahead. One trigger alone pivots the machine around its other track. Both triggers with one bumper held turn it on the spot. The arm keeps working while you drive.
 
 You can drive with the bucket in the ground, to push or drag dirt. Push too much and the tracks spin.
 

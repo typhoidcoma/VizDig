@@ -58,6 +58,16 @@ namespace MachineSpec
 
 	/** The most the tracks can pull, both together. */
 	constexpr double DrawbarN = 295000.0;
+	/** Low travel gear over high: 3.2 and 5.0 km/h on Hitachi's ZX350LC-7. Caterpillar only gives the top speed. */
+	constexpr double LowGear = 0.64;
+	/** High gear can pull this much less, so the motors shift down here. As a share of the strongest pull. */
+	constexpr double ShiftDown = 0.45;
+	constexpr double ShiftUp = 0.3;
+	/**
+	 * What each track must pull to turn the machine, in newtons, for these track speeds. Turning drags the tracks sideways over the
+	 * ground. It takes the most when turning on the spot, and little on a wide curve. Positive turns right.
+	 */
+	VIZDIG_API double TurnPull(double LeftSpeed, double RightSpeed);
 	/** Share of the pumps' oil the cylinders are asking for. */
 	VIZDIG_API double OilShare(const FVector& Asked);
 

@@ -172,6 +172,14 @@ bool FVizDigSpecTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("Bucket digging force, kN (sheet: 210)"), Dig[2], 210.0, 10.0);
 	TestTrue(TEXT("Stick digging force, kN (sheet: 144 to 185 by stick length)"), Dig[1] > 144.0 && Dig[1] < 185.0);
 
+	// Turning on the spot is hard work, but within what the tracks can pull. A wide curve is easy.
+	const auto TurnShare = [](double Left, double Right) { return TurnPull(Left, Right) / (0.5 * DrawbarN); };
+	TestTrue(TEXT("Turning on the spot shifts to low gear without stalling"), TurnShare(1.0, -1.0) > ShiftDown && Relief(TurnShare(1.0, -1.0)) > 0.9);
+	TestTrue(TEXT("So does pivoting on one track"), TurnShare(1.0, 0.0) > ShiftDown && Relief(TurnShare(1.0, 0.0)) > 0.9);
+	TestTrue(TEXT("Wide curves take less"), TurnShare(1.0, 0.9) < TurnShare(1.0, 0.0));
+	TestEqual(TEXT("Straight ahead takes none"), TurnShare(1.0, 1.0), 0.0);
+	TestNearlyEqual(TEXT("Turning left is the same the other way"), TurnShare(-1.0, 1.0), -TurnShare(1.0, -1.0), 1.0e-9);
+
 	// No lever asks for more oil than the pumps have.
 	const auto Alone = [&](int32 I, double Way)
 	{

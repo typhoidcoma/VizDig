@@ -124,6 +124,8 @@ const double AExcavator::RodReach[3] = { 218.4, 244.4, 167.6 };
 namespace
 {
 	constexpr double TrackBottom = -261.3;
+	/** From the middle of the machine to the middle of each track, on the 3D model. */
+	constexpr double TrackAcross = 163.7;
 	/** The counterweight's back edge behind the swing center, and its bottom above the ground. */
 	constexpr double TailBack = 414.0;
 	constexpr double TailBottom = 99.0;
@@ -426,16 +428,18 @@ int32 AExcavator::CountBlockedTrack(const FTransform& Machine, const FSoilHeight
 
 void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers, double Oil)
 {
-	const bool bAsked = Levers.Drive != 0.0 || Levers.TurnRight != 0.0;
 	{
-		// Each track's push against what its lever asks for.
+		// Each track's push against the way it is going.
 		const double Ahead = Body.GetTrackForce() | FVector2D(FRotator(0.0, GetActorRotation().Yaw, 0.0).Vector());
-		const double Twist = Body.GetTrackTwist() / MachineSpec::GaugeM;
-		const double Left = (0.5 * Ahead + Twist) * FMath::Sign(Levers.Drive + Levers.TurnRight), Right = (0.5 * Ahead - Twist) * FMath::Sign(Levers.Drive - Levers.TurnRight);
+		const double Twist = Body.GetTrackTwist() / MachineSpec::GaugeM + MachineSpec::TurnPull(Tracks[0].Speed, Tracks[1].Speed);
+		const double Left = (0.5 * Ahead + Twist) * FMath::Sign(Levers.LeftTrack), Right = (0.5 * Ahead - Twist) * FMath::Sign(Levers.RightTrack);
 		const double Share = FMath::Clamp(FMath::Max(Left, Right) / (0.5 * MachineSpec::DrawbarN), 0.0, 1.0);
 		TrackShare = Share + (TrackShare - Share) * FMath::Exp(-Dt / (Share > TrackShare ? 0.15 : 0.4));
 	}
-	if (!bAsked && DriveAxis.Speed == 0.0 && TurnAxis.Speed == 0.0)
+	// The travel motors shift by themselves, by how hard they work.
+	bLowGear = TrackShare > (bLowGear ? MachineSpec::ShiftUp : MachineSpec::ShiftDown);
+	Gear = FMath::FInterpConstantTo(Gear, bLowGear ? MachineSpec::LowGear : 1.0, Dt, 0.9);
+	if (Levers.LeftTrack == 0.0 && Levers.RightTrack == 0.0 && Tracks[0].Speed == 0.0 && Tracks[1].Speed == 0.0)
 	{
 		if (bRolling)
 		{
@@ -459,31 +463,36 @@ void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers, double O
 	// Only new ground can stop it. A crumb at the toe of a track must not keep it from backing away.
 	const auto TracksClear = [&](const FTransform& To) { return CountBlockedTrack(To, Ground, GroundFrame, Site.Get()) <= TrackAllowed || CountBlockedTrack(To, Ground, GroundFrame, Site.Get(), &Now) == 0; };
 	const auto IsClear = [&](const FTransform& To) { return TracksClear(To) && Overrun(To) <= ArmAllowed; };
-	const double DriveDecel = DriveSpeed / 0.6, TurnDecel = TurnSpeed / 0.5;
-	const FMachineAxis StartDrive = DriveAxis, StartTurn = TurnAxis;
-	const auto Stop = [](double Speed, double Decel) { return FMath::Sign(Speed) * FMath::Square(Speed) / (2.0 * Decel); };
+	const double Decel = DriveSpeed / 0.6;
+	const FMachineAxis Start[2] = { Tracks[0], Tracks[1] };
+	// What the machine does when its tracks roll this far: centimeters ahead, and degrees to the right.
+	const auto Ahead = [](const FVector2D& Rolled) { return 0.5 * (Rolled.X + Rolled.Y); };
+	const auto Turned = [](const FVector2D& Rolled) { return FMath::RadiansToDegrees((Rolled.X - Rolled.Y) / (2.0 * TrackAcross)); };
+	const auto After = [&](const FVector2D& Rolled) { return Moved(Ahead(Rolled), Turned(Rolled)); };
+	const auto Stop = [&](double Speed) { return FMath::Sign(Speed) * FMath::Square(Speed) / (2.0 * Decel); };
 	// The engine's power runs out before the pressure does.
+	const double TopSpeed = Gear * DriveSpeed;
 	const double PowerSpeed = 100.0 * MachineSpec::HydraulicWatts / FMath::Max(1.0, TrackShare * MachineSpec::DrawbarN);
-	const double Strength = Oil * FMath::Min(MachineSpec::Relief(TrackShare), PowerSpeed / DriveSpeed);
+	const double Strength = Oil * FMath::Min(MachineSpec::Relief(TrackShare), PowerSpeed / TopSpeed);
 	for (const double Give : { Strength, 0.0 })
 	{
-		DriveAxis = StartDrive;
-		TurnAxis = StartTurn;
-		const double Ahead = DriveAxis.Step(0.0, Give * Levers.Drive, DriveSpeed, DriveSpeed / 1.0, DriveDecel, -1.0e9, 1.0e9, Dt);
-		const double Right = TurnAxis.Step(0.0, Give * Levers.TurnRight, TurnSpeed, TurnSpeed / 0.8, TurnDecel, -1.0e9, 1.0e9, Dt);
+		Tracks[0] = Start[0];
+		Tracks[1] = Start[1];
+		const FVector2D Rolled(Tracks[0].Step(0.0, Give * Levers.LeftTrack, TopSpeed, DriveSpeed, Decel, -1.0e9, 1.0e9, Dt), Tracks[1].Step(0.0, Give * Levers.RightTrack, TopSpeed, DriveSpeed, Decel, -1.0e9, 1.0e9, Dt));
 		// Look at where it would come to rest if the levers were let go now.
-		if (IsClear(Moved(Ahead + Stop(DriveAxis.Speed, DriveDecel), Right + Stop(TurnAxis.Speed, TurnDecel))) || (Give == 0.0 && IsClear(Moved(Ahead, Right))))
+		const FTransform Rest = After(Rolled + FVector2D(Stop(Tracks[0].Speed), Stop(Tracks[1].Speed)));
+		if (IsClear(Rest) || (Give == 0.0 && IsClear(After(Rolled))))
 		{
-			Body.Drive(FVector2D(Ahead / 100.0 * FRotator(0.0, Now.Rotator().Yaw, 0.0).Vector()), FMath::DegreesToRadians(Right), Dt);
-			SetActorTransform(Moved(Ahead, Right));
-			RollTracks(Ahead, Right);
+			Body.Drive(FVector2D(Ahead(Rolled) / 100.0 * FRotator(0.0, Now.Rotator().Yaw, 0.0).Vector()), FMath::DegreesToRadians(Turned(Rolled)), Dt);
+			SetActorTransform(After(Rolled));
+			RollTracks(Ahead(Rolled), Turned(Rolled));
 			return;
 		}
 		LimitTime = 0.5;
 		// Or it may be the bucket that is up against something.
-		bTrackLimit = !TracksClear(Moved(Ahead + Stop(DriveAxis.Speed, DriveDecel), Right + Stop(TurnAxis.Speed, TurnDecel)));
+		bTrackLimit = !TracksClear(Rest);
 	}
-	DriveAxis.Speed = TurnAxis.Speed = 0.0;
+	Tracks[0].Speed = Tracks[1].Speed = 0.0;
 }
 
 void AExcavator::ResetBalance()
@@ -528,7 +537,7 @@ void AExcavator::Balance(double Dt)
 			}
 		}
 	});
-	const double DriveNow = DriveAxis.Speed / 100.0;
+	const double DriveNow = 0.5 * (Tracks[0].Speed + Tracks[1].Speed) / 100.0;
 	const FVector2D DriveAccel = FVector2D(FRotator(0.0, Start.Rotator().Yaw, 0.0).Vector()) * FMath::Clamp((DriveNow - LastDriveSpeed) / FMath::Max(Dt, 1.0e-4), -4.0, 4.0);
 	LastDriveSpeed = DriveNow;
 	Body.Step(Dt, Weights, Soil, Press, DriveAccel);
@@ -574,7 +583,7 @@ void AExcavator::Balance(double Dt)
 void AExcavator::RollTracks(double Ahead, double Right)
 {
 	// Middle of each track across the machine, and where it lies on the ground, in centimeters from the swing center.
-	constexpr double Across = 163.7, Width = 103.7, Middle = -37.0, Length = 484.0;
+	constexpr double Across = TrackAcross, Width = 103.7, Middle = -37.0, Length = 484.0;
 	constexpr double ShoePitch = 22.06;
 	static const TCHAR* Meshes[2] = { TEXT("SM_tire1_pCylinder25"), TEXT("SM_tire1_pCylinder26") };
 	bRolling = Ahead != 0.0 || Right != 0.0;
@@ -686,7 +695,9 @@ void AExcavator::LoadStart()
 	StickLength = TravelToLength(StickLinkage, StickTravel);
 	BucketLength = TravelToLength(BucketLinkage, BucketTravel);
 	Swing = SwingDegrees;
-	BoomAxis = StickAxis = BucketAxis = SwingAxis = DriveAxis = TurnAxis = FMachineAxis();
+	BoomAxis = StickAxis = BucketAxis = SwingAxis = Tracks[0] = Tracks[1] = FMachineAxis();
+	Gear = 1.0;
+	bLowGear = false;
 	FMemory::Memzero(Loads);
 	FMemory::Memzero(Shares);
 	ApplyPose();
@@ -1090,13 +1101,12 @@ FExcavatorLevers AExcavator::ReadLevers(const APlayerController& Player) const
 	const double Across = Mix(Keys(EKeys::D, EKeys::A), Pad(EKeys::Gamepad_LeftX));
 	const double Ahead = Mix(Keys(EKeys::W, EKeys::S), Pad(EKeys::Gamepad_LeftY));
 	const bool bTracks = Player.IsInputKeyDown(EKeys::SpaceBar);
-	(bTracks ? Out.TurnRight : Out.SwingRight) = Across;
-	(bTracks ? Out.Drive : Out.StickOut) = Ahead;
-	// Each hand has one track, like the pedals in a cab: the trigger rolls it forward and the bumper above it back. A bumper is all or nothing, so it goes easier.
-	const auto Track = [&](const FKey& Forward, const FKey& Back) { return FMath::Clamp(Pad(Forward) - (Player.IsInputKeyDown(Back) ? 0.7 : 0.0), -1.0, 1.0); };
-	const double Left = Track(EKeys::Gamepad_LeftTriggerAxis, EKeys::Gamepad_LeftShoulder), Right = Track(EKeys::Gamepad_RightTriggerAxis, EKeys::Gamepad_RightShoulder);
-	Out.Drive = Mix(Out.Drive, 0.5 * (Left + Right));
-	Out.TurnRight = Mix(Out.TurnRight, 0.5 * (Left - Right));
+	Out.SwingRight = bTracks ? 0.0 : Across;
+	Out.StickOut = bTracks ? 0.0 : Ahead;
+	// Each hand has one track, like the pedals in a cab. The trigger is how hard, and holding the bumper above it is backward.
+	const auto Track = [&](const FKey& Trigger, const FKey& Back) { return Player.IsInputKeyDown(Back) ? -Pad(Trigger) : Pad(Trigger); };
+	Out.LeftTrack = Mix(bTracks ? Mix(Ahead, Across) : 0.0, Track(EKeys::Gamepad_LeftTriggerAxis, EKeys::Gamepad_LeftShoulder));
+	Out.RightTrack = Mix(bTracks ? Mix(Ahead, -Across) : 0.0, Track(EKeys::Gamepad_RightTriggerAxis, EKeys::Gamepad_RightShoulder));
 	Out.BoomUp = Mix(Keys(EKeys::Up, EKeys::Down), Pad(EKeys::Gamepad_RightY));
 	Out.BucketCurl = Mix(Keys(EKeys::Left, EKeys::Right), -Pad(EKeys::Gamepad_RightX));
 	return Out;
@@ -1188,7 +1198,7 @@ void AExcavator::Tick(float DeltaSeconds)
 		Levers.StickOut = -Toward(Key->Stick, StickLength, 12.0);
 		Levers.BucketCurl = Toward(Key->Bucket, BucketLength, 12.0);
 		Levers.SwingRight = Toward(Key->Swing, Swing, 25.0);
-		Levers.Drive = Key->Drive;
+		Levers.LeftTrack = Levers.RightTrack = Key->Drive;
 	}
 
 	if (Job.IsValid() && Job->HasFailed())
@@ -1264,7 +1274,8 @@ void AExcavator::Tick(float DeltaSeconds)
 	}
 	const bool bSwingSpeedingUp = Levers.SwingRight * SwingAxis.Speed > 0.0 && FMath::Abs(SwingAxis.Speed) < 0.95 * FMath::Abs(Levers.SwingRight) * SwingSpeed;
 	// Driving and digging at once share the oil.
-	const double DriveOil = FMath::Min(1.0, FMath::Abs(Levers.Drive) + FMath::Abs(Levers.TurnRight));
+	// Each track runs off one of the two pumps.
+	const double DriveOil = 0.5 * (FMath::Abs(Levers.LeftTrack) + FMath::Abs(Levers.RightTrack));
 	const double Oil = 1.0 / FMath::Max(1.0, DriveOil + (DriveOil > 0.0 ? MachineSpec::OilShare(AskedSpeed) : 0.0));
 	const double Pumps = Oil * MachineSpec::PumpShare(AskedSpeed, AskedShare, Levers.SwingRight != 0.0 ? FMath::DegreesToRadians(SwingAxis.Speed) : 0.0, bSwingSpeedingUp);
 	const auto Move = [&](int32 Joint, FMachineAxis& Axis, double& Length, const FHydraulicLinkage& Linkage)
@@ -1291,7 +1302,7 @@ void AExcavator::Tick(float DeltaSeconds)
 		if (const TOptional<FString> Touched = FindTouch())
 		{
 			Job->Fail(*Touched);
-			BoomAxis.Speed = StickAxis.Speed = BucketAxis.Speed = SwingAxis.Speed = DriveAxis.Speed = TurnAxis.Speed = 0.0;
+			BoomAxis.Speed = StickAxis.Speed = BucketAxis.Speed = SwingAxis.Speed = Tracks[0].Speed = Tracks[1].Speed = 0.0;
 		}
 	}
 	DustFromBucket();
@@ -1304,7 +1315,7 @@ void AExcavator::Tick(float DeltaSeconds)
 		LogTime += Dt;
 		Log += FString::Printf(TEXT("%.4f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.0f,%.0f,%.3f,%.3f,%.2f,%.3f,%.2f,%.2f,%.1f,%.0f,%.2f,%.3f,%.3f,%.2f\n"), LogTime, BoomLength, StickLength, BucketLength, Swing,
 			BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed, SwingAxis.Speed, SoilForce, Loads[0], Loads[1], Loads[2], Loads[3], Effort, FMath::Max(0.0, GetPayloadKg()), Truck.IsValid() ? Truck->GetLoadKg() : 0.0,
-			GetActorRotation().Pitch, GetActorRotation().Roll, 100.0 * Body.GetLift(), Body.GetSlideSpeed(), GetActorLocation().X - Home.GetLocation().X, GetBucketHeight(), DriveAxis.Speed, Body.GetTrackForce() | FVector2D(GetActorForwardVector()),
+			GetActorRotation().Pitch, GetActorRotation().Roll, 100.0 * Body.GetLift(), Body.GetSlideSpeed(), GetActorLocation().X - Home.GetLocation().X, GetBucketHeight(), 0.5 * (Tracks[0].Speed + Tracks[1].Speed), Body.GetTrackForce() | FVector2D(GetActorForwardVector()),
 			Truck.IsValid() ? 1000.0 * Truck->GetSuspension().GetHeave() : 0.0, Truck.IsValid() ? FMath::RadiansToDegrees(Truck->GetSuspension().GetTilt().X) : 0.0,
 			Truck.IsValid() ? FMath::RadiansToDegrees(Truck->GetSuspension().GetTilt().Y) : 0.0, bSpringSet ? FVector::Dist(SpringAt, SpringMount) : 0.0);
 	}

@@ -33,6 +33,13 @@ Every move costs oil: cylinder area times speed. The pumps have a fixed amount t
 - **The arm's own weight counts.** Reaching out at ground level, holding it up takes 27% of the boom's strength.
 - **Swing starts and stops depend on what is turning**: motor torque over the inertia of the house, counterweight, arm and load. Tucked in and empty it gains 51°/s each second. Reaching out with 2.5 t it gains 15°/s, so letting go of the lever at full speed coasts much further.
 
+## Tracks
+
+- **Each track has its own motor**, fed by one of the two pumps. Turning is only the difference between them. With one track stopped, the machine pivots around it.
+- **Turning is hard work**, because it drags the tracks sideways over the ground. The usual formula for tracked vehicles gives the moment: grip x weight x track length / 4, and less on wider curves. Turning on the spot takes about two thirds of the strongest pull.
+- **The motors shift themselves to low gear** above 45% of the strongest pull, and back up below 30%. Low is 64% of high, or 3.0 km/h, from the 3.2 and 5.0 km/h on [Hitachi's ZX350LC-7 sheet](https://l-lynch.com/uploads/Product%20Specification%20Sheets/Lynch-ChameleonExcavators-Hitachi-ZX350LC7.pdf). Caterpillar only gives the top speed. The shift points are estimates.
+- At full lever the machine pivots at about 15°/s and turns on the spot at about 22 to 29°/s.
+
 ## Checks against figures we didn't set
 
 | Figure | Ours | Published |
@@ -96,7 +103,7 @@ One number was set to fit these: how far behind the swing center the house balan
 - Boom-down, stick-out and bucket-dump speeds
 - The share of engine power that reaches the oil (85%), and the boom coming down on 30% of the usual oil
 - Where each part's weight sits
-- Track turning speed (20°/s)
+- When the travel motors change gear
 - How well the tracks grip: 0.7 times the weight on them. The sheet's strongest pull, 295 kN, is 0.82 times the weight, so real grip on good ground is at least that
 - How far the ground gives under the tracks (about 4 mm at rest)
 - How fast levers take effect (0.4 s to full cylinder speed, 0.25 s to stop)

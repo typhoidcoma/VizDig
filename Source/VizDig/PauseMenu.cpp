@@ -32,8 +32,8 @@ namespace
 				{ TEXT("Bucket curl, dump"), TEXT("[Right stick] left, right"), TEXT("[Left] [Right]") },
 				{ TEXT("Gently"), TEXT("Push the stick less"), TEXT("Hold [Shift]") } } },
 			{ TEXT("TRACKS"), {
-				{ TEXT("Left track forward, back"), TEXT("[LT] [LB]"), TEXT("[Space] + [W] [S] drive") },
-				{ TEXT("Right track forward, back"), TEXT("[RT] [RB]"), TEXT("[Space] + [A] [D] turn") } } },
+				{ TEXT("Left track"), TEXT("[LT]  back: hold [LB] too"), TEXT("[Space] + [W] [S] drive") },
+				{ TEXT("Right track"), TEXT("[RT]  back: hold [RB] too"), TEXT("[Space] + [A] [D] turn") } } },
 			{ TEXT("JOB"), {
 				{ TEXT("Send the truck"), TEXT("[A]"), TEXT("[T]") },
 				{ TEXT("Grade assist on, off"), TEXT("[B]"), TEXT("[F]") },

@@ -304,7 +304,7 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 			}
 			const double Left = Stations[Station].Stand - (Machine.GetActorLocation() | Machine.GetActorForwardVector());
 			FExcavatorLevers Drive;
-			Drive.Drive = FMath::Clamp(Left / 80.0, -1.0, 1.0);
+			Drive.LeftTrack = Drive.RightTrack = FMath::Clamp(Left / 80.0, -1.0, 1.0);
 			DriveTime += Dt;
 			constexpr double GiveUpDriving = 20.0;
 			if (FMath::Abs(Left) > 2.0 && DriveTime < GiveUpDriving)

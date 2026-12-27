@@ -12,6 +12,19 @@ namespace
 	}
 }
 
+double MachineSpec::TurnPull(double LeftSpeed, double RightSpeed)
+{
+	const double Turning = LeftSpeed - RightSpeed;
+	if (FMath::Abs(Turning) < 1.0e-3)
+	{
+		return 0.0;
+	}
+	// The usual formula for tracked vehicles: moment = grip x weight x length / 4, with the grip falling on wider turns.
+	const double Radii = 0.5 * FMath::Abs((LeftSpeed + RightSpeed) / Turning);
+	const double Moment = TrackGrip / (0.925 + 0.15 * Radii) * OperatingKg * 9.81 * RollerLengthM / 4.0;
+	return FMath::Sign(Turning) * Moment / GaugeM;
+}
+
 double MachineSpec::OilShare(const FVector& Asked)
 {
 	return FMath::Min(1.0, (OilFor(0, Asked.X) + OilFor(1, Asked.Y) + OilFor(2, Asked.Z)) / PumpFlow);

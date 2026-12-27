@@ -533,20 +533,21 @@ float UJobHud::PaintCycleBar(FHudPainter& P, const FCycleRecord& Cycle, const FV
 
 void UJobHud::PaintCycle(FHudPainter& P) const
 {
-	constexpr float W = 1080.f, H = 138.f;
-	const FVector2f A(0.5f * (P.Width - W), P.Height - Margin - 40.f - H);
+	// Under the load, so the dig in the middle and bottom of the view stays clear.
+	constexpr float W = 380.f, H = 218.f, BarLeft = 58.f;
+	const FVector2f A(Margin, Margin + 2.f * (262.f + 14.f));
 	const FCycleTimer& Timer = Job->GetTimer();
 	const FCycleRecord& Current = Timer.GetCurrent();
 	const TArray<FCycleRecord>& Finished = Timer.GetFinished();
-	P.Panel(A, FVector2f(W, H));
-	P.Title(TEXT("CYCLE"), A + FVector2f(Pad, 14), 150.f);
-	P.Text(FString::FromInt(Finished.Num() + 1), A + FVector2f(Pad + 88, 12), P.Digits(13.f), Bone);
 	const bool bSetup = !Timer.HasStarted() && Machine->GetStartNumber() > 0;
-	P.Value(Number(bSetup ? Job->GetSetupSeconds() : Current.Total(), 1), TEXT("s"), A + FVector2f(Pad, 38), 34.f, Bone);
-	P.Text(Timer.HasStarted() ? PhaseNames[int32(Timer.GetPhase())] : bSetup ? TEXT("SETTING UP") : TEXT("NOT STARTED"), A + FVector2f(Pad, 96), P.Caps(14.f, true), !Timer.HasStarted() ? Steel : Timer.GetPhase() == ECyclePhase::Wait ? SignalYellow : P.Accent);
+	P.Panel(A, FVector2f(W, H));
+	P.Title(*FString::Printf(TEXT("CYCLE %d"), Finished.Num() + 1), A + FVector2f(Pad, 14), W - 2.f * Pad);
+	P.Label(Finished.Num() > 0 ? FString::Printf(TEXT("Average work %.1f s"), Timer.Average().Working()) : FString(TEXT("No average yet")), A + FVector2f(W - Pad, 16), EAlign::Right);
+	P.Value(Number(bSetup ? Job->GetSetupSeconds() : Current.Total(), 1), TEXT("s"), A + FVector2f(Pad, 42), 34.f, Bone);
+	P.Text(Timer.HasStarted() ? PhaseNames[int32(Timer.GetPhase())] : bSetup ? TEXT("SETTING UP") : TEXT("NOT STARTED"), A + FVector2f(W - Pad, 60), P.Caps(14.f, true), !Timer.HasStarted() ? Steel : Timer.GetPhase() == ECyclePhase::Wait ? SignalYellow : P.Accent, EAlign::Right);
 
 	// Both bars share one time scale, so lengths compare.
-	const float Left = A.X + 240.f, Length = W - 240.f - 170.f;
+	const float Left = A.X + BarLeft, Length = W - BarLeft - Pad - 10.f;
 	double Longest = FMath::Max(30.0, Current.Total());
 	if (Finished.Num() > 0)
 	{
@@ -557,29 +558,18 @@ void UJobHud::PaintCycle(FHudPainter& P) const
 	for (double T = 0.0; T <= Span + 0.1; T += TickEvery(Span))
 	{
 		const float X = Left + float(T) * PerSecond;
-		P.Box(FVector2f(X, A.Y + 34), FVector2f(1, 84), Line);
-		P.Label(FString::Printf(TEXT("%.0f s"), T), FVector2f(X, A.Y + 14), EAlign::Center);
+		P.Box(FVector2f(X, A.Y + 104), FVector2f(1, 80), Line);
+		P.Label(FString::Printf(TEXT("%.0f s"), T), FVector2f(X, A.Y + 188), EAlign::Center);
 	}
 	P.Layer += 2;
-	P.Label(TEXT("Now"), FVector2f(Left - 12, A.Y + 48), EAlign::Right);
-	PaintCycleBar(P, Current, FVector2f(Left, A.Y + 42), 30.f, PerSecond, Timer.HasStarted() ? int32(Timer.GetPhase()) : -1, true);
-	P.Label(TEXT("Last"), FVector2f(Left - 12, A.Y + 88), EAlign::Right);
+	P.Label(TEXT("Now"), FVector2f(Left - 8, A.Y + 112), EAlign::Right);
+	PaintCycleBar(P, Current, FVector2f(Left, A.Y + 108), 26.f, PerSecond, Timer.HasStarted() ? int32(Timer.GetPhase()) : -1, true);
+	P.Label(TEXT("Last"), FVector2f(Left - 8, A.Y + 156), EAlign::Right);
 	if (Finished.Num() > 0)
 	{
-		PaintCycleBar(P, Finished.Last(), FVector2f(Left, A.Y + 82), 28.f, PerSecond, -1, true);
+		PaintCycleBar(P, Finished.Last(), FVector2f(Left, A.Y + 152), 24.f, PerSecond, -1, true);
 	}
 	P.Layer -= 2;
-	const float Right = A.X + W - Pad;
-	P.Label(TEXT("Average work"), FVector2f(Right, A.Y + 40), EAlign::Right);
-	if (Finished.Num() > 0)
-	{
-		P.Value(Number(Timer.Average().Working(), 1), TEXT("s"), FVector2f(Right, A.Y + 58), 24.f, Bone, EAlign::Right);
-		P.Label(TEXT("without waiting"), FVector2f(Right, A.Y + 98), EAlign::Right);
-	}
-	else
-	{
-		P.Text(TEXT("\u2013"), FVector2f(Right, A.Y + 58), P.Digits(24.f), Steel, EAlign::Right);
-	}
 }
 
 void UJobHud::PaintStatus(FHudPainter& P) const
