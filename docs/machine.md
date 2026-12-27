@@ -126,6 +126,15 @@ When a cylinder bursts, oil sprays from its seal and the arm sags on its own wei
 
 The manual gives no amounts. How much wear each mistake costs is our estimate, and it is far faster than real wear, which takes months. `VizDig.Machine.AbuseBreaksIt` checks it. Wear follows a load averaged over about 0.1 s, because a valve sheds a shorter jolt. In the game, `VizDig.Machine.Demo` 7 to 11 ram the pit's wall, slam the bucket, swing into the pit's sides, swing a load over the cab and jack the machine up. The 35° lean is the one we have not reached by driving.
 
+### Feeling it coming
+
+An operator feels strain through the seat before anything breaks. On an Xbox controller the two motors stand in for that:
+
+- **A low rumble** grows as a joint nears a stall, when a load builds on a cylinder that is holding still, and as soon as the arm lifts the tracks.
+- **A sharp buzz**, with a rising whine from the hydraulics, comes as a relief valve starts to open. The whine is there on a keyboard too.
+
+It uses the same loads that do the damage. In `VizDig.Machine.Demo 11`, which jacks the machine up until the boom cylinder bursts, a clear rumble starts about 3.5 s before the burst. A normal scripted dig stays quiet. How strong each one is was chosen by feel, not measured on a real machine. `VizDig.Machine.StrainIsFeltFirst` checks the order, and `VizDig.Rumble 0` turns it off.
+
 ## The dirt
 
 Red Beaumont clay, the stiff, sticky clay under much of Houston. Texas builds highway embankments from it, so it has been tested in the lab many times.

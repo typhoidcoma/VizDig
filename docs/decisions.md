@@ -2,6 +2,13 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27: You can feel the machine strain
+
+Digging too deep broke cylinders with almost no warning. The controller never shook, and the hydraulics only whined once the arm was already giving way.
+
+- **The controller now rumbles with the load**, and most of all when the bucket lifts the machine. [machine.md](machine.md#feeling-it-coming) has the details.
+- **The damage rules are the same.** This is feedback a real machine gives, not a helper.
+
 ## 2026-12-27: Lumps that turn, and one ring instead of solid paint
 
 - **Lumps turn as the dirt moves.** Each lump was drawn at one fixed angle, so moving dirt slid and stretched like jelly. The solver now keeps how far each particle has turned, from the spin of the dirt around it, and the lump is drawn at that angle. Pieces in the air also tumble a little on their own, which is only for looks. None of this changes forces or loads.

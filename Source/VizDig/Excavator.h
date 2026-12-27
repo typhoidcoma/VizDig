@@ -188,6 +188,8 @@ public:
 	int32 GetStartLevel() const { return StartNumber > 0 ? StartLevel : 0; }
 	/** The job is over and its report is up, so both machines have been switched off. */
 	bool IsSwitchedOff() const;
+	/** What the operator feels of the machine right now. */
+	struct FMachineFeel GetFeel() const;
 	/** What the operator or the script asked for this frame. */
 	const FExcavatorLevers& GetLevers() const { return LastLevers; }
 	/** Part of the bucket is below ground level. Leaning on hard ground doesn't count, though it sinks in a little. */
@@ -276,6 +278,7 @@ private:
 	/** The bucket or stick is in hard ground or the wall of the pit, further than it can lean. */
 	bool IsInHardGround() const;
 	/** Adds up what this frame did to the machine. Bucket speed is in m/s. */
+	void Rumble(double Dt);
 	void Strain(double Dt, const FExcavatorLevers& Levers, const FVector& BucketVelocity);
 	/** Fails the job if the machine broke, tipped, or broke a safety rule. */
 	void CheckFailure();
@@ -343,6 +346,10 @@ private:
 	double HeldShare[4] = {};
 	/** The same, smoothed for longer, for wear. */
 	double StrainShare[4] = {};
+	/** How hard something just hit, fading, from 0 to 1. */
+	double Knock = 0.0;
+	/** The controller's motors, so that each update replaces the last one. */
+	uint64 FeelHandles[2] = {};
 	/** Speed of the drive last frame, in m/s. */
 	double LastDriveSpeed = 0.0;
 	/** Keep the lifting and sliding messages up briefly. */

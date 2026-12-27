@@ -1,4 +1,5 @@
 #include "Excavator.h"
+#include "MachineFeel.h"
 
 #include "Algo/Sort.h"
 #include "CabLidar.h"
@@ -29,6 +30,7 @@
 static TAutoConsoleVariable<int32> CVarStart(TEXT("VizDig.Machine.Start"), -1, TEXT("Where the machine starts. -1: a new random place on the pad each time. 0: in place to dig. Any other number: that start, the same every time."));
 static TAutoConsoleVariable<int32> CVarView(TEXT("VizDig.Machine.View"), 0, TEXT("The view to start in. 0: around the machine. 1: the operator's. 2: the bucket."));
 static TAutoConsoleVariable<int32> CVarLevel(TEXT("VizDig.Level"), 1, TEXT("How hard the next job is, from 1 to 5. Sets how far off the machine starts, and how big, deep, sloped and exact the dig is."));
+static TAutoConsoleVariable<float> CVarRumble(TEXT("VizDig.Rumble"), 1.f, TEXT("How strongly the controller shakes with the machine. 0 turns it off."));
 static TAutoConsoleVariable<int32> CVarMachineLog(TEXT("VizDig.Machine.Log"), 0, TEXT("Write the arm's motion and loads for every frame to Saved/MachineLog.csv when play ends."));
 static TAutoConsoleVariable<int32> CVarMachineDemo(TEXT("VizDig.Machine.Demo"), 0, TEXT("Work the levers from a script. 1 digs, swings and dumps in a loop. 2 digs too deep, to stall the arm. 3 digs the job's target grade. 4 leans on hard ground, to lift the tracks. 5 pushes dirt by driving. 6 drives over what it dug. 7 drives the bucket into the end of the pit. 8 slams the bucket down. 9 swings it into the sides of the pit. 10 swings a load over the truck's cab. 11 jacks the machine up as far as it goes. 12 drives in from a random start and then digs as 3 does."));
 
@@ -866,6 +868,7 @@ void AExcavator::Strain(double Dt, const FExcavatorLevers& Levers, const FVector
 	{
 		Damage.Drop(DropSpeed);
 		Sound->Hit(TEXT("Slam"), DropSpeed, GetActorLocation(), 0.8);
+		Knock = FMath::Max(Knock, FMath::Min(1.0, DropSpeed));
 		LiftedM = 0.0;
 	}
 	BucketSpeed = BucketVelocity.Size();
@@ -1103,6 +1106,29 @@ bool AExcavator::IsSwitchedOff() const
 	return Job.IsValid() && Job->IsReportUp();
 }
 
+FMachineFeel AExcavator::GetFeel() const
+{
+	const double Dig = IsBucketInGround() ? FMath::Min(1.0, SoilForce / 100000.0) * FMath::Min(1.0, 2.0 * BucketSpeed) : 0.0;
+	return FMachineFeel::From(Effort, FMath::Max3(StrainShare[0], StrainShare[1], StrainShare[2]), Dig, Knock, IsDriving() ? 0.0 : Body.GetLift());
+}
+
+void AExcavator::Rumble(double Dt)
+{
+	const FMachineFeel Feel = GetFeel();
+	Knock *= FMath::Exp(-Dt / 0.12);
+	APlayerController* Player = Cast<APlayerController>(GetController());
+	const double Strength = CVarRumble.GetValueOnGameThread();
+	const bool bWorking = Job.IsValid() && Job->GetStage() != EJobStage::Done && !ULoadingScreen::IsUp(GetWorld());
+	if (!Player || !bOnGamepad || !bWorking || IsScripted() || Strength <= 0.0)
+	{
+		return;
+	}
+	// Each lasts a little longer than a frame, so the motors stop by themselves when nothing asks for more.
+	constexpr float Seconds = 0.1f;
+	FeelHandles[0] = Player->PlayDynamicForceFeedback(float(Strength * Feel.Rumble), Seconds, true, false, true, false, EDynamicForceFeedbackAction::Start, FeelHandles[0]);
+	FeelHandles[1] = Player->PlayDynamicForceFeedback(float(Strength * Feel.Buzz), Seconds, false, true, false, true, EDynamicForceFeedbackAction::Start, FeelHandles[1]);
+}
+
 void AExcavator::MakeSound(double Dt, const FExcavatorLevers& Levers)
 {
 	Sound->SetInCab(View == EExcavatorView::Operator);
@@ -1145,7 +1171,10 @@ void AExcavator::MakeSound(double Dt, const FExcavatorLevers& Levers)
 	// A governor holds the speed, so load is heard mostly as a deeper, louder note and a small drop.
 	Sound->Loop(TEXT("Engine"), 0.55 + 0.3 * Revs, 1.0 + 0.55 * Revs - 0.12 * Load, Hood, Dt);
 	Sound->Loop(TEXT("EngineLoad"), 0.75 * Revs * Load, 1.0 + 0.2 * Revs - 0.1 * Load, Hood, Dt);
-	Sound->Loop(TEXT("Hydraulics"), IsGivingWay() ? 0.9 : 0.5 * FMath::Sqrt(FMath::Min(1.0, Flow)), IsGivingWay() ? 1.5 : 0.75 + 0.3 * Flow, Pump, Dt);
+	// The valve starts to sing before it opens all the way, which is the operator's cue to ease off.
+	const double Sing = IsGivingWay() ? 1.0 : FMath::Min(1.0, 1.6 * GetFeel().Buzz);
+	const double Running = 0.5 * FMath::Sqrt(FMath::Min(1.0, Flow));
+	Sound->Loop(TEXT("Hydraulics"), FMath::Lerp(Running, 0.9, Sing), FMath::Lerp(0.75 + 0.3 * Flow, 1.5, Sing), Pump, Dt);
 	Sound->Loop(TEXT("Tracks"), FMath::Min(1.0, 1.1 * FMath::Sqrt(Drive)), 0.7 + 0.3 * Drive, GetActorLocation(), Dt);
 	Sound->Loop(TEXT("TrackSqueal"), FMath::Min(0.7, 0.6 * Scrub), 0.8 + 0.2 * Drive, GetActorLocation(), Dt);
 	const bool bDigs = IsBucketInGround();
@@ -1409,6 +1438,7 @@ void AExcavator::GoToStart(bool bAtWork)
 	for (double& Speed : StrokeSpeed) { Speed = 0.0; }
 	for (double& Held : HeldShare) { Held = 0.0; }
 	for (double& Held : StrainShare) { Held = 0.0; }
+	Knock = 0.0;
 	for (double& Load : Loads) { Load = 0.0; }
 	SlamSpeed[0] = SlamSpeed[1] = SlamHeld[0] = SlamHeld[1] = 0.0;
 	ResetBalance();
@@ -1425,7 +1455,7 @@ void AExcavator::WriteLog()
 {
 	if (!Log.IsEmpty())
 	{
-		FFileHelper::SaveStringToFile(TEXT("time,boom_cm,stick_cm,bucket_cm,swing_deg,boom_v,stick_v,bucket_v,swing_v,soil_n,boom_n,stick_n,bucket_n,swing_nm,effort,payload_kg,truck_kg,pitch_deg,roll_deg,lift_cm,slide_mps,moved_x_cm,bucket_cm_up,drive_cms,track_n,truck_mm,truck_nose_deg,truck_lean_deg,camera_cm,up_cm,ground_deg,boom_held,stick_held,bucket_held,swing_held,gives,wear\n") + Log, *(FPaths::ProjectSavedDir() / TEXT("MachineLog.csv")));
+		FFileHelper::SaveStringToFile(TEXT("time,boom_cm,stick_cm,bucket_cm,swing_deg,boom_v,stick_v,bucket_v,swing_v,soil_n,boom_n,stick_n,bucket_n,swing_nm,effort,payload_kg,truck_kg,pitch_deg,roll_deg,lift_cm,slide_mps,moved_x_cm,bucket_cm_up,drive_cms,track_n,truck_mm,truck_nose_deg,truck_lean_deg,camera_cm,up_cm,ground_deg,boom_held,stick_held,bucket_held,swing_held,gives,wear,strain,rumble,buzz\n") + Log, *(FPaths::ProjectSavedDir() / TEXT("MachineLog.csv")));
 	}
 }
 
@@ -1889,6 +1919,7 @@ void AExcavator::Work(double Dt, const FExcavatorLevers& Levers)
 					if (SlamSpeed[Swinging] > 0.3)
 					{
 						Sound->Clunk(0.45 * SlamSpeed[Swinging], GetBucketLocation());
+						Knock = FMath::Max(Knock, FMath::Min(1.0, 0.45 * SlamSpeed[Swinging]));
 					}
 					SlamSpeed[Swinging] = 0.0;
 				}
@@ -1943,6 +1974,7 @@ void AExcavator::Work(double Dt, const FExcavatorLevers& Levers)
 			{
 				Damage.EndOfStroke(Joint, StrokeSpeed[Joint], GetPayloadKg() / 3000.0);
 				Sound->Clunk(0.6 * StrokeSpeed[Joint], GetActorTransform().TransformPosition(FVector(300.0, 0.0, 250.0)));
+				Knock = FMath::Max(Knock, 0.4 * StrokeSpeed[Joint]);
 			}
 		}
 	};
@@ -2110,6 +2142,7 @@ void AExcavator::Tick(float DeltaSeconds)
 	DustFromBucket(Dt);
 	TrickleFromBucket(Dt);
 	MakeSound(Dt, Levers);
+	Rumble(Dt);
 	if (Pit.IsValid())
 	{
 		// The model's tracks, all the way round. Firm ground gives a little under them, and the soil there must not feel that.
@@ -2130,12 +2163,12 @@ void AExcavator::Tick(float DeltaSeconds)
 	if (CVarMachineLog.GetValueOnGameThread() != 0)
 	{
 		LogTime += Dt;
-		Log += FString::Printf(TEXT("%.4f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.0f,%.0f,%.3f,%.3f,%.2f,%.3f,%.2f,%.2f,%.1f,%.0f,%.2f,%.3f,%.3f,%.2f,%.1f,%.1f,%.2f,%.2f,%.2f,%.2f,%d,%.3f\n"), LogTime, BoomLength, StickLength, BucketLength, Swing,
+		Log += FString::Printf(TEXT("%.4f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.0f,%.0f,%.3f,%.3f,%.2f,%.3f,%.2f,%.2f,%.1f,%.0f,%.2f,%.3f,%.3f,%.2f,%.1f,%.1f,%.2f,%.2f,%.2f,%.2f,%d,%.3f,%.3f,%.3f,%.3f\n"), LogTime, BoomLength, StickLength, BucketLength, Swing,
 			BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed, SwingAxis.Speed, SoilForce, Loads[0], Loads[1], Loads[2], Loads[3], Effort, FMath::Max(0.0, GetPayloadKg()), Truck.IsValid() ? Truck->GetLoadKg() : 0.0,
 			GetActorRotation().Pitch, GetActorRotation().Roll, 100.0 * Body.GetLift(), Body.GetSlideSpeed(), GetActorLocation().X - Home.GetLocation().X, GetBucketHeight(), 0.5 * (Tracks[0].Speed + Tracks[1].Speed), Body.GetTrackForce() | FVector2D(GetActorForwardVector()),
 			Truck.IsValid() ? 1000.0 * Truck->GetSuspension().GetHeave() : 0.0, Truck.IsValid() ? FMath::RadiansToDegrees(Truck->GetSuspension().GetTilt().X) : 0.0,
 			Truck.IsValid() ? FMath::RadiansToDegrees(Truck->GetSuspension().GetTilt().Y) : 0.0, bSpringSet ? FVector::Dist(SpringAt, SpringMount) : 0.0,
-			GetActorLocation().Z - Home.GetLocation().Z, FMath::RadiansToDegrees(FMath::Atan(Body.GetGroundSlope().Size())), HeldShare[0], HeldShare[1], HeldShare[2], HeldShare[3], IsGivingWay() ? 1 : 0, Damage.GetWear(Damage.GetWorst()));
+			GetActorLocation().Z - Home.GetLocation().Z, FMath::RadiansToDegrees(FMath::Atan(Body.GetGroundSlope().Size())), HeldShare[0], HeldShare[1], HeldShare[2], HeldShare[3], IsGivingWay() ? 1 : 0, Damage.GetWear(Damage.GetWorst()), FMath::Max3(StrainShare[0], StrainShare[1], StrainShare[2]), GetFeel().Rumble, GetFeel().Buzz);
 	}
 }
 

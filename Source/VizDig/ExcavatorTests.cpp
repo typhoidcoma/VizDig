@@ -1,5 +1,6 @@
 #include "DumpTruck.h"
 #include "Excavator.h"
+#include "MachineFeel.h"
 #include "MachineBalance.h"
 #include "MachineSpec.h"
 #include "SoilBucket.h"
@@ -599,6 +600,25 @@ bool FVizDigTracksTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("It slips past its relief valve"), MachineSpec::GivesWay(AExcavator::LoadShare(1, -1.1 * Hold)) > 0.3);
 	FVector Loads = AExcavator::WeightLoads(Arm.X, Arm.Y, Arm.Z) + AExcavator::CylinderLoads(Arm.X, Arm.Y, Arm.Z, FVector2D(-MachineSpec::TrackGrip * MachineSpec::OperatingKg * 9.81, 0.0), 0.0);
 	AddInfo(FString::Printf(TEXT("MACHINE stop wall push boom=%.2f stick=%.2f bucket=%.2f of relief"), AExcavator::LoadShare(0, Loads.X), AExcavator::LoadShare(1, Loads.Y), AExcavator::LoadShare(2, Loads.Z)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigFeelTest, "VizDig.Machine.StrainIsFeltFirst", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FVizDigFeelTest::RunTest(const FString&)
+{
+	const auto Feel = [](double Effort, double Held) { return FMachineFeel::From(Effort, Held, 0.0, 0.0, 0.0); };
+	TestTrue(TEXT("Light work is quiet"), Feel(0.4, 0.5).Rumble == 0.0 && Feel(0.4, 0.5).Buzz == 0.0);
+	TestTrue(TEXT("A load that does no harm yet is felt clearly"), Feel(0.0, 1.05).Rumble > 0.4);
+	TestTrue(TEXT("A stall is felt, but less than harm is"), Feel(1.0, 0.0).Rumble > 0.15 && Feel(1.0, 0.0).Rumble < Feel(0.0, FMachineDamage::WearsAt).Rumble);
+	TestTrue(TEXT("Both motors are full where a cylinder bursts"), Feel(0.0, FMachineDamage::BurstsAt).Rumble > 0.99 && Feel(0.0, FMachineDamage::BurstsAt).Buzz > 0.99);
+	TestTrue(TEXT("Tracks coming off the ground are felt at once"), FMachineFeel::From(0.0, 0.0, 0.0, 0.0, 0.05).Rumble > 0.2);
+	double Last = 0.0;
+	for (double Held = 0.0; Held < 2.0; Held += 0.01)
+	{
+		const FMachineFeel Now = Feel(0.0, Held);
+		TestTrue(TEXT("More load never feels like less"), Now.Rumble + Now.Buzz >= Last);
+		Last = Now.Rumble + Now.Buzz;
+	}
 	return true;
 }
 

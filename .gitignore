@@ -1,6 +1,10 @@
 # Unreal generated output
 Binaries/
-Build/
+Build/*
+!Build/Windows/
+Build/Windows/*
+!Build/Windows/Application.ico
+Packaged/
 DerivedDataCache/
 Intermediate/
 Saved/
