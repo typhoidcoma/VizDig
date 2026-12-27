@@ -990,10 +990,31 @@ void AExcavator::RollTracks(double Ahead, double Right)
 	}
 }
 
+bool AExcavator::IsSwitchedOff() const
+{
+	return Job.IsValid() && Job->IsReportUp();
+}
+
 void AExcavator::MakeSound(double Dt, const FExcavatorLevers& Levers)
 {
 	Sound->SetInCab(View == EExcavatorView::Operator);
 	Sound->SetMuted(ULoadingScreen::IsUp(GetWorld()));
+
+	if (Job.IsValid() && Job->GetStage() == EJobStage::Done)
+	{
+		// Nothing works any more, whatever it was doing when the job ended. The engine idles until the report, then runs down.
+		for (const TCHAR* Name : { TEXT("EngineLoad"), TEXT("Hydraulics"), TEXT("Tracks"), TEXT("TrackSqueal"), TEXT("Dig"), TEXT("Pour") })
+		{
+			Sound->Loop(Name, 0.0, 1.0, GetActorLocation(), Dt);
+		}
+		Revs = 0.0;
+		RestTime = 100.0;
+		FallingKgS = 0.0;
+		const FVector Hood = GetActorTransform().TransformPosition(FRotator(0.0, Swing, 0.0).RotateVector(FVector(-220.0, 0.0, 190.0)));
+		Sound->Loop(TEXT("Engine"), IsSwitchedOff() ? 0.0 : 0.55, IsSwitchedOff() ? 0.45 : 1.0, Hood, IsSwitchedOff() ? 0.3 * Dt : Dt);
+		Sound->Loop(TEXT("Wind"), 0.5, 1.0, GetActorLocation(), Dt);
+		return;
+	}
 
 	const FCylinderSpeeds Speeds = GetSpeeds();
 	const FMachineAxis* Axes[3] = { &BoomAxis, &StickAxis, &BucketAxis };
@@ -1020,7 +1041,7 @@ void AExcavator::MakeSound(double Dt, const FExcavatorLevers& Levers)
 	Sound->Loop(TEXT("Tracks"), FMath::Min(1.0, 1.1 * FMath::Sqrt(Drive)), 0.7 + 0.3 * Drive, GetActorLocation(), Dt);
 	Sound->Loop(TEXT("TrackSqueal"), FMath::Min(0.7, 0.6 * Scrub), 0.8 + 0.2 * Drive, GetActorLocation(), Dt);
 	const bool bDigs = IsBucketInGround();
-	Sound->Loop(TEXT("Dig"), bDigs ? FMath::Min(1.2, BucketSpeed * (0.8 + SoilForce / 60000.0)) : 0.0, 0.8 + 0.15 * FMath::Min(BucketSpeed, 1.5), Bucket, Dt);
+	Sound->Loop(TEXT("Dig"), bDigs ? FMath::Min(2.0, 1.7 * FMath::Sqrt(BucketSpeed) * (0.6 + SoilForce / 100000.0)) : 0.0, 0.88 + 0.12 * FMath::Min(BucketSpeed, 1.5), Bucket, Dt);
 	Sound->Loop(TEXT("Pour"), FMath::Min(1.2, FallingKgS / 600.0), 0.9, Bucket, Dt);
 	Sound->Loop(TEXT("Wind"), 0.5, 1.0, Bucket, Dt);
 	SinceScrape += Dt;

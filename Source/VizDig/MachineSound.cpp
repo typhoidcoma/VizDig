@@ -6,6 +6,7 @@
 #include "Sound/SoundBase.h"
 
 static TAutoConsoleVariable<float> CVarSoundVolume(TEXT("VizDig.Sound.Volume"), 1.f, TEXT("Loudness of the machines and the wind. 0 is silent."));
+static TAutoConsoleVariable<FString> CVarSoundSolo(TEXT("VizDig.Sound.Solo"), TEXT(""), TEXT("Plays only this loop, such as Dig, Engine or Hydraulics, to tune it by ear. Empty plays everything."));
 
 namespace
 {
@@ -55,7 +56,9 @@ void UMachineSound::Loop(FName Name, double Volume, double Pitch, const FVector&
 		Now.Pitch = Pitch;
 	}
 	// Quick to speak up and slower to die away, as moving iron does.
-	Now.Volume = FMath::FInterpTo(Now.Volume, bMuted ? 0.0 : Volume, Dt, Volume > Now.Volume ? 12.0 : 6.0);
+	const FString Solo = CVarSoundSolo.GetValueOnGameThread();
+	const bool bSilent = bMuted || (!Solo.IsEmpty() && Name != FName(*Solo));
+	Now.Volume = FMath::FInterpTo(Now.Volume, bSilent ? 0.0 : Volume, Dt, Volume > Now.Volume ? 12.0 : 6.0);
 	Now.Pitch = FMath::FInterpTo(Now.Pitch, Pitch, Dt, 8.0);
 	Player->SetWorldLocation(At);
 	Player->SetVolumeMultiplier(float(LoopGain * Now.Volume * (bInCab ? CabVolume : 1.0) * CVarSoundVolume.GetValueOnGameThread()));

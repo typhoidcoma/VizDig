@@ -41,10 +41,9 @@ All from Freesound, all CC0, checked 2026-12-26. Each was trimmed, filtered, lev
 | [scissor lifts machines up down hydraulic movements2](https://freesound.org/people/kyles/sounds/637811/) | kyles | `S_Hydraulics` |
 | [tracked vehicle](https://freesound.org/people/cognito%20perceptu/sounds/121531/) | cognito perceptu | `S_Tracks` |
 | [creaking_mini_excavator](https://freesound.org/people/suonidigenova/sounds/55045/) | suonidigenova | `S_TrackSqueal` |
-| [Excavator 4](https://freesound.org/people/eZZin/sounds/606943/) | eZZin | `S_Dig`, mixed with the next one |
-| [Digging Gravel](https://freesound.org/people/djbc979/sounds/530085/) | djbc979 | `S_Dig` |
+| [Rockslide_1](https://freesound.org/people/NinjaSharkStudios/sounds/608957/) | NinjaSharkStudios | `S_Dig` and `S_Pour`, slowed for digging |
+| [Land Slide, Filtered](https://freesound.org/people/CHallSmith/sounds/870820/) | CHallSmith | `S_Dig` and `S_Pour`, the low layer |
 | [AMBCnst_construction site with loud excavator scrapes](https://freesound.org/people/Funky_Audio/sounds/703149/) | Funky_Audio | `S_Scrape` |
-| [Hydraulic Dump Truck Dumping Dirt](https://freesound.org/people/MillennialGhost/sounds/872390/) | MillennialGhost | `S_Pour` |
 | [construction thuds chunks of street pavement drop in dump truck](https://freesound.org/people/kyles/sounds/453431/) | kyles | `S_BedThud` |
 | [Metal thud](https://freesound.org/people/DDT197/sounds/445775/) | DDT197 | `S_Clunk1` to `S_Clunk3` |
 | [Big stereo metal hit](https://freesound.org/people/LPA134/sounds/329515/) | LPA134 | `S_Slam`, and in `S_Burst` |

@@ -184,6 +184,8 @@ public:
 	static int32 GetLevel();
 	static void SetLevel(int32 Level);
 	int32 GetStartLevel() const { return StartNumber > 0 ? StartLevel : 0; }
+	/** The job is over and its report is up, so both machines have been switched off. */
+	bool IsSwitchedOff() const;
 	/** What the operator or the script asked for this frame. */
 	const FExcavatorLevers& GetLevers() const { return LastLevers; }
 	/** Part of the bucket is below ground level. Leaning on hard ground doesn't count, though it sinks in a little. */

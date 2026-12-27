@@ -9,6 +9,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **CC0 recordings only**, so the files can sit in the repository. gfxsounds.com was the first idea, but its license forbids passing the files on.
 - Unreal's own audio does the rest: distance, direction, and a low-pass filter for the closed cab. `VizDig.Sound.Volume` sets the loudness.
 - Sounds load when play begins. Loading them in the class constructor locks them, and importing a new version over a locked one crashes the editor.
+- **Digging is a rockslide and a landslide, slowed down.** The first version was gravel shoveled into a wheelbarrow, which sounded tinny.
+- **When a job ends, the work goes quiet at once.** The engines idle until the report comes up, then run down.
+- `VizDig.Sound.Solo Dig` plays one loop alone, for tuning.
 - Levels were set from recordings of the game's output, about -21 LUFS. They were not balanced by ear.
 
 ## 2026-12-26: The site has ruts

@@ -66,7 +66,7 @@ Use an Xbox controller if you have one. Esc or Menu pauses and shows the [contro
 
 **Textures, plants, props and sky:** [Poly Haven](https://polyhaven.com), CC0. [Every item and artist](docs/provenance.md#models-textures-and-fonts)
 
-**Sounds:** recorded by 16 people on [Freesound](https://freesound.org), CC0. [Every recording and who made it](docs/provenance.md#sounds)
+**Sounds:** recorded by 15 people on [Freesound](https://freesound.org), CC0. [Every recording and who made it](docs/provenance.md#sounds)
 
 **Font:** [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), SIL OFL 1.1
 

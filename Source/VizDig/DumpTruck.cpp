@@ -230,16 +230,17 @@ void ADumpTruck::MakeSound(double Dt)
 	const FTransform& Now = GetActorTransform();
 	// The cab and engine are at the front, along +Y.
 	const FVector Hood = Now.TransformPosition(FVector(0.0, 380.0, 150.0)), Bed = BedFrame().GetLocation();
+	const bool bOff = Machine.IsValid() && Machine->IsSwitchedOff();
 	const double Speed = FMath::Abs(DriveAxis.Speed) / DriveSpeed, Ram = FMath::Abs(TipAxis.Speed) / 10.0;
-	Sound->Loop(TEXT("TruckEngine"), 0.4 + 0.45 * FMath::Max(Speed, Ram), 1.0 + 0.6 * Speed + 0.35 * Ram, Hood, Dt);
+	Sound->Loop(TEXT("TruckEngine"), bOff ? 0.0 : 0.4 + 0.45 * FMath::Max(Speed, Ram), 1.0 + 0.6 * Speed + 0.35 * Ram, Hood, Dt);
 	// Travel grows in reverse.
-	Sound->Loop(TEXT("Beeper"), DriveAxis.Speed > 1.0 ? 0.45 : 0.0, 1.0, Now.TransformPosition(FVector(0.0, -450.0, 120.0)), Dt);
-	Sound->Loop(TEXT("Hydraulics"), 0.5 * Ram, 0.8, Bed, Dt);
+	Sound->Loop(TEXT("Beeper"), !bOff && DriveAxis.Speed > 1.0 ? 0.45 : 0.0, 1.0, Now.TransformPosition(FVector(0.0, -450.0, 120.0)), Dt);
+	Sound->Loop(TEXT("Hydraulics"), bOff ? 0.0 : 0.5 * Ram, 0.8, Bed, Dt);
 
 	const double Load = GetLoadKg(), Gained = Load - HeardKg;
 	HeardKg = Load;
 	SlidingKgS = FMath::FInterpTo(SlidingKgS, Tip > 5.0 ? FMath::Max(0.0, -Gained) / Dt : 0.0, Dt, 5.0);
-	Sound->Loop(TEXT("Pour"), FMath::Min(1.2, SlidingKgS / 2500.0), 0.8, Now.TransformPosition(FVector(0.0, -450.0, 60.0)), Dt);
+	Sound->Loop(TEXT("Pour"), bOff ? 0.0 : FMath::Min(1.2, SlidingKgS / 2500.0), 0.8, Now.TransformPosition(FVector(0.0, -450.0, 60.0)), Dt);
 	LandedKg = Tip > 5.0 ? 0.0 : LandedKg * FMath::Exp(-Dt / 0.5) + FMath::Max(0.0, Gained);
 	SinceThud += Dt;
 	if (LandedKg > 180.0 && SinceThud > 1.6)
