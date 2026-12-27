@@ -708,7 +708,7 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 	}
 	if (Now.Fps > 0.0 && Job.IsValid())
 	{
-		const FString Speed = FString::Printf(TEXT("%.0f fps   %.1f ms GPU   %s grains awake"), Now.Fps, Now.GpuMs, *FText::AsNumber(Job->GetPit()->Soil->GetLoad().NumAwake).ToString());
+		const FString Speed = FString::Printf(TEXT("VizDig by %s     %.0f fps   %.1f ms GPU   %s grains awake"), Author, Now.Fps, Now.GpuMs, *FText::AsNumber(Job->GetPit()->Soil->GetLoad().NumAwake).ToString());
 		const float SpeedWidth = P.Measure(Speed, Font).X + 28.f;
 		P.Panel(FVector2f(P.Width - Margin - SpeedWidth, Y - 7.f), FVector2f(SpeedWidth, 30));
 		P.Text(Speed, FVector2f(P.Width - Margin - 14.f, Y - 1.f), Font, Steel, EAlign::Right);
@@ -811,6 +811,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	// What happened, and the score.
 	const bool bPassed = Job->HasPassed(), bFailed = Job->HasFailed();
 	P.Title(TEXT("JOB REPORT"), A + FVector2f(0, 28));
+	P.Text(FString::Printf(TEXT("VizDig by %s"), Author), A + FVector2f(130, 28), P.Words(13.f), Steel);
 	const FString Headline = bFailed ? TEXT("FAILED: ") + Job->GetFailure().ToUpper() : bPassed ? FString(TEXT("PASSED"))
 		: 100.0 * Grade.InTolerance < Job->PassMark ? FString::Printf(TEXT("NOT PASSED: %s%% GREEN, YOU NEED %.0f%%"), *Green(Grade.InTolerance), Job->PassMark) : FString(TEXT("NOT PASSED: TOO MUCH DUG OUTSIDE THE LINES"));
 	float HeadlineSize = 28.f;

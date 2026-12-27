@@ -2,6 +2,8 @@
 
 # VizDig
 
+**Created by Tyler Esselstrom**
+
 An excavator and dirt simulator in Unreal Engine 5.9. Dig a pit to grade, pile the dirt beside it, and see how close you got.
 
 ![In the game: piling dirt beside the cut, with the grade map and cycle times on screen](docs/images/digging.jpg)
@@ -61,6 +63,8 @@ You need Windows, Unreal Engine 5.9, Visual Studio 2022 and [Git LFS](https://gi
 Use an Xbox controller if you have one. Esc or Menu pauses and shows the [controls](docs/controls.md).
 
 ## Credits
+
+**Created by:** Tyler Esselstrom.
 
 **Models**
 - [Excavator (CAT)](https://sketchfab.com/3d-models/excavator-cat-5f195244108c46e495a1e78040f02f7e) by sarvesh903, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), repainted

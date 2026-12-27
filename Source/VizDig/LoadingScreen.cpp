@@ -112,7 +112,9 @@ public:
 		const float Left = 120.f, Wide = P.Width - 2.f * Left, Base = P.Height - 130.f;
 		// In the open sky, upper right.
 		const float LogoWide = FMath::Min(780.f, 0.42f * P.Width);
-		Picture(Logo, FVector2f(P.Width - Left - LogoWide, 130.f), FVector2f(LogoWide, LogoWide * Logo.ImageSize.Y / Logo.ImageSize.X));
+		const float LogoHigh = LogoWide * Logo.ImageSize.Y / Logo.ImageSize.X;
+		Picture(Logo, FVector2f(P.Width - Left - LogoWide, 130.f), FVector2f(LogoWide, LogoHigh));
+		P.Text(FString::Printf(TEXT("Created by %s"), Author), FVector2f(P.Width - Left, 130.f + LogoHigh + 24.f), P.Words(30.f, true), Faded(Bone, Alpha), EAlign::Right);
 		P.Text(FString::FromInt(FMath::RoundToInt(100.f * Shown)) + TEXT("%"), FVector2f(Left + Wide, Base - 70.f), P.Digits(36.f), Faded(Bone, Alpha), EAlign::Right);
 
 		P.Box(FVector2f(Left, Base), FVector2f(Wide, 6.f), Faded(Steel, 0.45f * Alpha));

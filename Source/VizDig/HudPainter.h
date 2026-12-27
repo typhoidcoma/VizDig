@@ -29,6 +29,9 @@ namespace Nascori
 	inline const FLinearColor Steel = Hex(TEXT("858E96"));
 	inline const FLinearColor Line = Hex(TEXT("858E96"), 0.3f);
 
+	/** Whose work this is, on every screen that carries the name. */
+	inline const TCHAR* const Author = TEXT("Tyler Esselstrom");
+
 	/** Capitals, except for units. */
 	inline FString Capitals(const FString& Text)
 	{

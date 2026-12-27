@@ -250,7 +250,8 @@ int32 UPauseMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry,
 	const FVector2f Corner = CornerFor(Geometry);
 	P.Panel(Corner, PanelSize);
 	P.Title(TEXT("PAUSED"), Corner + FVector2f(Edge, 32));
-	P.Text(TEXT("VIZDIG"), Corner + FVector2f(Edge, 54), P.Words(28.f, true), Bone);
+	P.Text(TEXT("VIZDIG"), Corner + FVector2f(Edge, 46), P.Words(28.f, true), Bone);
+	P.Text(FString::Printf(TEXT("Created by %s"), Author), Corner + FVector2f(Edge, 84), P.Words(13.f), Steel);
 	P.Box(Corner + FVector2f(Edge + RowWidth + 36.f, 32), FVector2f(1, PanelSize.Y - 64.f), Line);
 	PaintRows(P, Corner + FVector2f(Edge, RowsTop));
 	PaintControls(P, Corner + FVector2f(Edge + RowWidth + 72.f, 32));
