@@ -253,6 +253,12 @@ private:
 	FExcavatorLevers DriveIn();
 	/** Dust from soil falling out of the bucket. */
 	void DustFromBucket(double Dt);
+	/** Fine dirt that runs off the edges of a full bucket on the move. Only for looks: it is too fine for the soil simulation, and too little to weigh. */
+	void TrickleFromBucket(double Dt);
+	/** Seconds since the bucket left the ground, and what the trickle still owes. */
+	double SinceDug = 0.0;
+	double OwedGrains = 0.0;
+	FTransform TrickleFrame;
 	/** Engine, hydraulics, tracks and dirt, as loud as the machine is working. */
 	void MakeSound(double Dt, const FExcavatorLevers& Levers);
 	/** The bucket's frame as the soil sees it, in world space. */

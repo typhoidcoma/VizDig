@@ -1152,6 +1152,53 @@ void AExcavator::DustFromBucket(double Dt)
 	}
 }
 
+void AExcavator::TrickleFromBucket(double Dt)
+{
+	const FTransform Frame = BucketFrame(), Before = TrickleFrame;
+	TrickleFrame = Frame;
+	const double Height = GetBucketHeight();
+	SinceDug = Height < 5.0 ? 0.0 : SinceDug + Dt;
+	const double Fill = Job.IsValid() ? FMath::Min(1.0, Job->FillFactor(FMath::Max(0.0, GetPayloadKg()))) : 0.0;
+	USiteEffects* Effects = USiteEffects::Get(GetWorld());
+	if (!Effects || Dt <= 0.0 || Height < 5.0 || Fill < 0.15)
+	{
+		return;
+	}
+	// Along the rim, in the bucket's own frame: the lip between the teeth, and up both side edges.
+	static const FVector Rim[] = { { -102, -50, -52 }, { -102, 0, -52 }, { -102, 50, -52 }, { -84, -79, -28 }, { -60, -79, 8 }, { -34, -79, 48 }, { -84, 79, -28 }, { -60, 79, 8 }, { -34, 79, 48 } };
+	constexpr int32 Num = UE_ARRAY_COUNT(Rim);
+	double Lowest = UE_BIG_NUMBER, Total = 0.0, Flow[Num];
+	for (const FVector& P : Rim)
+	{
+		Lowest = FMath::Min(Lowest, Frame.TransformPosition(P).Z);
+	}
+	for (int32 I = 0; I < Num; ++I)
+	{
+		// It runs to the lowest part of the rim, in a few streams that come and go.
+		const double Above = Frame.TransformPosition(Rim[I]).Z - Lowest;
+		Flow[I] = FMath::Exp(-Above / 45.0) * FMath::Max(0.0, 0.35 + 1.6 * FMath::PerlinNoise1D(float(1.1 * GetWorld()->GetTimeSeconds() + 17.3 * I)));
+		Total += Flow[I];
+	}
+	// Most of the loose dirt comes off as the bucket leaves the ground, and then whatever the motion shakes free.
+	const double Shake = FMath::Min(1.0, (Frame.GetLocation() - Before.GetLocation()).Size() / Dt / 250.0);
+	OwedGrains += 3600.0 * Fill * (0.05 + 0.45 * Shake + 0.6 * FMath::Exp(-SinceDug / 1.6)) * FMath::Min(1.0, Total) * Dt;
+	for (; OwedGrains >= 1.0; OwedGrains -= 1.0)
+	{
+		double Pick = FMath::FRand() * Total;
+		int32 I = 0;
+		while (I < Num - 1 && Pick > Flow[I])
+		{
+			Pick -= Flow[I++];
+		}
+		// Narrow ropes, thicker in the middle. Spread over the frame's motion, or they fall in clumps.
+		const auto Spread = [] { return FMath::FRandRange(-1.0, 1.0) * FMath::FRand(); };
+		const FVector Local = Rim[I] + FVector(9.0 * Spread(), (I < 3 ? 26.0 : 3.0) * Spread(), 9.0 * Spread());
+		const FVector Now = Frame.TransformPosition(Local), Then = Before.TransformPosition(Local), Velocity = (Now - Then) / Dt;
+		const double Ago = FMath::FRand() * Dt;
+		Effects->DropGrain(Now - Velocity * Ago - FVector(0.0, 0.0, 490.0 * Ago * Ago), 0.9 * Velocity + 14.0 * FMath::VRand() - FVector(0.0, 0.0, 981.0 * Ago));
+	}
+}
+
 FTransform AExcavator::BucketFrame() const
 {
 	const USceneComponent* Bucket = FindPart(TEXT("Bucket"));
@@ -2030,6 +2077,7 @@ void AExcavator::Tick(float DeltaSeconds)
 		Work(Dt / Slices, Levers);
 	}
 	DustFromBucket(Dt);
+	TrickleFromBucket(Dt);
 	MakeSound(Dt, Levers);
 	if (Pit.IsValid())
 	{

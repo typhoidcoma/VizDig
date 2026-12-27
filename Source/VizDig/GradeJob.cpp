@@ -184,7 +184,9 @@ void AGradeJob::WatchPile()
 	{
 		CarriedOutKg = Kg;
 	}
-	PiledKg += FMath::Max(0.0, CarriedOutKg - Kg);
+	// Crumbs lost on the way aren't on the pile.
+	const ECyclePhase Phase = Timer.GetPhase();
+	PiledKg += Phase == ECyclePhase::Dump || Phase == ECyclePhase::Return ? FMath::Max(0.0, CarriedOutKg - Kg) : 0.0;
 	CarriedOutKg = FMath::Min(CarriedOutKg, Kg);
 }
 

@@ -41,6 +41,10 @@ USiteEffects::USiteEffects()
 	MistMaterial = MistFinder.Object;
 	OilMaterial = OilFinder.Object;
 	DropMesh = SphereFinder.Object;
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> GrainFinder(TEXT("/Game/VizDig/Site/Materials/M_FallingDirt"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeFinder(TEXT("/Engine/BasicShapes/Cube"));
+	GrainMaterial = GrainFinder.Object;
+	GrainMesh = CubeFinder.Object;
 }
 
 USiteEffects* USiteEffects::Get(const UWorld* World)
@@ -71,6 +75,8 @@ void USiteEffects::BeginPlay()
 	Dusty.Mesh = Dust = AddPool(DustMesh, DustMaterial, MaxPuffs, 2);
 	Misty.Mesh = Mist = AddPool(DustMesh, MistMaterial, MaxMist, 2);
 	Oil = AddPool(DropMesh, OilMaterial, MaxDrops, 0);
+	Grains.SetNum(MaxGrains);
+	FallingDirt = AddPool(GrainMesh, GrainMaterial, MaxGrains, 0);
 }
 
 UInstancedStaticMeshComponent* USiteEffects::AddPool(UStaticMesh* Mesh, UMaterialInterface* Material, int32 Count, int32 NumData)
@@ -248,6 +254,52 @@ void USiteEffects::TickComponent(float DeltaTime, ELevelTick TickType, FActorCom
 	DrawPuffs(Dusty, Dt);
 	DrawPuffs(Misty, Dt);
 	DrawDrops(Dt);
+	DrawGrains(Dt);
+}
+
+void USiteEffects::DropGrain(const FVector& From, const FVector& Velocity)
+{
+	if (Grains.Num() > 0)
+	{
+		// Mostly fines, and a few crumbs.
+		Grains[NextGrain] = { From, Velocity, FMath::Lerp(0.45, 2.2, FMath::Pow(FMath::FRand(), 6.0)), false };
+		NextGrain = (NextGrain + 1) % Grains.Num();
+		bGrainsFalling = true;
+	}
+}
+
+void USiteEffects::DrawGrains(double Dt)
+{
+	if (!FallingDirt || (!bGrainsFalling && !bGrainsShown))
+	{
+		return;
+	}
+	// Down past the bottom of a pit. The ground hides them before that.
+	const double Bottom = GetOwner()->GetActorLocation().Z - 60.0;
+	bGrainsFalling = false;
+	TArray<FTransform> Poses;
+	Poses.Reserve(Grains.Num());
+	for (FDrop& Grain : Grains)
+	{
+		if (Grain.Size > 0.0)
+		{
+			Grain.Velocity *= FMath::Exp(-0.5 * Dt);
+			Grain.Velocity.Z -= 981.0 * Dt;
+			Grain.Location += Grain.Velocity * Dt;
+			Grain.Size = Grain.Location.Z < Bottom ? 0.0 : Grain.Size;
+			bGrainsFalling |= Grain.Size > 0.0;
+		}
+		// Drawn as long as it moves in 1/30 s, which is how a camera sees it. There is no other motion blur.
+		const double Width = Grain.Size / 100.0;
+		Poses.Add(Grain.Size > 0.0 ? FTransform(FRotationMatrix::MakeFromX(Grain.Velocity).ToQuat(), Grain.Location, FVector(Width + Grain.Velocity.Size() / 3000.0, Width, Width))
+			: FTransform(FQuat::Identity, FVector::ZeroVector, FVector::ZeroVector));
+	}
+	FallingDirt->BatchUpdateInstancesTransforms(0, Poses, true, true, true);
+	if (bGrainsFalling != bGrainsShown)
+	{
+		FallingDirt->SetVisibility(bGrainsFalling);
+		bGrainsShown = bGrainsFalling;
+	}
 }
 
 void USiteEffects::DrawStamps()

@@ -21,6 +21,7 @@ enum class EImprint : uint8
  * What the machines do to the site besides digging it: marks pressed into the dirt, and dust.
  * Marks are drawn into one texture that the ground materials read, and only while something drives.
  * Dust is a fixed pool of soft puffs that hang where they were raised. With nothing in the air it costs nothing.
+ * Fine dirt that runs off a moving bucket is grains that only fall. The dirt that counts is in the soil simulation.
  * Oil from a burst cylinder is mist, made of the same puffs, and drops that fly, fall and stain the ground.
  */
 UCLASS()
@@ -63,6 +64,12 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Oil")
 	TObjectPtr<UStaticMesh> DropMesh;
 
+	UPROPERTY(EditAnywhere, Category = "Dirt")
+	TObjectPtr<UMaterialInterface> GrainMaterial;
+
+	UPROPERTY(EditAnywhere, Category = "Dirt")
+	TObjectPtr<UStaticMesh> GrainMesh;
+
 	/**
 	 * Presses a strip of tread into the dirt. Pitch is the length of one repeat, and Phase moves the pattern along the strip.
 	 * Centimeters, in world space. Strength is how crisp it is, from 0 to 1.
@@ -73,6 +80,9 @@ public:
 
 	/** Size is the puff's width when it starts. Thickness is its opacity, 0 to 1. It stays behind when whatever raised it moves on. */
 	void Puff(const FVector& Location, const FVector& Velocity, double Size, double Thickness);
+
+	/** One grain of loose dirt that falls until it is out of sight. World space, cm/s. */
+	void DropGrain(const FVector& From, const FVector& Velocity);
 
 	/** Sprays hydraulic oil for one frame. Along is the way out of the leak, and Strength goes from 1 down to 0, and bBurst is the first frame. */
 	void SprayOil(const FVector& From, const FVector& Along, double Strength, bool bBurst, double Dt);
@@ -125,6 +135,7 @@ private:
 	static constexpr int32 MaxPuffs = 320;
 	static constexpr int32 MaxMist = 280;
 	static constexpr int32 MaxDrops = 800;
+	static constexpr int32 MaxGrains = 3000;
 
 	void DrawStamps();
 	void WipeMarks();
@@ -132,12 +143,17 @@ private:
 	static FPuff* AddPuff(FCloud& Cloud, const FVector& Location, const FVector& Velocity, double Size, double Thickness);
 	void DrawPuffs(FCloud& Cloud, double Dt);
 	void DrawDrops(double Dt);
+	void DrawGrains(double Dt);
 
 	TArray<FStamp> Stamps;
 	FCloud Dusty;
 	FCloud Misty;
 	TArray<FDrop> Drops;
 	int32 NextDrop = 0;
+	TArray<FDrop> Grains;
+	int32 NextGrain = 0;
+	bool bGrainsFalling = false;
+	bool bGrainsShown = false;
 	/** Drops still in the air. With none, nothing needs drawing again. */
 	bool bDropsFlying = false;
 	double OwedDrops = 0.0;
@@ -150,4 +166,6 @@ private:
 	TObjectPtr<UInstancedStaticMeshComponent> Mist;
 	UPROPERTY(Transient)
 	TObjectPtr<UInstancedStaticMeshComponent> Oil;
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> FallingDirt;
 };

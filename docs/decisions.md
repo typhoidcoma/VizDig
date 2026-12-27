@@ -22,6 +22,7 @@ The standard job, one run each. None of them wore the machine:
 To the pile, a load takes about 3 s to lift and swing, 3 s to dump and 4 s to come back. A clip of a real machine trenching shows about 3, 2.5 and 4 s. Digging is still slower than an operator, because a shallow pit takes two pulls to fill the bucket. `ScriptRun.json` is now the pile run. Levels 2 to 5 have not been scored with this version.
 
 - **The job report has the score at the top**, up to 7 cycles, and columns that line up.
+- **Fine dirt runs off a full bucket.** It falls from the lowest edges, most as the bucket leaves the ground and then with how fast it moves. This is only for looks: up to 3,000 grains that aren't in the soil simulation and don't change the load. In one run, frames with dirt in the bucket took about 0.6 ms longer than frames without.
 
 ## 2026-12-27: Lumpier dirt, a steadier truck, and an assist like the real one
 
