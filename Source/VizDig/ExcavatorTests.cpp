@@ -88,12 +88,13 @@ bool FVizDigAssistTest::RunTest(const FString& Parameters)
 		FVector L;
 		TestTrue(TEXT("Starts above the far end"), AExcavator::SolveTeeth(720.0, 40.0, 20.0, L));
 		FMachineAxis Axes[3];
-		double Lowest = 1.0e9, WorstPull = 0.0;
+		double Lowest = 1.0e9, WorstPull = 0.0, WorstTilt = 0.0;
+		TOptional<double> HoldTilt;
 		const auto Run = [&](const FExcavatorLevers& Wanted, double Seconds, double MeasureAfter)
 		{
 			for (double T = 0.0; T < Seconds; T += Dt)
 			{
-				const FExcavatorLevers Out = AExcavator::AssistLevers(Wanted, L, FVector(Axes[0].Speed, Axes[1].Speed, Axes[2].Speed), Speeds, AExcavator::LowestPoint(L.X, L.Y, L.Z) - Grade);
+				const FExcavatorLevers Out = AExcavator::AssistLevers(Wanted, L, FVector(Axes[0].Speed, Axes[1].Speed, Axes[2].Speed), Speeds, AExcavator::LowestPoint(L.X, L.Y, L.Z) - Grade, HoldTilt);
 				const double Levers[3] = { Out.BoomUp, -Out.StickOut, Out.BucketCurl };
 				for (int32 I = 0; I < 3; ++I)
 				{
@@ -102,6 +103,7 @@ bool FVizDigAssistTest::RunTest(const FString& Parameters)
 				}
 				const double Above = AExcavator::LowestPoint(L.X, L.Y, L.Z) - Grade;
 				Lowest = FMath::Min(Lowest, Above);
+				WorstTilt = HoldTilt && T < 2.0 ? FMath::Max(WorstTilt, FMath::RadiansToDegrees(FMath::Abs(AExcavator::BucketTilt(L) - *HoldTilt))) : WorstTilt;
 				WorstPull = T > MeasureAfter ? FMath::Max(WorstPull, FMath::Abs(Above)) : WorstPull;
 			}
 		};
@@ -112,9 +114,11 @@ bool FVizDigAssistTest::RunTest(const FString& Parameters)
 		const double Deepest = Lowest;
 		Levers.BoomUp = 0.0;
 		Levers.StickOut = -1.0;
+		HoldTilt = AExcavator::BucketTilt(L);
 		Run(Levers, 3.5, 0.5);
 		TestTrue(TEXT("Still lets the stick come all the way in"), L.Y > 390.0);
-		AddInfo(FString::Printf(TEXT("MACHINE assist dt=%.3f boom_down_lowest_cm=%.2f pull_worst_cm=%.2f lowest_cm=%.2f"), Dt, Deepest, WorstPull, Lowest));
+		AddInfo(FString::Printf(TEXT("MACHINE assist dt=%.3f boom_down_lowest_cm=%.2f pull_worst_cm=%.2f lowest_cm=%.2f tilt_worst_deg=%.2f bucket_cm=%.1f"), Dt, Deepest, WorstPull, Lowest, WorstTilt, L.Z));
+		TestTrue(TEXT("The bucket keeps its angle"), WorstTilt < 3.0);
 		TestTrue(TEXT("Boom held down doesn't cut below grade"), Deepest > -1.0);
 		TestTrue(TEXT("Pulling the stick alone stays inside the job's 3 cm tolerance"), WorstPull < 2.5);
 		TestTrue(TEXT("Never cuts deeper than the tolerance"), Lowest > -2.5);
@@ -394,7 +398,7 @@ bool FVizDigTruckSuspensionTest::RunTest(const FString& Parameters)
 				LastSpeed = Speed;
 				const FVector Force(0.0, 0.0, Late[0]);
 				Late.RemoveAt(0);
-				Truck.Step(Dt, Kg, TailHinge, Force, FVector::CrossProduct(Middle - TailHinge, Force), 0.0);
+				Truck.Step(Dt, Kg, Middle, TailHinge, Force, FVector::CrossProduct(Middle - TailHinge, Force), 0.0);
 				Lowest = FMath::Min(Lowest, Truck.GetHeave());
 				Biggest = T > Seconds - 1.0 ? FMath::Max(Biggest, FMath::Abs(Truck.GetHeave() - LastHeave) / Dt) : 0.0;
 			}
@@ -413,6 +417,28 @@ bool FVizDigTruckSuspensionTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("A load near the back lifts the nose"), Pitch > 0.0);
 		TestTrue(TEXT("A full load comes to rest"), Shake < 0.001);
 		TestNearlyEqual(TEXT("Empty again, it rises back"), Truck.GetHeave(), 0.0, 0.0005);
+
+		// A load high up in the raised bed, thrown to one side once. It is shaken by the lean, and pushes back late.
+		Truck.Reset();
+		constexpr double Kg = 11000.0;
+		const FVector High(0.0, -1.5, 3.7);
+		TArray<double> Sideways = { 0.0, 0.0, 0.0 };
+		double LastX = 0.0, LastSpeedX = 0.0, First = 0.0, End = 0.0;
+		for (double T = 0.0; T < 12.0; T += Dt)
+		{
+			const double X = Truck.GetTilt().Y * High.Z, Speed = (X - LastX) / Dt;
+			Sideways.Add(-Kg * (Speed - LastSpeedX) / Dt + (T < 0.3 ? 0.2 * 9.81 * Kg : 0.0));
+			LastX = X;
+			LastSpeedX = Speed;
+			const FVector Force(Sideways[0], 0.0, -9.81 * Kg);
+			Sideways.RemoveAt(0);
+			Truck.Step(Dt, Kg, High, TailHinge, Force, FVector::CrossProduct(High - TailHinge, Force), 0.0);
+			double& Most = T < 2.0 ? First : End;
+			Most = T < 2.0 || T > 11.0 ? FMath::Max(Most, FMath::Abs(FMath::RadiansToDegrees(Truck.GetTilt().Y))) : 0.0;
+		}
+		AddInfo(FString::Printf(TEXT("MACHINE truck raised dt=%.4f first_deg=%.2f end_deg=%.3f"), Dt, First, End));
+		TestTrue(TEXT("A shove leans the raised bed"), First > 0.05);
+		TestTrue(TEXT("And the lean dies away"), End < 0.1 * First);
 	}
 	return true;
 }

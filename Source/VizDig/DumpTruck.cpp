@@ -19,6 +19,9 @@ namespace
 	const FVector2D Hinge = FVector2D(-360.0, 167.0) * ModelScale;
 	const FVector2D RamBase = FVector2D(108.0, 94.0) * ModelScale;
 	const FVector2D RamTop = FVector2D(-173.0, 261.0) * ModelScale;
+	/** There is a ram on each side. They lean outward, so their pins are this far from the middle. */
+	constexpr double RamBaseOut = 62.5;
+	constexpr double RamTopOut = 109.1;
 
 	FVector ToModel(const FVector2D& P) { return FVector(0.0, P.X, P.Y); }
 
@@ -104,14 +107,22 @@ void ADumpTruck::ApplyPose()
 	const FVector2D Top = Hinge + FVector2D(FMath::Cos(Angle) * Arm.X - FMath::Sin(Angle) * Arm.Y, FMath::Sin(Angle) * Arm.X + FMath::Cos(Angle) * Arm.Y);
 	const FVector2D Rest = RamTop - RamBase, Now = Top - RamBase;
 	const FQuat Lean = SideTurn(FMath::Atan2(FVector2D::CrossProduct(Rest, Now), FVector2D::DotProduct(Rest, Now)));
-	if (USceneComponent* Barrel = FindPart(TEXT("RamBarrel")))
+	const auto SetRam = [&](const TCHAR* BarrelName, const TCHAR* RodName, double Side)
 	{
-		Set(Barrel, FTransform(Lean, ToModel(RamBase)));
-	}
-	if (USceneComponent* Rod = FindPart(TEXT("RamRod")))
-	{
-		Set(Rod, FTransform(Lean, ToModel(Top)));
-	}
+		// Both parts lie on the line from pin to pin, so the rod slides down the middle of the barrel.
+		const FVector From = ToModel(RamBase) + FVector(Side * RamBaseOut, 0.0, 0.0), To = ToModel(Top) + FVector(Side * RamTopOut, 0.0, 0.0);
+		const FQuat Turn = FQuat::FindBetweenVectors(ToModel(Now), To - From) * Lean;
+		if (USceneComponent* Barrel = FindPart(BarrelName))
+		{
+			Set(Barrel, FTransform(Turn, From));
+		}
+		if (USceneComponent* Rod = FindPart(RodName))
+		{
+			Set(Rod, FTransform(Turn, To));
+		}
+	};
+	SetRam(TEXT("RamBarrel"), TEXT("RamRod"), 1.0);
+	SetRam(TEXT("RamBarrel2"), TEXT("RamRod2"), -1.0);
 	for (const TCHAR* Name : { TEXT("Wheel0"), TEXT("Wheel1"), TEXT("Wheel2") })
 	{
 		if (USceneComponent* Wheel = FindPart(Name))
@@ -262,7 +273,9 @@ void ADumpTruck::Sway(double Dt)
 	// It reverses as Travel grows.
 	const double Speed = -DriveAxis.Speed, Accel = (Speed - LastSpeed) / Dt / 100.0;
 	LastSpeed = Speed;
-	Suspension.Step(Dt, Load.ContainerKg, ToTruck.InverseTransformPositionNoScale(BedFrame().GetLocation()) / 100.0,
+	// Middle of a full load, from the hinge at the tail. Estimate.
+	const FVector LoadAt = ToTruck.InverseTransformPositionNoScale(BedFrame().TransformPosition(FVector(0.0, 200.0, 60.0))) / 100.0;
+	Suspension.Step(Dt, Load.ContainerKg, LoadAt, ToTruck.InverseTransformPositionNoScale(BedFrame().GetLocation()) / 100.0,
 		ToTruck.InverseTransformVectorNoScale(Load.ContainerForce), ToTruck.InverseTransformVectorNoScale(Load.ContainerTorque), FMath::Clamp(Accel, -3.0, 3.0));
 }
 

@@ -16,8 +16,8 @@ public:
 	static constexpr double BodyKg = 18500.0;
 
 	void Reset() { *this = FTruckSuspension(); }
-	/** Force and torque from the soil, with the torque about At. Accel is the truck speeding up forward, in m/s2. */
-	void Step(double Dt, double LoadKg, const FVector& At, const FVector& Force, const FVector& Torque, double Accel);
+	/** Force and torque from the soil, with the torque about At. LoadAt is the middle of the load. Accel is the truck speeding up forward, in m/s2. */
+	void Step(double Dt, double LoadKg, const FVector& LoadAt, const FVector& At, const FVector& Force, const FVector& Torque, double Accel);
 
 	/** Moves a point of the resting body to where it is now. In centimeters, to go straight into components. */
 	FTransform GetSway() const;

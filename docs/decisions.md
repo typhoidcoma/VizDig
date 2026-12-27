@@ -2,6 +2,14 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27: Lumpier dirt, a steadier truck, and an assist like the real one
+
+- **Grade assist also works the bucket.** Within 10 cm of grade, moving only the stick runs the boom to follow the grade and the bucket to keep its angle, as [Caterpillar's does](https://www.cat.com/en_US/products/new/technology/grade/grade/15969804.html). The stick slows down when the bucket can't turn back fast enough. Holding the button pauses it, and a tap turns it off. It is still off by default and scored separately.
+- **Dirt has lumps.** Some particles are drawn as one rough piece up to about 25 cm across, and a few of those are pale rocks. Whole patches of ground are lumpier than others. This is only how it looks: the solver still knows one kind of dirt, and a rock can't stop a tooth.
+- **The truck no longer shakes when it dumps.** It rolled by up to 5.9 degrees, about three times a second, because the springs treated a load in a raised bed as if it sat low. The load's height now counts, and the roll stays under 0.25 degrees. `VizDig.Machine.TruckSettlesUnderLoad` checks it.
+- **The truck's rams are two parts each side, aimed from pin to pin.** They lean outward, and the rods used to run beside their barrels.
+- **The script digs more like an operator.** It goes in on the teeth, curls through the pull, cuts deeper layers, and swings to the truck in one move when it can. A cycle with one pull takes about 29 s. Caterpillar's Performance Handbook puts a typical one for this size at 19 to 22 s. This version has not been scored on a full job, so the results in the README are from the version before it.
+
 ## 2026-12-27: The script can dig the deep pits
 
 The script burst the boom cylinder on levels 4 and 5. It was the script's fault, and the machine was right to break.

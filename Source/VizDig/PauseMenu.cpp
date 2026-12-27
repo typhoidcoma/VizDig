@@ -36,7 +36,7 @@ namespace
 				{ TEXT("Right track"), TEXT("[RT]  back: hold [RB] too"), TEXT("[Space] + [A] [D] turn") } } },
 			{ TEXT("JOB"), {
 				{ TEXT("Send the truck"), TEXT("[A]"), TEXT("[T]") },
-				{ TEXT("Grade assist on, off"), TEXT("[B]"), TEXT("[F]") },
+				{ TEXT("Grade assist on, off"), TEXT("[B]  hold to pause it"), TEXT("[F]") },
 				{ TEXT("Grade colors on the ground"), TEXT("[X]"), TEXT("[G]") },
 				{ TEXT("Map or cab lidar"), TEXT("[View]"), TEXT("[L]") } } },
 			{ TEXT("CAMERA"), {

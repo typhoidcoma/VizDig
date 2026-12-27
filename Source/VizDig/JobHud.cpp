@@ -437,7 +437,7 @@ void UJobHud::PaintDepthGauge(FHudPainter& P) const
 	P.Panel(A, FVector2f(W, H));
 	P.Title(TEXT("BUCKET"), A + FVector2f(Pad, 14), W - 2.f * Pad);
 	const bool bAssistOn = Machine->IsAssistOn();
-	P.Label(bAssistOn ? TEXT("Grade assist on") : TEXT("Grade assist off"), A + FVector2f(W - Pad, 16), EAlign::Right, bAssistOn ? P.Accent : Steel);
+	P.Label(!bAssistOn ? TEXT("Grade assist off") : Machine->IsAssistOverridden() ? TEXT("Grade assist paused") : TEXT("Grade assist on"), A + FVector2f(W - Pad, 16), EAlign::Right, bAssistOn ? P.Accent : Steel);
 	const bool bOver = Now.bBucketOver;
 	const bool bOnGrade = FMath::Abs(Now.BucketCm) <= Job->Tolerance;
 	const TCHAR* Word = !bOver ? TEXT("Not over the target") : bOnGrade ? TEXT("On grade") : Now.BucketCm > 0.0 ? TEXT("Above grade") : TEXT("Too deep");

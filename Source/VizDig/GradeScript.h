@@ -23,7 +23,7 @@ public:
 
 private:
 	/** How a move spreads its speed. Heavy arms need the ends eased, or they run past the turn. */
-	enum class EPace : uint8 { Steady, SlowToStop, EaseBothEnds };
+	enum class EPace : uint8 { Steady, SpeedUp, SlowToStop, EaseBothEnds };
 	struct FKey
 	{
 		double Seconds;

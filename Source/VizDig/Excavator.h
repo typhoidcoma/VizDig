@@ -197,11 +197,18 @@ public:
 	/**
 	 * Grade assist, as on a real machine. Works the boom so the bucket can't cut below grade, and while the stick moves
 	 * with the boom lever at rest near grade, follows the grade. AboveCm is how far the bucket's cut is above grade now.
+	 * While it follows, it also works the bucket to stay at HoldTilt, if given one and the bucket lever is at rest.
 	 * Lengths and Speeds are for the boom, stick and bucket cylinders. Speeds are what they are doing now, not what was asked
 	 * of them, because soil or the end of a cylinder's travel can hold them back.
 	 */
-	static FExcavatorLevers AssistLevers(const FExcavatorLevers& Wanted, const FVector& Lengths, const FVector& Speeds, const FCylinderSpeeds& MaxSpeeds, double AboveCm);
+	static FExcavatorLevers AssistLevers(const FExcavatorLevers& Wanted, const FVector& Lengths, const FVector& Speeds, const FCylinderSpeeds& MaxSpeeds, double AboveCm, const TOptional<double>& HoldTilt = {});
+	/** Only the stick is asked to move, and the cut is close enough to grade for the assist to take the rest. */
+	static bool IsFollowingGrade(const FExcavatorLevers& Wanted, double AboveCm);
+	/** The bucket's turn from its place in the 3D model, in radians. Positive drops the teeth. */
+	static double BucketTilt(const FVector& Lengths);
 	bool IsAssistOn() const { return bAssist; }
+	/** The operator holds the assist's button to work without it for a moment. */
+	bool IsAssistOverridden() const { return bAssistPressed; }
 	/** Grade assist changed the levers this frame. */
 	bool IsAssisting() const { return bAssisting; }
 	/** A script is working the levers. */
@@ -337,6 +344,11 @@ private:
 	bool bTrackLimit = false;
 	FExcavatorLevers LastLevers;
 	bool bAssist = false;
+	/** Its button is down while it is on, and for how long. A tap turns it off. */
+	bool bAssistPressed = false;
+	double AssistPressTime = 0.0;
+	/** The bucket's tilt when the assist began to follow the grade. */
+	TOptional<double> AssistTilt;
 	bool bOnGamepad = false;
 	bool bAssisting = false;
 	TSharedPtr<class FGradeScript> GradeScript;

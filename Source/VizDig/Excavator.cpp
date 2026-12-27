@@ -270,15 +270,26 @@ bool AExcavator::StartsInPlace()
 	return IsScripted() && CVarMachineDemo.GetValueOnGameThread() != 12;
 }
 
-FExcavatorLevers AExcavator::AssistLevers(const FExcavatorLevers& Wanted, const FVector& Lengths, const FVector& Speeds, const FCylinderSpeeds& MaxSpeeds, double AboveCm)
+double AExcavator::BucketTilt(const FVector& Lengths)
 {
-	constexpr double FollowWithin = 15.0;
+	return BoomLinkage.AngleAt(Lengths.X) + StickLinkage.AngleAt(Lengths.Y) + BucketLinkage.AngleAt(Lengths.Z);
+}
+
+bool AExcavator::IsFollowingGrade(const FExcavatorLevers& Wanted, double AboveCm)
+{
+	// Caterpillar's takes over within about 10 cm.
+	constexpr double FollowWithin = 10.0;
+	return Wanted.BoomUp == 0.0 && Wanted.StickOut != 0.0 && FMath::Abs(AboveCm) < FollowWithin;
+}
+
+FExcavatorLevers AExcavator::AssistLevers(const FExcavatorLevers& Wanted, const FVector& Lengths, const FVector& Speeds, const FCylinderSpeeds& MaxSpeeds, double AboveCm, const TOptional<double>& HoldTilt)
+{
 	FExcavatorLevers Out = Wanted;
 	if (Wanted.BoomUp == 0.0 && Wanted.StickOut == 0.0 && Wanted.BucketCurl == 0.0)
 	{
 		return Out;
 	}
-	const bool bFollow = Wanted.BoomUp == 0.0 && Wanted.StickOut != 0.0 && FMath::Abs(AboveCm) < FollowWithin;
+	const bool bFollow = IsFollowingGrade(Wanted, AboveCm);
 	// Look a moment ahead. The lowest point can jump from the teeth to the back of the bucket, and the boom needs time to react.
 	constexpr double LookAhead = 0.05;
 	FVector Soon = Lengths + Speeds * LookAhead;
@@ -298,6 +309,18 @@ FExcavatorLevers AExcavator::AssistLevers(const FExcavatorLevers& Wanted, const 
 		High[I] += Small;
 		Rise[I] = (LowestPoint(High.X, High.Y, High.Z) - LowestPoint(Low.X, Low.Y, Low.Z)) / (2.0 * Small);
 	}
+	if (bFollow && HoldTilt && Wanted.BucketCurl == 0.0)
+	{
+		// Turn the bucket back by as much as the boom and stick turn it.
+		const auto Turns = [&](int32 I) { return (Linkages[I]->AngleAt(Soon[I] + Small) - Linkages[I]->AngleAt(Soon[I] - Small)) / (2.0 * Small); };
+		constexpr double Catch = 9.0;
+		const double Speed = (Catch * (*HoldTilt - BucketTilt(Soon)) - Speeds.X * Turns(0) - Speeds.Y * Turns(1)) / Turns(2);
+		Out.BucketCurl = FMath::Clamp(Speed / MaxSpeeds.At(2, Speed), -1.0, 1.0);
+		// The stick can turn the bucket faster than its own cylinder can turn it back.
+		const double Asked = Wanted.StickOut * MaxSpeeds.At(1, -Wanted.StickOut) * Turns(1) / Turns(2);
+		constexpr double Spare = 0.8;
+		Out.StickOut *= FMath::Min(1.0, Spare * MaxSpeeds.At(2, Asked) / FMath::Max(FMath::Abs(Asked), 1.0));
+	}
 	const double Others = Speeds.Y * Rise.Y + Speeds.Z * Rise.Z;
 	// Closes a share of the gap each second. Going down, slowly enough that the cylinders can stop in time.
 	const double Rate = AboveCm > 0.0 ? 2.5 : 9.0;
@@ -310,7 +333,7 @@ FExcavatorLevers AExcavator::AssistLevers(const FExcavatorLevers& Wanted, const 
 	}
 	Out.BoomUp = FMath::Clamp((ToGrade - Others) / PerLever, -1.0, 1.0);
 	// Where the boom couldn't keep up with the other levers, slow them down to match it.
-	const double Ahead = -Wanted.StickOut * MaxSpeeds.At(1, -Wanted.StickOut) * Rise.Y + Wanted.BucketCurl * MaxSpeeds.At(2, Wanted.BucketCurl) * Rise.Z;
+	const double Ahead = -Out.StickOut * MaxSpeeds.At(1, -Out.StickOut) * Rise.Y + Out.BucketCurl * MaxSpeeds.At(2, Out.BucketCurl) * Rise.Z;
 	const double Needed = FMath::Abs(Ahead / PerLever);
 	constexpr double Most = 0.3;
 	if (Needed > Most)
@@ -1911,16 +1934,39 @@ void AExcavator::Tick(float DeltaSeconds)
 		}
 		if (IsAsked(*Player, EOperatorCommand::Assist))
 		{
-			bAssist = !bAssist;
+			bAssistPressed = bAssist;
+			bAssist = true;
+			AssistPressTime = 0.0;
+		}
+		if (bAssistPressed)
+		{
+			// As with the trigger on a real joystick, hold it to work without the assist. A tap turns it off.
+			AssistPressTime += Dt;
+			if (!Player->IsInputKeyDown(EKeys::F) && !Player->IsInputKeyDown(EKeys::Gamepad_FaceButton_Right))
+			{
+				constexpr double Tap = 0.3;
+				bAssist = AssistPressTime > Tap;
+				bAssistPressed = false;
+			}
 		}
 	}
 	bAssisting = false;
 	double AboveGrade = 0.0;
-	if (bAssist && !IsScripted() && Job.IsValid() && Job->GetBucketAboveTarget(AboveGrade))
+	const bool bAssistWorks = bAssist && !bAssistPressed && !IsScripted() && Job.IsValid() && Job->GetBucketAboveTarget(AboveGrade);
+	const FVector Lengths(BoomLength, StickLength, BucketLength);
+	if (!bAssistWorks || Levers.BucketCurl != 0.0 || !IsFollowingGrade(Levers, AboveGrade))
+	{
+		AssistTilt.Reset();
+	}
+	else if (!AssistTilt)
+	{
+		AssistTilt = BucketTilt(Lengths);
+	}
+	if (bAssistWorks)
 	{
 		const FExcavatorLevers Wanted = Levers;
-		Levers = AssistLevers(Wanted, FVector(BoomLength, StickLength, BucketLength), FVector(BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed), GetSpeeds(), AboveGrade);
-		bAssisting = Levers.BoomUp != Wanted.BoomUp || Levers.StickOut != Wanted.StickOut;
+		Levers = AssistLevers(Wanted, Lengths, FVector(BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed), GetSpeeds(), AboveGrade, AssistTilt);
+		bAssisting = Levers.BoomUp != Wanted.BoomUp || Levers.StickOut != Wanted.StickOut || Levers.BucketCurl != Wanted.BucketCurl;
 	}
 	if (DemoKind == 12 && !bDroveIn)
 	{
