@@ -31,6 +31,30 @@ namespace VizDigSoilTests
 		return Settings;
 	}
 
+	/** Cell size of the dirt in the scene, in meters. Tests are laid out in whole cells of it. */
+	float SiteCell() { return GetDefault<USoilComponent>()->CellSize / 100.f; }
+	float WholeCells(double Meters) { return float(FMath::RoundToInt(Meters / SiteCell())) * SiteCell(); }
+	FIntVector GridFor(double X, double Y, double Z) { return FIntVector(FMath::CeilToInt(X / SiteCell() - 0.01), FMath::CeilToInt(Y / SiteCell() - 0.01), FMath::CeilToInt(Z / SiteCell() - 0.01)); }
+
+	/** Cuts a pit into solid ground, down to the bottom of the grid. */
+	void SetPit(FSoilMpmSettings& Settings, const FVector2f& From, const FVector2f& To, double Depth)
+	{
+		Settings.bHasPit = true;
+		Settings.GroundM = FSoilMpmSolver::Border * SiteCell() + WholeCells(Depth);
+		Settings.PitMinM = FVector2f(WholeCells(From.X), WholeCells(From.Y));
+		Settings.PitMaxM = FVector2f(WholeCells(To.X), WholeCells(To.Y));
+	}
+
+	/** Undisturbed soil from the bottom of the pit up to Top. */
+	TArray<FSoilParticle> FillPit(const FSoilMpmSettings& Settings, float Top)
+	{
+		const float Floor = FSoilMpmSolver::Border * Settings.CellSizeM;
+		const FVector2f Size = Settings.PitMaxM - Settings.PitMinM;
+		TArray<FSoilParticle> Ground = MakeBlock(Settings, FVector3f(Settings.PitMinM.X, Settings.PitMinM.Y, Floor), FVector3f(Size.X, Size.Y, Top - Floor));
+		SettleUnderWeight(Settings, Settings.GroundM, Ground);
+		return Ground;
+	}
+
 	struct FRun
 	{
 		TArray<FSoilParticle> Particles;
@@ -242,7 +266,7 @@ bool FVizDigSoilSpeedTest::RunTest(const FString& Parameters)
 {
 	using namespace VizDigSoilTests;
 	// The same 12.8 m3 of moving soil at each cell size.
-	for (const float Cell : { 0.10f, 0.08f, 0.05f })
+	for (const float Cell : { 0.10f, 0.08f, 0.075f, 0.05f })
 	{
 		FSoilMpmSettings Settings;
 		Settings.CellSizeM = Cell;
@@ -266,21 +290,17 @@ bool FVizDigSoilUnloadTest::RunTest(const FString& Parameters)
 	// Ground that has just lost the 60 cm above it, while the bucket hovers over it for a minute and keeps the top awake.
 	// It should spring up a little and stay whole.
 	FSoilMpmSettings Settings;
-	Settings.CellSizeM = 0.1f;
-	Settings.GridSize = FIntVector(56, 56, 80);
-	Settings.bHasPit = true;
-	Settings.GroundM = 2.9f;
-	Settings.PitMinM = FVector2f(0.8f, 0.8f);
-	Settings.PitMaxM = FVector2f(4.8f, 4.8f);
+	Settings.CellSizeM = SiteCell();
+	Settings.GridSize = GridFor(5.6, 5.6, 8);
+	SetPit(Settings, FVector2f(0.8f, 0.8f), FVector2f(4.8f, 4.8f), 2.6);
 	Settings.bStartAsleep = true;
-	TArray<FSoilParticle> Ground = MakeBlock(Settings, FVector3f(0.8f, 0.8f, 0.3f), FVector3f(4.0f, 4.0f, 2.0f));
-	SettleUnderWeight(Settings, Settings.GroundM, Ground);
+	const TArray<FSoilParticle> Ground = FillPit(Settings, Settings.GroundM - WholeCells(0.6));
 	const auto HeightAt = [](int32 Frame) { return 3.0 + 0.3 * FMath::Cos(UE_DOUBLE_TWO_PI * Frame / 120.0); };
 	const FRun Run = Simulate(Settings, Ground, 3600, 0, [&](int32 Frame)
 	{
 		FSoilBucketMotion Bucket;
 		Bucket.Shape = FSoilBucketShape::Box(FVector3f(0.3f, 0.3f, 0.2f));
-		Bucket.WallM = 0.125f;
+		Bucket.WallM = 1.25f * SiteCell();
 		Bucket.Start = FTransform(FVector(2.8, 2.8, HeightAt(Frame)));
 		Bucket.End = FTransform(FVector(2.8, 2.8, HeightAt(Frame + 1)));
 		return Bucket;
@@ -290,13 +310,15 @@ bool FVizDigSoilUnloadTest::RunTest(const FString& Parameters)
 	for (int32 I = 0; I < Ground.Num(); ++I)
 	{
 		const FVector3f& P = Run.Particles[I].Position;
-		++Cells.FindOrAdd(FIntVector(FMath::FloorToInt(P.X * 10.f), FMath::FloorToInt(P.Y * 10.f), FMath::FloorToInt(P.Z * 10.f)));
+		++Cells.FindOrAdd(FIntVector(FMath::FloorToInt(P.X / Settings.CellSizeM), FMath::FloorToInt(P.Y / Settings.CellSizeM), FMath::FloorToInt(P.Z / Settings.CellSizeM)));
 		Rise += 100.0 * (P.Z - Ground[I].Position.Z) / Ground.Num();
 	}
 	int32 Fewest = MAX_int32;
-	for (int32 Z = 3; Z < 21; ++Z)
-	for (int32 Y = 9; Y < 47; ++Y)
-	for (int32 X = 9; X < 47; ++X)
+	// All but the outer cells and the top two.
+	const auto CellAt = [&](float Meters) { return FMath::RoundToInt(Meters / Settings.CellSizeM); };
+	for (int32 Z = FSoilMpmSolver::Border; Z < CellAt(Settings.GroundM - WholeCells(0.6)) - 2; ++Z)
+	for (int32 Y = CellAt(Settings.PitMinM.Y) + 1; Y < CellAt(Settings.PitMaxM.Y) - 1; ++Y)
+	for (int32 X = CellAt(Settings.PitMinM.X) + 1; X < CellAt(Settings.PitMaxM.X) - 1; ++X)
 	{
 		Fewest = FMath::Min(Fewest, Cells.FindRef(FIntVector(X, Y, Z)));
 	}
@@ -313,14 +335,10 @@ bool FVizDigSoilSleepTest::RunTest(const FString& Parameters)
 	using namespace VizDigSoilTests;
 	// A pit about the size of the scene's. Woken all at once, undisturbed ground should not sink.
 	FSoilMpmSettings Settings;
-	Settings.CellSizeM = 0.1f;
-	Settings.GridSize = FIntVector(84, 100, 40);
-	Settings.bHasPit = true;
-	Settings.GroundM = 1.6f;
-	Settings.PitMinM = FVector2f(1.0f, 1.0f);
-	Settings.PitMaxM = FVector2f(7.0f, 9.0f);
-	TArray<FSoilParticle> Ground = MakeBlock(Settings, FVector3f(1.0f, 1.0f, 0.3f), FVector3f(6.0f, 8.0f, 1.3f));
-	SettleUnderWeight(Settings, Settings.GroundM, Ground);
+	Settings.CellSizeM = SiteCell();
+	Settings.GridSize = GridFor(8.4, 10, 4);
+	SetPit(Settings, FVector2f(1.0f, 1.0f), FVector2f(7.0f, 9.0f), 1.3);
+	const TArray<FSoilParticle> Ground = FillPit(Settings, Settings.GroundM);
 	double Ms[2] = {};
 	for (const bool bAsleep : { false, true })
 	{
@@ -410,13 +428,10 @@ bool FVizDigSoilPitTest::RunTest(const FString& Parameters)
 	// A 5 x 3.6 x 1.3 m pit with a meter of solid ground around it.
 	FDig Dig;
 	Dig.Name = TEXT("excavator");
-	Dig.Settings.CellSizeM = 0.1f;
-	Dig.Settings.GridSize = FIntVector(77, 63, 60);
-	Dig.Settings.bHasPit = true;
-	Dig.Settings.GroundM = 1.6f;
-	Dig.Settings.PitMinM = FVector2f(1.3f, 1.3f);
-	Dig.Settings.PitMaxM = FVector2f(6.3f, 4.9f);
-	Dig.Bench = MakeBlock(Dig.Settings, FVector3f(1.3f, 1.3f, 0.3f), FVector3f(5.0f, 3.6f, 1.3f));
+	Dig.Settings.CellSizeM = SiteCell();
+	Dig.Settings.GridSize = GridFor(7.7, 6.3, 6);
+	SetPit(Dig.Settings, FVector2f(1.3f, 1.3f), FVector2f(6.3f, 4.9f), 1.3);
+	Dig.Bench = FillPit(Dig.Settings, Dig.Settings.GroundM);
 	Dig.Shape = FSoilBucketShape::Excavator();
 	const double G = Dig.Settings.GroundM;
 	Dig.Path = {
@@ -430,7 +445,6 @@ bool FVizDigSoilPitTest::RunTest(const FString& Parameters)
 	Dig.CarriedAboveM = G + 1.0;
 	// Soil at rest sleeps, as in the scene.
 	Dig.Settings.bStartAsleep = true;
-	SettleUnderWeight(Dig.Settings, Dig.Settings.GroundM, Dig.Bench);
 	RunDig(*this, Dig);
 	return true;
 }
@@ -442,8 +456,8 @@ bool FVizDigSoilHeapSettlesTest::RunTest(const FString& Parameters)
 	using namespace VizDigSoilTests;
 	// More than fits a bed shaped like the hauler's, with a ramp up to an open tail. Some falls off, and then it has to stop.
 	FSoilMpmSettings Settings;
-	Settings.CellSizeM = 0.1f;
-	Settings.GridSize = FIntVector(132, 52, 48);
+	Settings.CellSizeM = SiteCell();
+	Settings.GridSize = GridFor(13.2, 5.2, 4.8);
 	const FVector4f Walls[] = {
 		FVector4f(0, 0, -1, 0.f),
 		FVector4f(0, -0.803f, -0.596f, 0.55f), FVector4f(0, 0.803f, -0.596f, 0.55f),
@@ -453,7 +467,7 @@ bool FVizDigSoilHeapSettlesTest::RunTest(const FString& Parameters)
 	const FVector4f Openings[] = { FVector4f(0, 0, 1, 1.36f), FVector4f(-0.918f, 0, 0.397f, 2.9f) };
 	FSoilBucketMotion Bed;
 	Bed.Shape = FSoilBucketShape::FromPlanes(Walls, Openings);
-	Bed.WallM = 0.125f;
+	Bed.WallM = 1.25f * SiteCell();
 	Bed.Start = Bed.End = FTransform(FVector(5.2, 2.6, 1.6));
 	const TArray<FSoilParticle> Drop = MakeBlock(Settings, FVector3f(3.6f, 1.8f, 1.2f), FVector3f(3.3f, 1.7f, 2.0f));
 	constexpr int32 NumFrames = 1500;
@@ -530,8 +544,8 @@ bool FVizDigSoilTruckBedTest::RunTest(const FString& Parameters)
 	using namespace VizDigSoilTests;
 	// About 3.7 t dropped 0.8 m into a raised bed, low enough not to splash over the side, parked at an angle to the grid.
 	FSoilMpmSettings Settings;
-	Settings.CellSizeM = 0.1f;
-	Settings.GridSize = FIntVector(84, 64, 56);
+	Settings.CellSizeM = SiteCell();
+	Settings.GridSize = GridFor(8.4, 6.4, 5.6);
 	const FVector Center(4.2, 3.2, 2.6);
 	const TArray<FSoilParticle> Drop = MakeBlock(Settings, FVector3f(3.2f, 2.5f, 2.9f), FVector3f(2.0f, 1.4f, 0.8f));
 	FSoilBucketMotion Shells[2];
@@ -540,7 +554,7 @@ bool FVizDigSoilTruckBedTest::RunTest(const FString& Parameters)
 	Shells[0].Start = Shells[0].End = FTransform(FVector(1.2, 1.2, 4.0));
 	Shells[1].Shape = FSoilBucketShape::Bed(FVector3f(3.0f, 1.3f, 0.53f));
 	Shells[1].Start = Shells[1].End = FTransform(FRotator(0, 20, 0), Center);
-	Shells[0].WallM = Shells[1].WallM = 0.125f;
+	Shells[0].WallM = Shells[1].WallM = 1.25f * SiteCell();
 	constexpr int32 NumFrames = 360;
 	const int32 Steps = FMath::CeilToInt(FrameSeconds / Settings.MaxTimeStep());
 	FSoilBucketTotals Totals[FSoilMpmSolver::MaxShells];
@@ -607,8 +621,8 @@ bool FVizDigSoilHoldTest::RunTest(const FString& Parameters)
 {
 	using namespace VizDigSoilTests;
 	FSoilMpmSettings Settings;
-	Settings.CellSizeM = 0.1f;
-	Settings.GridSize = FIntVector(48, 40, 56);
+	Settings.CellSizeM = SiteCell();
+	Settings.GridSize = GridFor(4.8, 4, 5.6);
 	constexpr int32 NumFrames = 600;
 	const int32 Steps = FMath::CeilToInt(FrameSeconds / Settings.MaxTimeStep());
 	// The mouth level, then tipped 14 degrees toward the lip. Both are well below the slope at which this soil slides.
@@ -616,7 +630,7 @@ bool FVizDigSoilHoldTest::RunTest(const FString& Parameters)
 	{
 		FSoilBucketMotion Bucket;
 		Bucket.Shape = FSoilBucketShape::Excavator();
-		Bucket.WallM = 0.125f;
+		Bucket.WallM = 1.25f * SiteCell();
 		Bucket.Start = Bucket.End = FTransform(FRotator(Pitch, 0, 0), FVector(2.4, 2.0, 3.0));
 		const TArray<FSoilParticle> Fill = MakeBlock(Settings, FVector3f(1.0f, 1.0f, 1.5f), FVector3f(3.0f, 2.0f, 3.0f)).FilterByPredicate([&](const FSoilParticle& P)
 		{
@@ -665,8 +679,8 @@ bool FVizDigSoilHeapedBucketTest::RunTest(const FString& Parameters)
 	using namespace VizDigSoilTests;
 	// Loose dirt as in the scene, poured into the bucket until it runs over. What stays has to come to rest.
 	FSoilMpmSettings Settings = SiteSoil();
-	Settings.CellSizeM = 0.1f;
-	Settings.GridSize = FIntVector(56, 48, 64);
+	Settings.CellSizeM = SiteCell();
+	Settings.GridSize = GridFor(5.6, 4.8, 6.4);
 	Settings.CompactPa = 10000.f;
 	const FVector Middle(2.8, 2.4, 3.4);
 	const float Stretch = FMath::Pow(Settings.SwellFactor, 1.f / 3.f);
@@ -674,7 +688,7 @@ bool FVizDigSoilHeapedBucketTest::RunTest(const FString& Parameters)
 	{
 		FSoilBucketMotion Bucket;
 		Bucket.Shape = FSoilBucketShape::Excavator();
-		Bucket.WallM = 0.125f;
+		Bucket.WallM = 1.25f * SiteCell();
 		Bucket.Start = Bucket.End = FTransform(FRotator(Pitch, 0, 0), Middle);
 		TArray<FSoilParticle> Drop;
 		for (FSoilParticle P : MakeBlock(Settings, FVector3f(1.0f, 1.0f, 1.0f), FVector3f(3.6f, 2.8f, 4.0f)))
@@ -713,7 +727,7 @@ void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 	const TArray<FSoilParticle>& Bench = Dig.Bench;
 	const double HoldStart = Dig.HoldStart, HoldEnd = Dig.HoldEnd, DigEnd = Dig.Path.Last().Time;
 	const double FullKg = Dig.Shape.VolumeM3 * Settings.DensityKgM3;
-	const double CentreY = 0.5 * (Settings.GridSize.Y - (Settings.bHasPit ? 1 : 0)) * Settings.CellSizeM;
+	const double CentreY = Settings.bHasPit ? 0.5 * (Settings.PitMinM.Y + Settings.PitMaxM.Y) : 0.5 * Settings.GridSize.Y * Settings.CellSizeM;
 	const int32 NumFrames = FMath::RoundToInt(DigEnd / FrameSeconds);
 	const int32 HoldFirst = FMath::RoundToInt(HoldStart / FrameSeconds);
 	const int32 HoldLast = FMath::RoundToInt(HoldEnd / FrameSeconds) - 1;
@@ -925,16 +939,12 @@ bool FVizDigSoilWobbleTest::RunTest(const FString& Parameters)
 	const auto Jab = [&](float Damping)
 	{
 		FSoilMpmSettings Settings = SiteSoil();
-		Settings.CellSizeM = 0.1f;
-		Settings.GridSize = FIntVector(66, 51, 44);
+		Settings.CellSizeM = SiteCell();
+		Settings.GridSize = GridFor(6.6, 5.1, 4.4);
 		Settings.GroundDamping = Damping;
-		Settings.bHasPit = true;
-		Settings.GroundM = 2.2f;
-		Settings.PitMinM = FVector2f(0.8f, 0.4f);
-		Settings.PitMaxM = FVector2f(5.8f, 4.6f);
+		SetPit(Settings, FVector2f(0.8f, 0.4f), FVector2f(5.8f, 4.6f), 1.8);
 		Settings.bStartAsleep = true;
-		TArray<FSoilParticle> Bench = MakeBlock(Settings, FVector3f(0.8f, 0.4f, 0.4f), FVector3f(5.0f, 4.2f, 1.8f));
-		SettleUnderWeight(Settings, Settings.GroundM, Bench);
+		const TArray<FSoilParticle> Bench = FillPit(Settings, Settings.GroundM);
 		const FQuat Turn(FVector::YAxisVector, -FMath::DegreesToRadians(25.0));
 		const FSoilTeeth Teeth = FSoilBucketShape::Excavator().Teeth;
 		const FVector Tip = Turn.RotateVector(FVector(Teeth.Tip.X, 0.0, Teeth.Tip.Y - Teeth.TipHalf.Y));
@@ -962,7 +972,7 @@ bool FVizDigSoilWobbleTest::RunTest(const FString& Parameters)
 		{
 			FSoilBucketMotion Bucket;
 			Bucket.Shape = FSoilBucketShape::Excavator();
-			Bucket.WallM = 0.125f;
+			Bucket.WallM = 1.25f * SiteCell();
 			Bucket.Start = Pose(Frame * FrameSeconds);
 			Bucket.End = Pose((Frame + 1) * FrameSeconds);
 			return Bucket;
@@ -1009,20 +1019,16 @@ bool FVizDigSoilTrackTest::RunTest(const FString& Parameters)
 	using namespace VizDigSoilTests;
 	// One track drives across the pit, once over undisturbed ground and once over 30 cm of loose dirt.
 	FSoilMpmSettings Settings = SiteSoil();
-	Settings.CellSizeM = 0.1f;
-	Settings.GridSize = FIntVector(66, 51, 44);
+	Settings.CellSizeM = SiteCell();
+	Settings.GridSize = GridFor(6.6, 5.1, 4.4);
 	Settings.CompactPa = 10000.f;
-	Settings.bHasPit = true;
-	Settings.GroundM = 2.2f;
-	Settings.PitMinM = FVector2f(0.8f, 0.4f);
-	Settings.PitMaxM = FVector2f(5.8f, 4.6f);
+	SetPit(Settings, FVector2f(0.8f, 0.4f), FVector2f(5.8f, 4.6f), 1.8);
 	Settings.bStartAsleep = true;
 	struct FRut { double DepthCm = 0, SwellBefore = 0, SwellAfter = 0, DraggedCm = 0, BesideCm = 0; };
 	const auto Pass = [&](double LooseM, double SinkM)
 	{
 		const float Top = Settings.GroundM - float(LooseM / Settings.SwellFactor);
-		TArray<FSoilParticle> Bench = MakeBlock(Settings, FVector3f(0.8f, 0.4f, 0.4f), FVector3f(5.0f, 4.2f, 1.8f));
-		SettleUnderWeight(Settings, Settings.GroundM, Bench);
+		TArray<FSoilParticle> Bench = FillPit(Settings, Settings.GroundM);
 		if (LooseM > 0.0)
 		{
 			// What fills the layer once it has swelled. The rest of the block makes way.
@@ -1114,15 +1120,11 @@ bool FVizDigSoilTeethTest::RunTest(const FString& Parameters)
 {
 	using namespace VizDigSoilTests;
 	FSoilMpmSettings Settings = SiteSoil();
-	Settings.CellSizeM = 0.1f;
-	Settings.GridSize = FIntVector(66, 37, 36);
-	Settings.bHasPit = true;
-	Settings.GroundM = 1.1f;
-	Settings.PitMinM = FVector2f(0.8f, 0.4f);
-	Settings.PitMaxM = FVector2f(5.8f, 3.2f);
+	Settings.CellSizeM = SiteCell();
+	Settings.GridSize = GridFor(6.6, 3.7, 3.6);
+	SetPit(Settings, FVector2f(0.8f, 0.4f), FVector2f(5.8f, 3.2f), 0.7);
 	Settings.bStartAsleep = true;
-	TArray<FSoilParticle> Bench = MakeBlock(Settings, FVector3f(0.8f, 0.4f, 0.4f), FVector3f(5.0f, 2.8f, 0.7f));
-	SettleUnderWeight(Settings, Settings.GroundM, Bench);
+	const TArray<FSoilParticle> Bench = FillPit(Settings, Settings.GroundM);
 	constexpr double MiddleY = 1.8, Lead = 0.6, Speed = 0.6, Travel = 1.5;
 
 	struct FCut { double FirstN = 0, MeanN = 0, UpN = 0, Path = 0, Beside = 0, Below = 0, LeftM = 0; };
@@ -1144,7 +1146,7 @@ bool FVizDigSoilTeethTest::RunTest(const FString& Parameters)
 		{
 			FSoilBucketMotion Bucket;
 			Bucket.Shape = Shape;
-			Bucket.WallM = 0.125f;
+			Bucket.WallM = 1.25f * SiteCell();
 			Bucket.Start = Pose(Frame * FrameSeconds);
 			Bucket.End = Pose((Frame + 1) * FrameSeconds);
 			return Bucket;
@@ -1189,7 +1191,7 @@ bool FVizDigSoilTeethTest::RunTest(const FString& Parameters)
 		Out.Beside = Broke[1] / FMath::Max(1.0, Num[1]);
 		Out.Below = Broke[2] / FMath::Max(1.0, Num[2]);
 		// Height of what the bucket left behind, from ground level.
-		Out.LeftM = LeftM3 / (0.7 * 1.2) - 0.7;
+		Out.LeftM = LeftM3 / (0.7 * 1.2) - WholeCells(0.7);
 		return Out;
 	};
 	const FSoilBucketShape With = FSoilBucketShape::Excavator();
@@ -1237,10 +1239,11 @@ bool FVizDigSoilBankTest::RunTest(const FString& Parameters)
 	using namespace VizDigSoilTests;
 	// The pit's soil, as a freestanding block 1 m tall. Undisturbed it should stand, and broken up it should slump and take up more space.
 	FSoilMpmSettings Settings = SiteSoil();
-	Settings.CellSizeM = 0.1f;
-	Settings.GridSize = FIntVector(64, 64, 32);
-	TArray<FSoilParticle> Block = MakeBlock(Settings, FVector3f(1.6f, 1.6f, 1.f));
-	SettleUnderWeight(Settings, FSoilMpmSolver::Border * Settings.CellSizeM + 1.f, Block);
+	Settings.CellSizeM = SiteCell();
+	Settings.GridSize = GridFor(6.4, 6.4, 3.2);
+	const float Tall = WholeCells(1.0);
+	TArray<FSoilParticle> Block = MakeBlock(Settings, FVector3f(WholeCells(1.6), WholeCells(1.6), Tall));
+	SettleUnderWeight(Settings, FSoilMpmSolver::Border * Settings.CellSizeM + Tall, Block);
 	double Highest[4] = {}, Swell[4] = {}, Angle[4] = {}, Packing[4] = {};
 	for (int32 Case = 0; Case < 4; ++Case)
 	{
@@ -1264,7 +1267,7 @@ bool FVizDigSoilBankTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Invalid particles"), Pile.NumBad, 0);
 		AddInfo(FString::Printf(TEXT("SOIL bank case=%d peak_m=%.2f angle=%.1f swell=%.3f packing=%.2f speed=%.3f"), Case, Pile.PeakM, Pile.AngleDeg, Swell[Case], Pile.MeanPacking, Pile.MeanSpeed));
 	}
-	TestTrue(TEXT("Undisturbed soil stands"), Highest[0] > 0.93);
+	TestTrue(TEXT("Undisturbed soil stands"), Highest[0] > 0.93 * Tall);
 	TestTrue(TEXT("Undisturbed soil doesn't swell by itself"), Swell[0] < 1.01);
 	TestTrue(TEXT("Broken soil slumps to a natural slope"), Angle[1] > 15.0 && Angle[1] < 38.0);
 	TestTrue(TEXT("Tumbled soil takes up more space, up to the swell factor"), Swell[2] > 1.1 && Swell[2] < 1.24);
@@ -1280,14 +1283,14 @@ bool FVizDigSoilSlideTest::RunTest(const FString& Parameters)
 	// A 30 cm layer of loose dirt on the floor of a long steel box, tilted with its open end down. A block on a slope speeds up by
 	// g (sin - friction cos), and stays put below the angle where that is zero.
 	FSoilMpmSettings Settings = SiteSoil();
-	Settings.CellSizeM = 0.1f;
-	Settings.GridSize = FIntVector(100, 32, 72);
+	Settings.CellSizeM = SiteCell();
+	Settings.GridSize = GridFor(10, 3.2, 7.2);
 	const FVector Middle(4.5, 1.6, 4.2);
 	for (const double Tilt : { 10.0, 20.0, 30.0, 40.0, 50.0 })
 	{
 		FSoilBucketMotion Tray;
 		Tray.Shape = FSoilBucketShape::Box(FVector3f(1.6f, 0.7f, 0.5f));
-		Tray.WallM = 0.125f;
+		Tray.WallM = 1.25f * SiteCell();
 		Tray.Start = Tray.End = FTransform(FQuat(FVector::YAxisVector, FMath::DegreesToRadians(Tilt)), Middle);
 		TArray<FSoilParticle> Slab;
 		TArray<double> From;
@@ -1305,9 +1308,10 @@ bool FVizDigSoilSlideTest::RunTest(const FString& Parameters)
 			for (int32 I = 0; I < Slab.Num(); ++I) { Sum += Tray.Start.InverseTransformPosition(FVector(Now[I].Position)).X / Slab.Num(); }
 			Along.Add(Sum);
 		});
-		// Speeding up between 0.2 and 0.6 s, before the front reaches the edge.
+		// Speeding up between 0.4 and 0.7 s: after the last of it has let go, since soil nearly at rest is held still, and before the front
+		// reaches the edge.
 		const auto Speed = [&](int32 Frame) { return (Along[Frame + 2] - Along[Frame - 2]) / (4.0 * FrameSeconds); };
-		const double Gains = (Speed(36) - Speed(12)) / (24.0 * FrameSeconds);
+		const double Gains = (Speed(42) - Speed(24)) / (18.0 * FrameSeconds);
 		const double Slope = FMath::DegreesToRadians(Tilt);
 		const double Expected = FMath::Max(0.0, Settings.GravityMS2 * (FMath::Sin(Slope) - Tray.Friction * FMath::Cos(Slope)));
 		AddInfo(FString::Printf(TEXT("SOIL slide tilt=%.0f gains=%.2f expected=%.2f speed_at_0.6s=%.2f moved_1.4s_cm=%.1f"), Tilt, Gains, Expected, Speed(36), 100.0 * (Along[85] - Along[0])));
@@ -1317,7 +1321,7 @@ bool FVizDigSoilSlideTest::RunTest(const FString& Parameters)
 	// Lone grains dropped through the bucket and beside it, too far apart to touch. Each has to fall freely until it lands.
 	FSoilBucketMotion Bucket;
 	Bucket.Shape = FSoilBucketShape::Excavator();
-	Bucket.WallM = 0.125f;
+	Bucket.WallM = 1.25f * SiteCell();
 	Bucket.Start = Bucket.End = FTransform(FRotator(-57.0, 0, 0), FVector(4.5, 1.6, 3.0));
 	TArray<FSoilParticle> Grains;
 	for (double X = 3.0; X < 6.2; X += 0.35)
@@ -1375,7 +1379,7 @@ bool FVizDigSoilColumnTest::RunTest(const FString& Parameters)
 	// Half a column between smooth walls on a rough floor, let go all at once. Dry soil has no size of its own, so lab columns scale up.
 	// Rods: Nguyen, Bui and Fukagawa (arXiv 1512.05180), 48 collapses of aluminium rods with a friction angle of 21.9 degrees.
 	// Sand: Lube et al. 2005 (Phys. Rev. E 72, 041301), as quoted by Dunatunga and Kamrin (arXiv 1411.5447).
-	constexpr float WidthM = 1.f, Cell = 0.1f;
+	const float Cell = SiteCell(), WidthM = WholeCells(1.0);
 	constexpr int32 Across = 4, Border = FSoilMpmSolver::Border;
 	for (const bool bRods : { true, false })
 	for (const float Ratio : { 0.5f, 1.f, 1.5f, 3.f, 4.f })
@@ -1428,14 +1432,12 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilWallsTest, "VizDig.Soil.WallsReadSha
 
 bool FVizDigSoilWallsTest::RunTest(const FString& Parameters)
 {
+	using namespace VizDigSoilTests;
 	// Ground made by hand, smeared the way the scan smears it, has to come back as it was made.
 	FSoilMpmSettings Settings;
-	Settings.CellSizeM = 0.1f;
-	Settings.GridSize = FIntVector(77, 63, 60);
-	Settings.bHasPit = true;
-	Settings.GroundM = 1.6f;
-	Settings.PitMinM = FVector2f(1.3f, 1.3f);
-	Settings.PitMaxM = FVector2f(6.3f, 4.9f);
+	Settings.CellSizeM = SiteCell();
+	Settings.GridSize = GridFor(7.7, 6.3, 6);
+	SetPit(Settings, FVector2f(1.3f, 1.3f), FVector2f(6.3f, 4.9f), 1.3);
 	const FIntVector Size = Settings.SurfaceSize();
 	const double H = Settings.CellSizeM;
 	const double FloorM = Settings.SurfaceMin().Z * H - Settings.GroundM;
@@ -1491,7 +1493,7 @@ bool FVizDigSoilWallsTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Its volume is still right"), FMath::Abs(Hole / Dug - 1.0) < 0.002);
 	}
 	// A slope is not a wall, and should read as it always has.
-	const auto Slope = [&](int32 X, int32 Y) { return -0.3 - 0.02 * FMath::Abs(X - Size.X / 2); };
+	const auto Slope = [&](int32 X, int32 Y) { return -0.3 - 0.2 * H * FMath::Abs(X - Size.X / 2); };
 	FSoilHeightfield Out;
 	Read(Slope, Out);
 	TestTrue(TEXT("A gentle slope is left alone"), Worst(Slope, Out) < 1.0);

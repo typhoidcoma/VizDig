@@ -453,6 +453,7 @@ void ScanSurfaceCS(uint Id : SV_DispatchThreadID)
 uint FrameMs;
 uint WakeMs;
 float WakeSpeed;
+float ShakeSpeed;
 RWStructuredBuffer<uint> BlockMoving;
 StructuredBuffer<uint> BlockMovingIn;
 RWStructuredBuffer<uint> BlockWake; // milliseconds left awake
@@ -477,7 +478,9 @@ void MarkMovingCS(uint Id : SV_DispatchThreadID)
 	if (Id < NumParticles)
 	{
 		const float3 V = ParticlesIn[Id].Velocity;
-		if (dot(V, V) > WakeSpeed * WakeSpeed)
+		// Ground nobody has dug only shakes as a push passes through. If it gives way it breaks, and then it counts as loose.
+		const float Fast = Broken(ParticlesIn[Id]) > 0.01 ? WakeSpeed : ShakeSpeed;
+		if (dot(V, V) > Fast * Fast)
 		{
 			BlockMoving[BlockOf(ParticlesIn[Id].Position)] = 1;
 		}

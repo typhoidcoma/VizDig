@@ -147,7 +147,7 @@ public:
 		, ClodsPerParticle(InClodsPerParticle)
 		, OriginCm(InOriginCm)
 		, NumParticles(Initial.Num())
-		, MaxShown(FMath::Min(NumParticles, 240000))
+		, MaxShown(FMath::Min(NumParticles, 40 * InSettings.SurfaceSize().X * InSettings.SurfaceSize().Y))
 		, NumClods(MaxShown * ClodsPerParticle)
 		, Positions(TEXT("VizDig.SoilPositions"), NumClods * 6 * 12, PF_R32_FLOAT, PF_R32_FLOAT)
 		, Tangents(TEXT("VizDig.SoilTangents"), NumClods * 6 * 8, PF_R8G8B8A8_SNORM, PF_R32_UINT)

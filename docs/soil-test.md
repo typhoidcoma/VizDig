@@ -394,15 +394,31 @@ The game rows gain twice: a shorter frame also needs fewer solver steps, and few
 
 All 17 soil tests and 19 game tests pass. Measurements match the earlier ones to within rounding. For example, the excavator bucket still carries 2,344 kg.
 
-A trial at 7.5 cm cells, not used in the game:
+## 7.5 cm cells (2026-12-27)
+
+The game now uses 7.5 cm cells. All 17 soil tests and 19 game tests pass.
+
+| Check | 10 cm | 7.5 cm | Reference |
+|---|---|---|---|
+| Digging force, 25 cm deep, first 25 cm of the cut | 14.2 kN | 12.9 kN | 10.9 kN, textbook wedge |
+| Untouched ground scans flat | 0.76 cm RMS | 0.62 cm RMS | 0 |
+| Fewest particles in a cell, ground just uncovered | 5 of 8 | 8 of 8 | 8 |
+| Excavator bucket, load after the dig | 2,344 kg | 2,283 kg | |
+| Sand column, 1 to 1, runout | 1.00 | 1.08 | 1.20 |
+| Sand column, 3 to 1, runout | 3.70 | 4.00 | 3.95 |
+| Sand column, 4 to 1, runout | 5.10 | 5.46 | 4.79 |
+
+Both columns use the new test layout, so the 10 cm digging force differs from the 12.3 kN above. Tall sand columns now run further past the measurement than before, 14% too far.
+
+Frame rates in the editor on an RTX 3090:
 
 | | 10 cm | 7.5 cm |
 |---|---|---|
-| Level 1, scripted dig | 69 to 73 fps | 64 to 75 fps |
-| Big pit, deep dig | 64 to 74 fps | 26 to 48 fps |
-| Level 1, load in the bucket | 1,887 kg | 1,827 kg |
+| Level 1, scripted dig | 69 to 73 fps | 69 to 78 fps |
+| Big pit, scripted dig | not measured | 63 to 77 fps |
+| Big pit, deep dig | 64 to 74 fps | 42 to 61 fps |
 
-A normal dig in the big pit, and the soil tests, haven't been run at 7.5 cm.
+The 7.5 cm numbers include letting undug ground sleep while it only shakes. The 10 cm ones don't.
 
 ## Still to test
 

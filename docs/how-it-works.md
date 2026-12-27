@@ -17,13 +17,13 @@ The tech behind VizDig, in plain words. The full reasoning is in [decisions.md](
 
 ## The dirt
 
-The dirt is up to 933,120 particles. Each stands for a small block of clay, 5 cm on a side. The method is MLS-MPM, the material point method. Every step does three things:
+The dirt is up to 2.2 million particles. Each stands for a small block of clay, 3.75 cm on a side. The method is MLS-MPM, the material point method. Every step does three things:
 
 1. **Particles to grid.** Each particle adds its mass, motion and stress to the 27 grid points around it.
 2. **Grid.** Gravity, the bucket, the tracks and the pit walls change how each grid point moves.
 3. **Grid to particles.** Each particle picks up its new motion. Then the clay's rules decide whether it holds, slides, tears or packs.
 
-It takes at least 14 of these steps for every 1/60 s, because a push can't travel further than a cell in one step.
+It takes about 19 of these steps for every 1/60 s, because a push can't travel further than a cell in one step.
 
 The clay's rules:
 
@@ -35,7 +35,7 @@ The bucket, truck bed, teeth and tracks are solid shapes in the solver. What the
 
 ## How it runs live
 
-- **Resting dirt sleeps.** Only dirt that is moving, or near moving steel, is simulated.
+- **Resting dirt sleeps.** Only dirt that is moving, or near moving steel, is simulated. Solid ground that only trembles as a push passes through stays asleep too.
 - **Empty space is skipped.** Only blocks of the grid with dirt in them are updated.
 - **Particles are sorted, then added up in groups.** Hundreds of particles add to the same grid points, and on a GPU they wait in line to do it. Now neighbors are sorted next to each other once a frame. Groups of up to 64 add up their shares in fast local memory, then write each total once.
 - **Only dirt you can see is drawn.** The lumps are built on the GPU, from particles next to open space.
@@ -48,7 +48,7 @@ Sorting and grouping came last and made a big difference. This is 12.8 m³ of mo
 | 8 cm | 198,400 | 9.7 ms | 3.1 ms |
 | 5 cm | 819,200 | 48.4 ms | 15.8 ms |
 
-Time is per 1/60 s of simulation. The game uses 10 cm cells.
+Time is per 1/60 s of simulation. The game uses 7.5 cm cells, which take 3.7 ms for the same dirt.
 
 It is still the same dirt. The grid adds in whole numbers, so the order doesn't matter and a run repeats exactly. With rounding fixed the same way in both versions, the old and new solver gave identical results, bit for bit, in 26 out of 26 test runs.
 
@@ -61,7 +61,7 @@ The body is one solid mass on its tracks. It leans, slides and lifts when you pu
 ## What is simplified
 
 - The ground is softer than real clay, so the solver can take bigger steps.
-- Cells are 10 cm, so teeth don't leave separate grooves.
+- Cells are 7.5 cm, so teeth don't leave separate grooves.
 - Rocks are only drawn. They can't stop a tooth.
 - Dust, and the fine dirt that runs off a full bucket, are only for looks.
 - Tracks are held up by a separate model, because the solver's dirt is too soft for 36 tonnes to stand on.

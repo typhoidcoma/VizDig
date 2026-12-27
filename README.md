@@ -13,7 +13,7 @@ https://github.com/user-attachments/assets/e5eda4d4-0bfe-485f-946d-0610e8db507f
 ![In the game: piling dirt beside the cut, with the grade map and cycle times on screen](docs/images/digging.jpg)
 
 - The dirt is red Beaumont clay, the stiff clay under Houston, Texas. Its weight and friction come from [Texas highway lab tests](docs/machine.md#the-dirt).
-- It is about 930,000 particles, simulated live on the GPU by a solver written for this project.
+- It is about 950,000 particles in the trench and 2.2 million in the bigger pits, simulated live on the GPU by a solver written for this project.
 - The excavator is a 36-tonne machine driven by its cylinders and pumps. Dig too hard and the arm stalls or the tracks lift.
 - The tracks sink into loose dirt and pack it down.
 - Grade is scanned as you dig. The standard job allows 3 cm, about a tenth of a foot.
@@ -38,14 +38,14 @@ The solver recently got two to three times faster. The time is for 1/60 s of dir
 
 | Cell size | Particles | Before | Now |
 |---|---|---|---|
-| 10 cm, used in the game | 102,400 | 4.8 ms | 2.1 ms |
+| 10 cm | 102,400 | 4.8 ms | 2.1 ms |
 | 5 cm | 819,200 | 48.4 ms | 15.8 ms |
 
-[How the dirt works, and why it runs live](docs/how-it-works.md)
+That made room for finer dirt: the game went from 10 cm cells to 7.5 cm. [How the dirt works, and why it runs live](docs/how-it-works.md)
 
 ## How well does it dig?
 
-A script runs the standard job through the same levers you use. The pit is 5.6 x 4 m and 30 cm deep. This is one run:
+A script runs the standard job through the same levers you use. The pit is 5.6 x 4 m and 30 cm deep. This is one run, from before the dirt got finer:
 
 | | |
 |---|---|
@@ -69,7 +69,7 @@ A script runs the standard job through the same levers you use. The pit is 5.6 x
 
 ## What it can't do yet
 
-- Soil cells are 10 cm, so the teeth don't leave separate grooves.
+- Soil cells are 7.5 cm, so the teeth don't leave separate grooves.
 - The soil squashes more than real ground does. That's what lets it run live.
 - Only dirt in the pit gives way under the tracks.
 - The machine can lean, but it can't roll over.

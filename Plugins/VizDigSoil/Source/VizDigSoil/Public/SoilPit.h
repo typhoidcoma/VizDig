@@ -81,7 +81,7 @@ public:
 
 	/** Grid cell size. Halving it costs about sixteen times as much. */
 	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "5", ClampMax = "20", Units = "cm"))
-	float CellSize = 10.f;
+	float CellSize = 7.5f;
 
 	/** Length along X, width along Y, and depth. Use multiples of the cell size. */
 	UPROPERTY(EditAnywhere, Category = "Soil")

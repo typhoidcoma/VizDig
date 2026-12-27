@@ -7,7 +7,8 @@
 #include "ShaderCompilerCore.h"
 #include "ShaderParameterStruct.h"
 
-static TAutoConsoleVariable<float> CVarWakeSpeed(TEXT("VizDig.Soil.WakeSpeed"), 0.1f, TEXT("Soil moving faster than this keeps itself and its neighbors awake. Meters per second."), ECVF_RenderThreadSafe);
+static TAutoConsoleVariable<float> CVarWakeSpeed(TEXT("VizDig.Soil.WakeSpeed"), 0.1f, TEXT("Loose soil moving faster than this keeps itself and its neighbors awake. Meters per second."), ECVF_RenderThreadSafe);
+static TAutoConsoleVariable<float> CVarShakeSpeed(TEXT("VizDig.Soil.ShakeSpeed"), 0.4f, TEXT("The same for ground nobody has dug, which only shakes until it breaks. Meters per second."), ECVF_RenderThreadSafe);
 
 BEGIN_SHADER_PARAMETER_STRUCT(FSoilMpmParameters, )
 	SHADER_PARAMETER(FIntVector, GridSize)
@@ -79,6 +80,7 @@ class FSoilMarkMovingCS : public FSoilMpmShader
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER_STRUCT_INCLUDE(FSoilMpmParameters, Common)
 		SHADER_PARAMETER(float, WakeSpeed)
+		SHADER_PARAMETER(float, ShakeSpeed)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FSoilParticle>, ParticlesIn)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, BlockMoving)
 	END_SHADER_PARAMETER_STRUCT()
@@ -624,6 +626,7 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 		auto* Parameters = GraphBuilder.AllocParameters<FSoilMarkMovingCS::FParameters>();
 		Parameters->Common = Common;
 		Parameters->WakeSpeed = CVarWakeSpeed.GetValueOnRenderThread();
+		Parameters->ShakeSpeed = CVarShakeSpeed.GetValueOnRenderThread();
 		Parameters->ParticlesIn = GraphBuilder.CreateSRV(ParticleBuffer);
 		Parameters->BlockMoving = GraphBuilder.CreateUAV(MovingBuffer);
 		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("MarkMoving"), TShaderMapRef<FSoilMarkMovingCS>(ShaderMap), Parameters, ParticleGroups);

@@ -2,6 +2,19 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27: The dirt is finer, 7.5 cm cells instead of 10
+
+The faster solver left room for it. The big pit went from 933,120 to 2,211,840 particles, and the trench from 394,240 to 955,800.
+
+- **All 17 soil tests pass at 7.5 cm with the same limits.** They are now laid out in whole cells of whatever size the game uses, so they always test the dirt we ship.
+- **One test changed when it measures.** Dirt sliding off steel was timed while the layer was still letting go. It is now timed from 0.4 to 0.7 s. By then 5, 7.5 and 10 cm cells all slide at nearly the same rate.
+- **Undug ground stays asleep unless it moves faster than 0.4 m/s.** Loose dirt still wakes at 0.1. A push used to wake a third of the pit just by shaking it. Ground that gives way breaks, and then it counts as loose. The tests' loads and forces changed by less than 1%.
+- **The number of particles drawn follows the size of the pit.** The old limit of 240,000 was too low for the big pit.
+- **The trench is 5.63 x 4.43 x 2.03 m**, the nearest whole cells.
+- **It costs speed in the worst case.** A deep dig in the big pit runs at 42 to 61 fps in the editor on an RTX 3090.
+
+The scripted jobs haven't been scored again yet, so the published scores are from 10 cm.
+
 ## 2026-12-27: The dirt solver sorts first, and runs 2 to 3 times faster
 
 Adding particles to the grid took about 63% of the GPU's frame in a deep dig. Each particle did 108 separate additions to shared memory, and neighbors waited for each other.
@@ -11,7 +24,6 @@ Adding particles to the grid took about 63% of the GPU's frame in a deep dig. Ea
 - **The results match.** With rounding locked in both versions, 26 of 26 test runs were identical, bit for bit. Locking the rounding changed the last digits from the version before. The tests now log a fingerprint of every run, so the next speed-up can be checked the same way.
 - **Tried and dropped:** storing the grid block by block. It gained almost nothing.
 - **Pit sizes snap to whole cells**, so other cell sizes can be tried.
-- **The game stays at 10 cm for now.** At 7.5 cm level 1 runs at 64 to 75 fps, but a deep dig in the big pit drops to 26. The dirt tests also need to move to 7.5 cm first.
 
 Numbers are in [soil-test.md](soil-test.md#sorted-particles-2026-12-27).
 
