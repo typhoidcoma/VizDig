@@ -1,68 +1,79 @@
+![VizDig key art: an orange and white excavator lifting a full bucket at sunset](docs/images/banner.jpg)
+
 # VizDig
 
-A real-time excavator and dirt simulation in Unreal Engine 5.9. You dig a pit to grade, load a truck, and get scored on how close you came.
+An excavator and dirt simulator in Unreal Engine 5.9. Dig a pit to grade, load the truck, and see how close you got.
 
-![An excavator with a loaded bucket over an articulated truck, with the grade readouts around it](docs/images/loading.jpg)
+![In the game: loading the truck, with the grade map and cycle times on screen](docs/images/digging.jpg)
 
-The dirt is about 930,000 particles, simulated live on the graphics card by a solver written for this project. The machine is a 36-tonne excavator, driven by its cylinders and pumps. The dirt pushes back: dig too deep and the arm stalls, or the tracks lift.
+- The dirt is about 930,000 particles, simulated live on the GPU.
+- The excavator is a 36-tonne machine driven by its cylinders and pumps. Dig too hard and the arm stalls or the tracks lift.
+- The tracks sink into loose dirt and pack it down.
+- Grade is scanned as you dig. The standard job allows 3 cm, about a tenth of a foot.
+- There are five levels of random pits. Hit the truck and you fail.
+- A simulated lidar on the cab maps the ground, noise and blind spots included.
 
-It is **real-time and physically based**. It has not been validated against a real machine or real soil.
+It's real-time and physically based, but it hasn't been validated against a real machine or real soil.
 
-## What it does
+## How well does it dig?
 
-- **Dig to grade.** Cut and fill is scanned live against a target surface, flat or sloped. The tolerance is 3 cm (a tenth of a foot) on the standard job, and there are five levels of random pits.
-- **Load the truck.** It is spotted on the operator's left, sinks on its springs as it fills, hauls off and comes back. Touching it, or anything else that isn't dirt, fails the job.
-- **Cab lidar.** A simulated 128-channel scanner maps the ground, with noise and blind spots. Its map is compared with the true ground, which no real machine has.
-- **Reports.** Every job saves a file with accuracy, production, each load cycle and the final ground.
-- **A scripted run to beat.** A script digs the standard job through the same levers a person uses. It is not autonomy.
+A script runs the standard job through the same levers you use. The pit is 5.6 x 4 m and 30 cm deep. This is one run:
 
-## One scripted run
-
-The standard job is 5.6 x 4 m, cut 30 cm deep.
-
-| | Result |
+| | |
 |---|---|
-| Moved | 10.9 bank cubic yards, 13.4 loose (12.9 t) |
-| Time | 8 min 37 s, 9 bucket loads |
-| Fill factor | 64% on average, with a 2.4 cubic yard bucket |
-| Passes per truck | About 9 at that fill, or 6 full buckets, to fill the bed level |
-| Within a tenth of a foot | 66% of the area. **The goal is 80%, so the script misses it** |
-| RMS grade error | 3.7 cm (0.12 ft) |
-| The same, judged by the cab lidar | 48% in tolerance. Its map is off by 4.2 cm RMS |
+| Score | 72.9 out of 100 |
+| Area within 3 cm | 58%. The goal is 80%, so it misses |
+| RMS grade error | 4.3 cm |
+| Dirt moved | 11.4 t in 9 buckets |
+| Time | 8 min 8 s |
 
-## What has been checked
+## How close is the machine?
 
-| | Ours | Published |
+| | VizDig | Published |
 |---|---|---|
-| Bucket breakout force (tuned to match) | 209 kN (47,000 lbf) | 210 kN, Cat 336 |
-| Stick digging force | 165 kN (37,000 lbf) | 144 to 185 kN, Cat 336 |
+| Bucket breakout force (tuned to match) | 209 kN | 210 kN, Cat 336 |
+| Stick digging force | 165 kN | 144 to 185 kN, Cat 336 |
 | Boom, ground to full height | 3.5 s | 3.3 to 4.1 s, Komatsu PC350-7 |
-| Rated lift over the front, 7.5 m out | 11,070 kg | 10,750 to 10,950 kg, Cat 336 |
-| Swell | 23% | From Caterpillar's bank and loose weights for loam |
+| Rated lift over the front, 7.5 m out | 10,750 kg | 10,750 to 10,950 kg, Cat 336 |
 
-[Every number, its source and what is still an estimate](docs/machine.md). 29 automated tests cover the soil, machine, scoring, lidar and site.
+[All the numbers, where they came from, and which are estimates](docs/machine.md)
 
-## Known limits
+## What it can't do yet
 
-- Soil cells are 10 cm, so the teeth rake the ground but don't leave separate grooves.
-- The soil is softer than real ground when squeezed, so that it can run live. Loose dirt doesn't pack down again.
-- Digging forces in the soil are checked against a textbook formula, not a measured dig.
-- The tracks don't sink in, and the machine can't tip all the way over.
-- The lidar has random noise, but no mounting error, dust or vibration.
-- The truck drives a fixed path. The swing to it is about 66 degrees, wider than the 45 that loading guides suggest.
+- Soil cells are 10 cm, so the teeth don't leave separate grooves.
+- The soil squashes more than real ground does. That's what lets it run live.
+- Only dirt in the pit gives way under the tracks.
+- The machine can lean, but it can't tip over.
+- The truck drives a fixed path.
 
 ## Run it
 
-You need Windows, Unreal Engine 5.9, Visual Studio 2022 and [Git LFS](https://git-lfs.com). It was built and measured on one PC with an RTX 3090, at about 65 to 100 frames per second at 1920 x 1080 while digging.
+You need Windows, Unreal Engine 5.9, Visual Studio 2022 and [Git LFS](https://git-lfs.com). I've only run it on an RTX 3090.
 
 1. Clone the repo with Git LFS installed.
 2. Open `VizDig.uproject` and let it build.
 3. Open `Content/VizDig/Machine/L_MachinePreview` and press Play.
 
-An Xbox controller works best. The sticks follow the ISO lever pattern used in most cabs, and the triggers drive the tracks. Esc or Menu pauses and shows every control. [All controls](docs/controls.md).
+Use an Xbox controller if you have one. Esc or Menu pauses and shows the [controls](docs/controls.md).
 
-## More
+## Credits
 
-- [Decisions](docs/decisions.md): what was chosen, why, and what went wrong
-- [Soil tests](docs/soil-test.md): measurements and bugs found
-- [Credits and licenses](docs/provenance.md): the excavator model is by sarvesh903 and the truck by TG13730, both CC Attribution, repainted. Most textures and props are from Poly Haven (CC0)
+**Models**
+- [Excavator (CAT)](https://sketchfab.com/3d-models/excavator-cat-5f195244108c46e495a1e78040f02f7e) by sarvesh903, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), repainted
+- [Pete- Driving Articulated Dump Truck](https://sketchfab.com/3d-models/79edce3312424b5995d6a674f9bbd7b6) by TG13730, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), repainted, rescaled, driver and badges removed
+
+**Textures, plants, props and sky:** [Poly Haven](https://polyhaven.com), CC0. [Every item and artist](docs/provenance.md#models-textures-and-fonts)
+
+**Font:** [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), SIL OFL 1.1
+
+**Soil and track methods**
+- [Hu et al. 2018](https://doi.org/10.1145/3197517.3201293), the MLS-MPM particle method
+- [Klár et al. 2016](https://doi.org/10.1145/2897824.2925906), sand friction for particles
+- [Krenn and Hirzinger 2009](https://elib.dlr.de/60535/), the Soil Contact Model, as also used in [Project Chrono](https://api.projectchrono.org/vehicle_terrain.html)
+- M. G. Bekker, *Introduction to Terrain-Vehicle Systems*, 1969, how far tracks sink
+
+**Code:** the soil solver was written for this project from those papers. The one borrowed function is the [lowbias32](https://github.com/skeeto/hash-prospector) hash by Chris Wellons, public domain.
+
+**Machine data:** Caterpillar, Komatsu and Hitachi documents, [listed here](docs/machine.md#sources). VizDig isn't affiliated with any of them.
+
+More: [design decisions](docs/decisions.md), [soil tests](docs/soil-test.md), [full credits](docs/provenance.md)
