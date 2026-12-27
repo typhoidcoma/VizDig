@@ -95,5 +95,8 @@ private:
 	bool bSentOff = false;
 	bool bDone = false;
 	FVector LastTarget = FVector::ZeroVector;
+	/** How high the machine stands and how much it rises toward the bucket, as its tilt sensors would tell. Centimeters, and per centimeter. */
+	double StandsUp = 0.0;
+	double Rises = 0.0;
 	double LastSwing = 0.0;
 };

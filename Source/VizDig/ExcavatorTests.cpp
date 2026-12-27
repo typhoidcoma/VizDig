@@ -576,4 +576,51 @@ bool FVizDigTracksTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigDamageTest, "VizDig.Machine.AbuseBreaksIt", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FVizDigDamageTest::RunTest(const FString&)
+{
+	constexpr double Dt = 1.0 / 60.0;
+	// Work inside the limits costs nothing.
+	FMachineDamage Fair;
+	for (int32 Joint = 0; Joint < 4; ++Joint) { Fair.Overload(Joint, 1.05, 600.0); }
+	Fair.Slam(false, 0.9);
+	Fair.Slam(true, 0.9);
+	Fair.Drop(0.3);
+	Fair.SwingInGround(0.1, 600.0);
+	Fair.DigWithTracks(0.05, 600.0);
+	TestEqual(TEXT("Careful work does no harm"), Fair.GetWear(Fair.GetWorst()), 0.0);
+	for (int32 Joint = 0; Joint < 3; ++Joint)
+	{
+		FMachineDamage Burst;
+		for (double T = 0.0; T < 0.2; T += Dt) { Burst.Overload(Joint, 1.6, Dt); }
+		TestFalse(TEXT("A short overload is a warning"), Burst.IsBroken());
+		TestTrue(TEXT("The operator is told"), Burst.IsHurting());
+		for (double T = 0.0; T < 1.0; T += Dt) { Burst.Overload(Joint, 1.6, Dt); }
+		TestTrue(TEXT("A cylinder bursts far past its relief valve"), Burst.IsBroken() && Burst.GetWorst() == EMachinePart(Joint));
+		// The part that broke first stays the reason.
+		Burst.Slam(true, 20.0);
+		TestEqual(TEXT("Nothing wears once it is broken"), Burst.GetWear(EMachinePart::SwingDrive), 0.0);
+	}
+	// The model faces its own Y, with the cab ahead of the bed.
+	const ADumpTruck* Truck = GetDefault<ADumpTruck>();
+	TestTrue(TEXT("The cab is out of bounds for a load, however high"), Truck->IsOverCab(FVector(0.0, 300.0, 600.0)) && Truck->IsOverCab(FVector(-100.0, 200.0, 350.0)));
+	TestFalse(TEXT("The bed is not"), Truck->IsOverCab(FVector(0.0, -120.0, 450.0)) || Truck->IsOverCab(FVector(0.0, 160.0, 450.0)) || Truck->IsOverCab(FVector(200.0, 300.0, 450.0)));
+	const auto TimesToBreak = [](TFunctionRef<void(FMachineDamage&)> Abuse)
+	{
+		FMachineDamage Now;
+		int32 Times = 0;
+		while (!Now.IsBroken() && Times < 100000) { Abuse(Now); ++Times; }
+		return Times;
+	};
+	const int32 Slams = TimesToBreak([](FMachineDamage& D) { D.Slam(false, 2.4); });
+	const int32 Stops = TimesToBreak([](FMachineDamage& D) { D.EndOfStroke(1, 1.0, 1.0); });
+	const double Swings = Dt * TimesToBreak([](FMachineDamage& D) { D.SwingInGround(1.0, Dt); });
+	AddInfo(FString::Printf(TEXT("MACHINE stop damage slams=%d end_stops=%d swing_s=%.1f"), Slams, Stops, Swings));
+	TestTrue(TEXT("It takes several slams"), Slams >= 4 && Slams <= 20);
+	TestTrue(TEXT("It takes many end stops"), Stops >= 25);
+	TestTrue(TEXT("It takes seconds of swinging in the dirt"), Swings > 5.0 && Swings < 20.0);
+	TestTrue(TEXT("A full-speed swing into a bank breaks it"), TimesToBreak([](FMachineDamage& D) { D.Slam(true, 6.5); }) == 1);
+	return true;
+}
+
 #endif

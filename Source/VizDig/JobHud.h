@@ -79,6 +79,8 @@ private:
 	float MapPanelHeight() const;
 	void PaintMapKey(FHudPainter& P, const FVector2f& At, float Width) const;
 	void PaintDepthGauge(FHudPainter& P) const;
+	/** Wear on the machine, and the time left. */
+	void PaintMachine(FHudPainter& P) const;
 	void PaintCompare(FHudPainter& P, const FVector2f& At, float Width) const;
 	void PaintCycle(FHudPainter& P) const;
 	void PaintStatus(FHudPainter& P) const;

@@ -2,6 +2,43 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-26: Sound follows the machine
+
+- **Every sound is driven by the simulation**, not by the buttons: oil flow, load on the joints, track speed, bucket speed in the dirt, and kilograms falling or landing. A cylinder forced past its relief valve screams before it bursts.
+- **The engine holds its speed** as a governed diesel does, so load is heard as a deeper note. It drops to idle five seconds after the levers are let go. This is only heard. The pumps don't lose power at idle.
+- **CC0 recordings only**, so the files can sit in the repository. gfxsounds.com was the first idea, but its license forbids passing the files on.
+- Unreal's own audio does the rest: distance, direction, and a low-pass filter for the closed cab. `VizDig.Sound.Volume` sets the loudness.
+- Sounds load when play begins. Loading them in the class constructor locks them, and importing a new version over a locked one crashes the editor.
+- Levels were set from recordings of the game's output, about -21 LUFS. They were not balanced by ear.
+
+## 2026-12-26: The site has ruts
+
+- **Ruts are cut into the ground mesh, not drawn with decals.** The sun is low, so a flat decal gives itself away. Old tread prints are then stamped in the bottoms, through the same texture as the live ones.
+- Up to 22 trails from haulers, loaders and diggers wander the pad, up to 20 cm deep, and steer around whatever stands there. The seed decides them, like everything else on the site.
+- **The excavator's tracks feel them.** The truck has a graded lane and doesn't.
+- The pit, the digging spot and the truck's lane have none. Within the soil solver's reach they are 4 cm at most, less than one clod, because the solver takes that ground to be flat.
+- Ground squares near the machines went from 28 to 16 cm, to hold the shape of a tire's rut.
+
+## 2026-12-26: A little glare
+
+- Bloom now uses Unreal's convolution method, which spreads light the way a lens does, and the sun adds a faint haze when the camera faces it. The usual digging view hardly changes.
+- The old lens flare setting is off. No dirty lens, fringing or streaks, because they look fake. There is a trace of film grain.
+
+## 2026-12-26: The edge of the pit is hidden
+
+- The pit's clods and the ground around it used different looks, and met in a straight line. Untouched dirt now wears the ground's own material as a decal (`M_Topsoil`), which goes away cell by cell once a cell's height changes by more than 1.2 cm.
+- The ground no longer turns to loose dirt in a ring around the pit.
+
+## 2026-12-26: Break the machine and you fail
+
+Only touching something used to end a job. Now rough handling wears out parts, and a broken part ends it. So do running out of time, leaning past 35° and swinging a load over the truck's cab. The list is in [machine.md](machine.md#breaking-it).
+
+- **The rules come from Caterpillar's operator's manual**, not from us. How much each mistake costs is our estimate, because the manual gives no amounts.
+- **Wear adds up**, because the manual describes damage that builds. A cylinder far past its relief pressure goes in about a second, with a warning first.
+- **Lifting the tracks is allowed.** The manual lists it as normal use. Dropping them is what does harm.
+- **The time limit is three times the target.** That is loose on purpose, for people who have never driven one. `TimeLimit` on the job sets it, and 0 turns it off.
+- The report waits 3.5 seconds after a failure, so you see what happened.
+
 ## 2026-12-26: The tracks stand on the real ground, and the arm can give way
 
 The machine used to stand on a flat floor and was kept away from anything dug. Now each roller stands on the scanned ground, sinks into loose dirt and presses it down.
@@ -12,6 +49,7 @@ The machine used to stand on a flat floor and was kept away from anything dug. N
 - Loose dirt packs down when squeezed, up to its volume in the ground.
 - Tracks still stop before the machine would lean past 14 degrees. Tipping over is not simulated.
 - The scripted standard job still finishes in 9 trips, in 488 s. It scored 72.9 with 58% in tolerance, against 77.5 and 66% before. That is one run each, so we do not know how much is this change and how much is chance.
+- Later the same day the script learned to allow for how the machine stands, about 3 mm high and 0.1 degrees nose-up. Two runs since then both scored 76.5 with 64% in tolerance.
 
 ## 2026-12-26: One layout for the controller, and a pause menu
 

@@ -25,7 +25,7 @@ struct FTrackPatch
 };
 
 /**
- * What the tracks stand on: the scanned pit, with level hard ground around it.
+ * What the tracks stand on: the scanned pit, and around it hard ground with the ruts other machines have left.
  *
  * Loose dirt gives way as Bekker's pressure-sinkage law says, which off-road vehicle engineering has used since the 1950s, and
  * stays pressed. Remembering that cell by cell is how the Soil Contact Model does it, in Project Chrono for one.
@@ -37,6 +37,8 @@ class VIZDIG_API FTrackGround
 public:
 	/** Frame places the scan in the world, whose units are centimeters. GroundZ is the height of the pad. Now is in seconds. */
 	void SetScan(const FSoilHeightfield& Scan, const FTransform& Frame, double GroundZ, double Now);
+	/** Ruts from earlier traffic. Without a site, the ground around the pit is level. */
+	void SetSite(const TSharedPtr<const class FSiteLayout>& InSite) { Site = InSite; }
 	uint32 GetVersion() const { return Version; }
 
 	/** World position in meters, before and after pressing. Heights are from the pad. */
@@ -63,6 +65,11 @@ private:
 	const FCell* Cell(int32 X, int32 Y) const;
 	FVector2D ToGrid(const FVector2D& World) const;
 
+	double RutAt(const FVector2D& World) const;
+
+	TSharedPtr<const FSiteLayout> Site;
+	/** Ruts under the scan, which sees level ground there. */
+	TArray<float> Ruts;
 	TArray<FCell> Cells;
 	FIntPoint Size = FIntPoint::ZeroValue;
 	double CellM = 0.1;

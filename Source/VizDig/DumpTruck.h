@@ -73,6 +73,8 @@ public:
 
 	/** The inside of the bed, in meters from its hinge. */
 	static FSoilBucketShape BedShape();
+	/** Straight above the cab and hood, at any height. */
+	bool IsOverCab(const FVector& World) const;
 	/** Highest the bed tips, in degrees. Past this the bed meets the back of the frame. */
 	static constexpr double MaxTip = 55.0;
 
@@ -93,6 +95,8 @@ private:
 	void CountPasses(double Dt);
 	/** Leaves tire marks and dust. */
 	void MarkGround();
+	/** Engine, reversing alarm, the bed's ram, and dirt landing in it or sliding out. */
+	void MakeSound(double Dt);
 	/** Where to stop to be beside the machine, as a distance reversed from the start. */
 	double FindSpot() const;
 	/** The machine has settled somewhere new, and its bucket is out of the way. */
@@ -122,6 +126,15 @@ private:
 	TArray<TPair<TWeakObjectPtr<USceneComponent>, FTransform>> Sprung;
 	/** Forward speed last frame, in cm/s. */
 	double LastSpeed = 0.0;
+	/** For the sound: load last frame, soil that just landed, soil sliding out in kg/s, and seconds since the last thud. */
+	double HeardKg = 0.0;
+	double LandedKg = 0.0;
+	double SlidingKgS = 0.0;
+	double SinceThud = 100.0;
+
+	UPROPERTY()
+	TObjectPtr<class UMachineSound> Sound;
+
 	bool bHeldUp = false;
 	int32 Passes = 0;
 	/** Load when the last pass was counted, and last frame, in kilograms. */

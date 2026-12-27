@@ -366,6 +366,11 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 		}
 		return Out;
 	}
+	{
+		const double Blend = 1.0 - FMath::Exp(-Dt / 0.25), Facing = FMath::DegreesToRadians(Swing);
+		StandsUp += Blend * (Machine.GetActorLocation().Z - Job.GetPit()->GetActorLocation().Z - StandsUp);
+		Rises += Blend * (Machine.GetActorTransform().TransformVectorNoScale(FVector(FMath::Cos(Facing), FMath::Sin(Facing), 0.0)).Z - Rises);
+	}
 	const FKey Start = Next > 0 ? Keys[Next - 1] : FKey{ 0.0, LastTarget, LastSwing, false, FVector::ZeroVector };
 	const FKey& Key = Keys[Next];
 	const auto At = [&](double Alpha, FVector& OutLengths, double& OutSwing)
@@ -375,7 +380,10 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 		OutLengths = FMath::Lerp(Start.Lengths, Key.Lengths, A);
 		if (Key.bStraight)
 		{
-			SolveLowest(FMath::Lerp(Start.Line, Key.Line, A), OutLengths);
+			// Lines are measured from level ground, and the machine may lean on it.
+			FVector Line = FMath::Lerp(Start.Line, Key.Line, A);
+			Line.Y -= StandsUp + Rises * Line.X;
+			SolveLowest(Line, OutLengths);
 		}
 	};
 	FVector Target, Ahead;

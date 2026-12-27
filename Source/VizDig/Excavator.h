@@ -3,6 +3,7 @@
 #include "GameFramework/Pawn.h"
 #include "HydraulicLinkage.h"
 #include "MachineBalance.h"
+#include "MachineDamage.h"
 #include "SoilSimulation.h"
 #include "Excavator.generated.h"
 
@@ -173,6 +174,8 @@ public:
 	static double LoadShare(int32 Joint, double Load);
 	/** A load on the arm is pushing oil out over a relief valve. */
 	bool IsGivingWay() const { return GiveTime > 0.0; }
+	/** Wear from rough handling. A part that wears out ends the job. */
+	const FMachineDamage& GetDamage() const { return Damage; }
 	/** Where the job is dug from. The machine may start somewhere else. */
 	const FTransform& GetWorkSpot() const { return HasActorBegunPlay() || IsActorBeginningPlay() ? Home : GetActorTransform(); }
 	/** Which random start this is, or 0 if the machine started at the dig. */
@@ -234,10 +237,22 @@ private:
 	/** Turns the tracks, and leaves their marks and dust. Ahead is in centimeters and Right in degrees. */
 	void RollTracks(double Ahead, double Right);
 	/** Dust from soil falling out of the bucket. */
-	void DustFromBucket();
+	void DustFromBucket(double Dt);
+	/** Engine, hydraulics, tracks and dirt, as loud as the machine is working. */
+	void MakeSound(double Dt, const FExcavatorLevers& Levers);
 	/** The bucket's frame as the soil sees it, in world space. */
 	FTransform BucketFrame() const;
 	void UpdateLoads(double Dt);
+	/** The bucket or stick is in hard ground or the wall of the pit, further than it can lean. */
+	bool IsInHardGround() const;
+	/** Adds up what this frame did to the machine. Bucket speed is in m/s. */
+	void Strain(double Dt, const FExcavatorLevers& Levers, const FVector& BucketVelocity);
+	/** Fails the job if the machine broke, tipped, or broke a safety rule. */
+	void CheckFailure();
+	/** After something broke: oil sprays, and the arm sags on a burst cylinder. */
+	void ShowBreak(double Dt);
+	/** Where oil would leave a burst cylinder, and which way. World space. */
+	void FindLeak(int32 Joint, FVector& OutAt, FVector& OutAlong) const;
 	void WriteLog();
 	void ApplyPose();
 	void PoseCylinder(const FHydraulicLinkage& Linkage, double Angle, USceneComponent* Parent, USceneComponent* Joint, const FVector& ParentPivot, int32 FirstPart, int32 NumParts);
@@ -266,7 +281,29 @@ private:
 	double SinceDust[2] = {};
 	double LastPayloadKg = 0.0;
 	double SpilledKg = 0.0;
+	/** Soil leaving the raised bucket, in kg/s, smoothed. */
+	double FallingKgS = 0.0;
+	/** Only heard: 0 is low idle and 1 is working speed. The engine drops back a few seconds after the levers are let go. */
+	double Revs = 0.0;
+	double RestTime = 100.0;
+	double SinceScrape = 100.0;
 	FMachineBalance Body;
+	FMachineDamage Damage;
+	/** Bucket speed over the last frame, in m/s. */
+	double BucketSpeed = 0.0;
+	/** Speed at which the arm met something solid with the lever held, and how long ago that began. Arm, swing. */
+	double SlamSpeed[2] = {};
+	double SlamHeld[2] = {};
+	double SinceSlam[2] = {};
+	/** Fastest each cylinder went just now, as a share of its top speed, and whether it still sits at its end. */
+	double StrokeSpeed[3] = {};
+	bool bAtEnd[3] = {};
+	/** Corners of the tracks: height last frame, in centimeters, and the fastest way down just now, in m/s. */
+	double CornerZ[4] = {};
+	double DropSpeed = 0.0;
+	double LiftedM = 0.0;
+	/** Seconds since something broke, or less than zero. */
+	double BrokenTime = -1.0;
 	FSoilHeightfield Scan;
 	FTrackGround TrackSoil;
 	/** Half the height of the model's tracks, in centimeters. Measured from the mesh. */
@@ -309,6 +346,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<class UCabLidar> Lidar;
+
+	UPROPERTY()
+	TObjectPtr<class UMachineSound> Sound;
 
 	EExcavatorView View = EExcavatorView::Machine;
 	FRotator Orbit = FRotator::ZeroRotator;

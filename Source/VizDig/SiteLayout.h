@@ -70,6 +70,18 @@ struct FSitePlaced
 	double Radius = 0.0;
 };
 
+/** Where something heavy drove before the job began, and what it left behind. Centimeters. */
+struct FSiteTrail
+{
+	/** The middle of the vehicle, a point every StepCm. */
+	TArray<FVector2D> Path;
+	static constexpr double StepCm = 30.0;
+	double HalfGauge = 0.0;
+	double Width = 0.0;
+	double Depth = 0.0;
+	bool bTracked = false;
+};
+
 /** What the dirt looks like. Colors are linear. */
 struct FSiteSoil
 {
@@ -93,6 +105,10 @@ public:
 
 	/** Everything the soil can reach. Its ground must be flat, because the solver's is. */
 	static const FBox2D WorkArea;
+	/** The pit, where the excavator stands to dig it, and the truck's lane. Graded dead level, without a rut. */
+	static bool IsGraded(const FVector2D& P);
+	/** Ruts here are shallower than one clod, because the solver takes its ground to be flat. */
+	static constexpr double ShallowRut = 4.0;
 	/** Ground that keeps track and tire marks: the biggest pad there can be. M_SiteGround and M_SoilClod read the marks with the same corners. */
 	static const FBox2D MarksArea;
 	/** Reach of the arm and tail, with room to spare. */
@@ -126,6 +142,9 @@ public:
 	double ObstacleHeight(const FVector2D& P) const;
 	/** Height of loose dirt heaped here. Zero on open ground and where a prop stands. */
 	double SpoilHeight(const FVector2D& P) const;
+	/** Ruts left by earlier traffic: below zero in a wheel's path, and above it where the dirt was squeezed out beside one. */
+	double RutHeight(const FVector2D& P) const;
+	const TArray<FSiteTrail>& GetTrails() const { return Trails; }
 	bool IsOnPad(const FVector2D& P) const { return PadDistance(P) <= 0.0; }
 	/** Nowhere to drive: something is in the way, or it is off the graded pad. */
 	bool IsBlocked(const FVector2D& P) const { return PadDistance(P) > 0.0 || ObstacleHeight(P) > 10.0; }
@@ -186,6 +205,8 @@ private:
 	/** What is being built, what it is built from, and what the crew has parked and stacked around it. */
 	void MakeYard();
 	void MakeFence();
+	/** Last, so that everything else is already in the way. */
+	void MakeRuts();
 
 	FVector2D NoiseOffset;
 	double HillHeight = 0.0;
@@ -198,4 +219,8 @@ private:
 	TArray<uint16> Spoil;
 	double Read(const TArray<uint16>& Map, const FVector2D& P) const;
 	FIntPoint ObstacleSize = FIntPoint::ZeroValue;
+	TArray<FSiteTrail> Trails;
+	/** Heights over MarksArea, in centimeters. */
+	TArray<float> Ruts;
+	FIntPoint RutSize = FIntPoint::ZeroValue;
 };

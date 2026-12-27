@@ -55,6 +55,8 @@ public:
 
 	/** Such as "Site 4821, Red clay". */
 	FString Describe() const;
+	/** Tread marks in the ruts that were there before the job. */
+	void PressOldPrints();
 
 	TSharedPtr<const FSiteLayout> GetLayout() const { return Layout; }
 	/** Everything the site is dressed with has been placed. */

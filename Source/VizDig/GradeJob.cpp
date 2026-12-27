@@ -111,7 +111,9 @@ void AGradeJob::Restart()
 	}
 	bScripted = bAssisted = false;
 	SetupSeconds = 0.0;
-	TouchedThing.Reset();
+	FailedBy.Reset();
+	FailedWhy.Reset();
+	SinceDone = 0.0;
 	ReportPath.Reset();
 	ChoosePit();
 	// The run that just ended may be the new best.
@@ -134,15 +136,26 @@ void AGradeJob::Finish()
 	}
 }
 
-void AGradeJob::Fail(const FString& Touched)
+TOptional<double> AGradeJob::GetTimeLeft() const
+{
+	// The short demo never finishes.
+	if (TimeLimit <= 0.0 || AExcavator::IsShortDemo())
+	{
+		return {};
+	}
+	return FMath::Max(0.0, TimeLimit * ParTime - Timer.GetElapsed());
+}
+
+void AGradeJob::Fail(const FString& What, const FString& Why)
 {
 	if (Stage != EJobStage::Done)
 	{
 		MovedAtEnd = GetMovedKg();
-		TouchedThing = Touched;
+		FailedBy = What;
+		FailedWhy = Why;
 		Stage = EJobStage::Done;
 		Timer.Finish();
-		UE_LOG(LogTemp, Display, TEXT("JOB failed: touched the %s"), *Touched);
+		UE_LOG(LogTemp, Display, TEXT("JOB failed: %s. %s"), *What, *Why);
 		WriteReport();
 	}
 }
@@ -282,6 +295,7 @@ void AGradeJob::Tick(float DeltaSeconds)
 		}
 		if (AExcavator::IsAsked(*Player, EOperatorCommand::Overlay)) { SetOverlayShown(!bShowOverlay); }
 	}
+	SinceDone += Stage == EJobStage::Done ? DeltaSeconds : 0.0;
 	if (Stage != EJobStage::Done && !ULoadingScreen::IsUp(GetWorld()))
 	{
 		FCycleSample Now;
@@ -302,6 +316,10 @@ void AGradeJob::Tick(float DeltaSeconds)
 		Stage = Timer.HasStarted() ? EJobStage::Working : EJobStage::Ready;
 		bScripted |= AExcavator::IsScripted();
 		bAssisted |= Stage == EJobStage::Working && Machine->IsAssisting();
+		if (const TOptional<double> Left = GetTimeLeft(); Left.IsSet() && *Left <= 0.0)
+		{
+			Fail(TEXT("You ran out of time"), FString::Printf(TEXT("The limit was %.0f minutes"), TimeLimit * ParTime / 60.0));
+		}
 	}
 	if (Pit->Soil->GetSurface(Ground))
 	{
@@ -412,8 +430,15 @@ void AGradeJob::WriteReport()
 	Json->WriteValue(TEXT("failed"), HasFailed());
 	if (HasFailed())
 	{
-		Json->WriteValue(TEXT("touched"), TouchedThing);
+		Json->WriteValue(TEXT("failure"), FailedBy);
+		Json->WriteValue(TEXT("cause"), FailedWhy);
 	}
+	Json->WriteObjectStart(TEXT("wear_percent"));
+	for (int32 I = 0; I < int32(EMachinePart::Count); ++I)
+	{
+		Json->WriteValue(FString(FMachineDamage::GetName(EMachinePart(I))).ToLower().Replace(TEXT(" "), TEXT("_")), Round(100.0 * Machine->GetDamage().GetWear(EMachinePart(I)), 0.1));
+	}
+	Json->WriteObjectEnd();
 	Json->WriteObjectStart(TEXT("start"));
 	Json->WriteValue(TEXT("number"), Machine->GetStartNumber());
 	Json->WriteValue(TEXT("level"), Machine->GetStartLevel());

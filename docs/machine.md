@@ -89,7 +89,7 @@ One number was set to fit these: how far behind the swing center the house balan
 
 ## Standing on real ground
 
-The tracks stand on the ground as it is now, scanned about eight times a second, not on a flat floor.
+The tracks stand on the ground as it is now, scanned about eight times a second, not on a flat floor. Around the pit they stand on hard ground with the ruts earlier traffic left.
 
 - **Each track has seven rollers.** Each one feels the ground under it, so the machine leans on a slope, tips into a hole and climbs a pile. The tracks bridge a narrow trench, as real ones do.
 - **Loose dirt gives way.** The depth follows Bekker's pressure-sinkage law, the standard one in off-road vehicle engineering. On 30 cm of loose dirt the machine sinks 2.7 cm. The dirt remembers how far it was pressed, so a second pass sinks less.
@@ -100,6 +100,31 @@ The tracks stand on the ground as it is now, scanned about eight times a second,
 The 3D model's tracks are wider apart and longer than Caterpillar's. The ground is read under the tracks you see, and the forces act where the real ones would be, so the balance stays right.
 
 `VizDig.Machine.TracksStayOffHoles` and `VizDig.Soil.TracksPackLooseDirt` check all this. `VizDig.Machine.Demo 6` drives over a hole and a pile, and `7` drives the bucket into the pit's wall.
+
+## Breaking it
+
+A real 336 can be wrecked by bad driving, so ours can too. What does harm comes from "Restricted Operation" in [Caterpillar's 336E operator's manual](https://www.gawest.com/assets/uploads/CAT-336E.pdf) (SEBU8559), pages 193 to 195.
+
+| What you do | What wears | The manual says |
+|---|---|---|
+| Force a cylinder past its relief valve | That cylinder. At 1.5 times the valve's pressure it bursts in about a second | |
+| Slam the bucket into solid ground | Frame | Don't use its dropping force as a hammer |
+| Swing the arm into a bank | Swing drive | Repeated stops against a bank damage the structure |
+| Swing with the teeth in the ground | Swing drive | Don't |
+| Dig by driving | Frame | Don't use the travel force to dig |
+| Run a cylinder hard into its end | That cylinder, more with a full bucket | Leave a small margin of play |
+| Lift the tracks and let them drop | Frame | Lower the machine smoothly |
+
+A part that reaches 100% ends the job. So does any of these:
+
+- Swinging a load over the truck's cab. The manual says never to.
+- Leaning past 35°, the steepest the manual allows it to travel
+- Touching the truck or anything on the site
+- Running out of time, at three times the target time for the pit
+
+When a cylinder bursts, oil sprays from its seal and the arm sags on its own weight. Real oil at that pressure leaves as a fine jet that can cut skin. Ours is slower, so that you can see it.
+
+The manual gives no amounts. How much wear each mistake costs is our estimate, and it is far faster than real wear, which takes months. `VizDig.Machine.AbuseBreaksIt` checks it.
 
 ## The dirt
 
@@ -125,11 +150,12 @@ The 3D model's tracks are wider apart and longer than Caterpillar's. The ground 
 - The pressure where a cylinder gives way (38 MPa), and how fast it slips. It can't be less than heavy lift, which is 38 MPa on Caterpillar's sheet. A search extract gives 38 MPa for the bucket's valve on the smaller 320 GC. We found no figure for the 336
 - When loose dirt starts to pack (10 kPa) and how much
 - The steepest ground and tallest bank the tracks take
+- The pressure where a cylinder bursts, and all the wear figures
 - How fast levers take effect (0.4 s to full cylinder speed, 0.25 s to stop)
 
 ## What it still can't do
 
-- The machine can't tip over. Past 15° the arm stops pushing it further.
+- The machine can't roll over. Leaning past 35° ends the job instead.
 - Only dirt inside the pit gives way under the tracks. Dirt spilled around it is simulated, but the tracks don't feel it.
 - Packed dirt springs back more than it should, because our soil is so soft. In the test, a track that sinks 4 cm leaves a rut of 1.3 cm.
 - The marks on hard ground are painted on, not pressed in.
@@ -138,6 +164,7 @@ The 3D model's tracks are wider apart and longer than Caterpillar's. The ground 
 ## Sources
 
 - [Caterpillar 336 specifications](https://www.hawthornecat.com/wp-content/uploads/2021/03/336-Specs.pdf)
+- [Caterpillar 336E operation and maintenance manual, SEBU8559](https://www.gawest.com/assets/uploads/CAT-336E.pdf)
 - [Caterpillar earthwork reference tables](https://www.cat.com/en_US/articles/ci-articles/earthwork-volumes-reference-tables.html)
 - [Komatsu PC300/350-7 testing and adjusting](https://www.scribd.com/document/545957290/PC300-Testing-Adjustments) and [PC350-8](https://www.scribd.com/document/575357900/PM-Clinic-350-8), via search extracts
 - [Guidelines for soil values in earthmoving](https://www.scribd.com/doc/283911219/Guidelines-for-Spreadsheets), via a search extract

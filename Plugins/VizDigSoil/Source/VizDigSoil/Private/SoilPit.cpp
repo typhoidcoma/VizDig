@@ -1,12 +1,15 @@
 #include "SoilPit.h"
 
+#include "Components/DecalComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "DynamicRHI.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "GlobalShader.h"
 #include "HAL/IConsoleManager.h"
 #include "LocalVertexFactory.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "PrimitiveSceneProxy.h"
 #include "PrimitiveUniformShaderParametersBuilder.h"
@@ -18,6 +21,7 @@
 #include "ShaderParameterStruct.h"
 #include "SoilMpmSolver.h"
 #include "SoilStart.h"
+#include "TextureResource.h"
 #include "UObject/ConstructorHelpers.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogVizDigSoil, Log, All);
@@ -676,6 +680,10 @@ ASoilPit::ASoilPit()
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	Soil = CreateDefaultSubobject<USoilComponent>(TEXT("Soil"));
 	Soil->SetupAttachment(RootComponent);
+	Topsoil = CreateDefaultSubobject<UDecalComponent>(TEXT("Topsoil"));
+	Topsoil->SetupAttachment(RootComponent);
+	// Under the grade colors.
+	Topsoil->SortOrder = -10;
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube"));
 	for (const TCHAR* Name : { TEXT("GroundFront"), TEXT("GroundBack"), TEXT("GroundLeft"), TEXT("GroundRight"), TEXT("PitFloor") })
@@ -691,6 +699,12 @@ void ASoilPit::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
 	const FVector Half(Soil->PitSize.X / 2, Soil->PitSize.Y / 2, 0);
+	// Looks straight down. A little past the rim, over clods that stick out.
+	constexpr double Past = 12.0, Reach = 14.0;
+	Topsoil->DecalSize = FVector(Reach, Half.Y + Past, Half.X + Past);
+	Topsoil->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator(-90.0, 0.0, 0.0));
+	Topsoil->SetDecalMaterial(TopsoilMaterial);
+	Topsoil->SetVisibility(TopsoilMaterial != nullptr);
 	constexpr double FloorThickness = 20.0;
 	const double Bottom = -Soil->PitSize.Z - FloorThickness;
 	const double Far = GroundReach;
@@ -708,6 +722,64 @@ void ASoilPit::OnConstruction(const FTransform& Transform)
 		{
 			Ground[I]->SetMaterial(0, GroundMaterial);
 		}
+	}
+}
+
+void ASoilPit::ResetSoil()
+{
+	Soil->ResetSoil();
+	StartHeights.Reset();
+	Surface = FSoilHeightfield();
+}
+
+void ASoilPit::UpdateTopsoil()
+{
+	if (!TopsoilMaterial || !Soil->GetSurface(Surface))
+	{
+		return;
+	}
+	const FIntPoint Size = Surface.Size;
+	const int32 Num = Surface.HeightsM.Num();
+	bool bChanged = false;
+	if (StartHeights.Num() != Num)
+	{
+		StartHeights = Surface.HeightsM;
+		Untouched.Init(255, Num);
+		bChanged = true;
+	}
+	if (!UntouchedMap)
+	{
+		UntouchedMap = UTexture2D::CreateTransient(Size.X, Size.Y, PF_G8);
+		UntouchedMap->SRGB = false;
+		UntouchedMap->Filter = TF_Bilinear;
+		UntouchedMap->AddressX = UntouchedMap->AddressY = TA_Clamp;
+		UntouchedMap->UpdateResource();
+		TopsoilInstance = UMaterialInstanceDynamic::Create(TopsoilMaterial, this);
+		TopsoilInstance->SetTextureParameterValue(TEXT("Untouched"), UntouchedMap);
+		const FVector Corner = GetActorLocation() - FVector(Soil->PitSize.X / 2, Soil->PitSize.Y / 2, 0.0);
+		TopsoilInstance->SetVectorParameterValue(TEXT("PitArea"), FLinearColor(float(Corner.X), float(Corner.Y), float(Soil->PitSize.X), float(Soil->PitSize.Y)));
+		Topsoil->SetDecalMaterial(TopsoilInstance);
+	}
+	// Settling and the give under the tracks don't break the crust.
+	constexpr float Moved = 0.012f;
+	for (int32 I = 0; I < Num; ++I)
+	{
+		if (Untouched[I] && FMath::Abs(Surface.HeightsM[I] - StartHeights[I]) > Moved)
+		{
+			Untouched[I] = 0;
+			bChanged = true;
+		}
+	}
+	if (bChanged)
+	{
+		uint8* Texels = new uint8[Num];
+		FMemory::Memcpy(Texels, Untouched.GetData(), Num);
+		UntouchedMap->UpdateTextureRegions(0, 1, new FUpdateTextureRegion2D(0, 0, 0, 0, Size.X, Size.Y), Size.X, 1, Texels,
+			[](uint8* Data, const FUpdateTextureRegion2D* Regions)
+			{
+				delete[] Data;
+				delete Regions;
+			});
 	}
 }
 
@@ -753,6 +825,7 @@ bool ASoilPit::GetHardGround(const FVector& WorldPoint, double& OutWorldZ) const
 void ASoilPit::MoveBucket(double Seconds, const FTransform& Start, const FTransform& End)
 {
 	Soil->Advance(Seconds, Start, End);
+	UpdateTopsoil();
 
 	const double Now = FPlatformTime::Seconds();
 	ReportTime += LastReport > 0.0 ? Now - LastReport : 0.0;

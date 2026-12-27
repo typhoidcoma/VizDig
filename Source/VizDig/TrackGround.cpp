@@ -1,5 +1,7 @@
 #include "TrackGround.h"
 
+#include "SiteLayout.h"
+
 #include "MachineSpec.h"
 
 namespace
@@ -67,10 +69,19 @@ void FTrackGround::SetScan(const FSoilHeightfield& Scan, const FTransform& Frame
 	FrameYaw = Frame.Rotator().Yaw;
 	Origin = FVector2D(Frame.TransformPosition(FVector(Scan.OriginM * 100.0, 0.0))) / 100.0;
 	const double Up = (Frame.GetLocation().Z - GroundZ) / 100.0;
+	if (Ruts.Num() != Cells.Num())
+	{
+		Ruts.SetNumUninitialized(Cells.Num());
+		for (int32 I = 0; I < Ruts.Num(); ++I)
+		{
+			Ruts[I] = float(RutAt(Origin + (FVector2D(I % Size.X + 0.5, I / Size.X + 0.5) * CellM).GetRotated(FrameYaw)));
+		}
+	}
 	for (int32 I = 0; I < Cells.Num(); ++I)
 	{
 		FCell& C = Cells[I];
-		const float Height = float(Scan.HeightsM[I] + Up);
+		// Dirt lying in a rut fills it.
+		const float Seen = float(Scan.HeightsM[I] + Up), Height = FMath::Abs(Seen) < 0.02f ? Seen + Ruts[I] : Seen;
 		if (Now - C.Touched > ScanDelay)
 		{
 			C.Height = Height;
@@ -95,25 +106,35 @@ const FTrackGround::FCell* FTrackGround::Cell(int32 X, int32 Y) const
 	return X >= 0 && Y >= 0 && X < Size.X && Y < Size.Y ? &Cells[Y * Size.X + X] : nullptr;
 }
 
+double FTrackGround::RutAt(const FVector2D& World) const
+{
+	return Site ? Site->RutHeight(World * 100.0) / 100.0 : 0.0;
+}
+
 FTrackSpot FTrackGround::At(const FVector2D& World) const
 {
 	FTrackSpot Out;
 	if (Cells.IsEmpty())
 	{
+		Out.Height = RutAt(World);
 		return Out;
 	}
-	// Between the middles of the four nearest cells. The pad around the pit is level.
+	// Between the middles of the four nearest cells.
 	const FVector2D P = ToGrid(World) - FVector2D(0.5);
 	const int32 X = FMath::FloorToInt32(P.X), Y = FMath::FloorToInt32(P.Y);
 	for (int32 I = 0; I < 4; ++I)
 	{
 		const int32 Dx = I & 1, Dy = I >> 1;
+		const double Share = (Dx ? P.X - X : 1.0 - P.X + X) * (Dy ? P.Y - Y : 1.0 - P.Y + Y);
 		if (const FCell* C = Cell(X + Dx, Y + Dy))
 		{
-			const double Share = (Dx ? P.X - X : 1.0 - P.X + X) * (Dy ? P.Y - Y : 1.0 - P.Y + Y);
 			Out.Height += Share * C->Height;
 			Out.Loose += Share * C->Loose;
 			Out.Sunk += Share * C->Sunk;
+		}
+		else
+		{
+			Out.Height += Share * RutAt(World);
 		}
 	}
 	return Out;

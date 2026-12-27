@@ -7,7 +7,10 @@
 #include "SoilPit.generated.h"
 
 class FSoilRenderState;
+class UDecalComponent;
+class UMaterialInstanceDynamic;
 class UStaticMeshComponent;
+class UTexture2D;
 struct FSoilMpmSettings;
 
 /** What the soil does to the bucket, measured by the solver a few frames ago. World directions. */
@@ -152,8 +155,18 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Soil")
 	TObjectPtr<UMaterialInterface> GroundMaterial;
 
+	/**
+	 * A decal that lays the surrounding ground over soil nobody has touched, so the pit has no edge until it is dug.
+	 * Takes the texture parameter Untouched, 1 where the soil is as it was, and the vector PitArea, its corner and size in world space.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Soil")
+	TObjectPtr<UMaterialInterface> TopsoilMaterial;
+
 	UPROPERTY(EditAnywhere, Category = "Soil", meta = (Units = "cm"))
 	double GroundReach = 4000.0;
+
+	/** Puts all the soil back as it was. */
+	void ResetSoil();
 
 	/** Moves soil forward while the bucket moves. Bucket frames are in world space. */
 	void MoveBucket(double Seconds, const FTransform& Start, const FTransform& End);
@@ -167,6 +180,19 @@ public:
 	virtual void OnConstruction(const FTransform& Transform) override;
 
 private:
+	/** Takes the decal off soil that has moved since the start. */
+	void UpdateTopsoil();
+
+	UPROPERTY(VisibleAnywhere, Category = "Soil")
+	TObjectPtr<UDecalComponent> Topsoil;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> TopsoilInstance;
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> UntouchedMap;
+	FSoilHeightfield Surface;
+	/** Heights when play began, and whether each cell still has them. */
+	TArray<float> StartHeights;
+	TArray<uint8> Untouched;
 	double ReportTime = 0.0;
 	double ReportGpuMs = 0.0;
 	double LastReport = 0.0;

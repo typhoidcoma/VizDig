@@ -78,8 +78,38 @@ void AJobSite::Rebuild()
 	Layout = MakeShared<const FSiteLayout>(Seed);
 	BuildGround();
 	ApplyLook();
+	if (Effects && HasActorBegunPlay())
+	{
+		Effects->ClearMarks();
+	}
 	GroundMs = (FPlatformTime::Seconds() - Start) * 1000.0;
 	Dress();
+}
+
+void AJobSite::PressOldPrints()
+{
+	if (!Layout || !Effects)
+	{
+		return;
+	}
+	for (const FSiteTrail& Trail : Layout->GetTrails())
+	{
+		const double Pitch = Trail.bTracked ? 22.06 : 19.0;
+		for (int32 I = 0; I + 1 < Trail.Path.Num(); ++I)
+		{
+			const FVector2D Ahead = (Trail.Path[I + 1] - Trail.Path[I]) / FSiteTrail::StepCm, Across(-Ahead.Y, Ahead.X);
+			for (const double Side : { -1.0, 1.0 })
+			{
+				const FVector2D At = 0.5 * (Trail.Path[I] + Trail.Path[I + 1]) + Side * Trail.HalfGauge * Across;
+				// Weather has taken the shallow ones.
+				const double Crisp = FMath::SmoothStep(0.6, 3.6, -Layout->RutHeight(At));
+				if (Crisp > 0.02)
+				{
+					Effects->Press(Trail.bTracked ? EImprint::Track : EImprint::Tire, At, FMath::RadiansToDegrees(FMath::Atan2(Ahead.Y, Ahead.X)), FSiteTrail::StepCm + 6.0, Trail.Width - 6.0, Pitch, -I * FSiteTrail::StepCm, Side < 0.0, 0.85 * Crisp);
+				}
+			}
+		}
+	}
 }
 
 FString AJobSite::Describe() const
@@ -144,7 +174,7 @@ void AJobSite::BuildGround()
 	const auto Lines = [](double HoleMin, double HoleMax)
 	{
 		TArray<double> At;
-		constexpr double Fine = 28.0, FineReach = 4200.0;
+		constexpr double Fine = 16.0, FineReach = 3300.0;
 		const int32 Inside = FMath::Max(1, FMath::RoundToInt((HoleMax - HoleMin) / Fine));
 		for (int32 I = 0; I <= Inside; ++I)
 		{

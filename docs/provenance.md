@@ -30,6 +30,30 @@ Log each third-party asset here before importing it. Confirm the license on the 
 | VizDig logo and splash | Supplied by the project owner; copies in `SourceAssets/brand` | Supplied by the project owner | Project artwork | 2026-12-26 | `Content/VizDig/UI`, loading screen, README banner |
 | Parked excavator and truck | Merged from the two machines at the top of this table | sarvesh903; TG13730 | CC Attribution 4.0 (credit required) | 2026-12-26 | `Content/VizDig/Site/Meshes` |
 
+## Sounds
+
+All from Freesound, all CC0, checked 2026-12-26. Each was trimmed, filtered, leveled and made to loop where it needs to. They were cut from the site's MP3 previews, not the original files. They live in `Content/VizDig/Audio`.
+
+| Recording | Author | Used in |
+|---|---|---|
+| [Excavator Engine ("Động Cơ Xe Cần Cẩu")](https://freesound.org/people/SieuAmThanh/sounds/770430/) | SieuAmThanh | `S_Engine` |
+| [Construction_Bulldozer_Diesel](https://freesound.org/people/Rincewind87/sounds/165199/) | Rincewind87 | `S_EngineLoad` |
+| [scissor lifts machines up down hydraulic movements2](https://freesound.org/people/kyles/sounds/637811/) | kyles | `S_Hydraulics` |
+| [tracked vehicle](https://freesound.org/people/cognito%20perceptu/sounds/121531/) | cognito perceptu | `S_Tracks` |
+| [creaking_mini_excavator](https://freesound.org/people/suonidigenova/sounds/55045/) | suonidigenova | `S_TrackSqueal` |
+| [Excavator 4](https://freesound.org/people/eZZin/sounds/606943/) | eZZin | `S_Dig`, mixed with the next one |
+| [Digging Gravel](https://freesound.org/people/djbc979/sounds/530085/) | djbc979 | `S_Dig` |
+| [AMBCnst_construction site with loud excavator scrapes](https://freesound.org/people/Funky_Audio/sounds/703149/) | Funky_Audio | `S_Scrape` |
+| [Hydraulic Dump Truck Dumping Dirt](https://freesound.org/people/MillennialGhost/sounds/872390/) | MillennialGhost | `S_Pour` |
+| [construction thuds chunks of street pavement drop in dump truck](https://freesound.org/people/kyles/sounds/453431/) | kyles | `S_BedThud` |
+| [Metal thud](https://freesound.org/people/DDT197/sounds/445775/) | DDT197 | `S_Clunk1` to `S_Clunk3` |
+| [Big stereo metal hit](https://freesound.org/people/LPA134/sounds/329515/) | LPA134 | `S_Slam`, and in `S_Burst` |
+| [Air from compressor 100psi](https://freesound.org/people/andrewfordham/sounds/848819/) | andrewfordham | `S_Burst` |
+| [S41-18 Large burst of steam](https://freesound.org/people/craigsmith/sounds/675574/) | craigsmith | `S_Burst` |
+| [Idling Truck stereo](https://freesound.org/people/itinerantmonk108/sounds/864821/) | itinerantmonk108 | `S_TruckEngine` |
+| [Truck Reverse Beeper](https://freesound.org/people/Disasteradio/sounds/197166/) | Disasteradio | `S_Beeper` |
+| [Wind through trees (loop)](https://freesound.org/people/NomadApe/sounds/444921/) | NomadApe | `S_Wind` |
+
 ## Methods
 
 The code for these was written for this project. None of it comes from the authors' releases.

@@ -21,6 +21,7 @@
 #include "MachineSpec.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "MachineSound.h"
 #include "SiteEffects.h"
 #include "SiteLayout.h"
 #include "SoilPit.h"
@@ -125,10 +126,10 @@ namespace
 		return Keys;
 	}
 	const FDemoKey PressDemo[] = {
-		{ 4.0, 320, 350, 260, 90 }, // over hard ground beside the pit
-		{ 9.0, 240, 350, 260, 90 }, // lean on it until the tracks lift
-		{ 11.0, 240, 350, 260, 70 }, // drag it round
-		{ 15.0, 320, 350, 260, 70 }, // set it down again
+		{ 4.0, 320, 275, 260, 12 }, // over hard ground past the pit, with the tail clear of the truck
+		{ 9.0, 240, 275, 260, 12 }, // lean on it until the tracks lift
+		{ 11.0, 240, 275, 260, 14 }, // drag it round
+		{ 15.0, 320, 275, 260, 14 }, // set it down again
 	};
 	const FDemoKey Demo[] = {
 		{ 2.0, 302, 366, 251, 0 }, // over the far end
@@ -168,8 +169,8 @@ namespace
 	constexpr double BucketX = -121.6, BucketHalfWidth = 82.0, StickHalfWidth = 30.0;
 	/** How far the bucket sinks into hard ground before the arm is simply stopped. */
 	constexpr double PressCm = 6.0;
-	/** Past this the arm can't push the machine up any further. */
-	constexpr double MaxTiltDegrees = 15.0;
+	/** The steepest a 336E may travel, from its manual. Leaning further ends the job, and the arm can't push the machine up any more. */
+	constexpr double MaxTiltDegrees = 35.0;
 
 	/** From the side plane, and a distance across it, to centimeters forward, right and up from under the swing center. */
 	FVector ToMachine(double Across, const FVector2D& P, double Swing)
@@ -683,9 +684,182 @@ void AExcavator::ResetBalance()
 	PlaceWeights(BoomLength, StickLength, BucketLength, Swing, Weights);
 	// Whatever it stood on before may have been put back since. The next scan tells.
 	TrackSoil = FTrackGround();
+	TrackSoil.SetSite(Site);
 	Scan = FSoilHeightfield();
 	Body.Reset(FVector2D(GetActorLocation()) / 100.0, FMath::DegreesToRadians(GetActorRotation().Yaw), Weights, &TrackSoil);
 	LastDriveSpeed = LiftTime = SlideTime = 0.0;
+	DropSpeed = LiftedM = BucketSpeed = 0.0;
+	for (double& Z : CornerZ) { Z = 0.0; }
+}
+
+bool AExcavator::IsInHardGround() const
+{
+	bool bIn = false;
+	VisitOutline(BoomLength, StickLength, BucketLength, [&](const FVector2D& P, double HalfWidth)
+	{
+		for (const double Edge : { -HalfWidth, HalfWidth })
+		{
+			FVector World = GetActorTransform().TransformPosition(ToMachine(BucketX + Edge, P, Swing));
+			double HardZ = Home.GetLocation().Z;
+			if ((!Pit.IsValid() || Pit->GetHardGround(World, HardZ)) && World.Z < HardZ)
+			{
+				bIn |= World.Z < HardZ - PressCm;
+				World.Z = HardZ;
+			}
+			bIn |= Pit.IsValid() && Pit->Overrun(World, false) > 0.0;
+		}
+	});
+	return bIn;
+}
+
+void AExcavator::Strain(double Dt, const FExcavatorLevers& Levers, const FVector& BucketVelocity)
+{
+	Damage.Update(Dt);
+	for (int32 Joint = 0; Joint < 4; ++Joint)
+	{
+		// Smoothed, as for the relief valves.
+		Damage.Overload(Joint, FMath::Min(HeldShare[Joint], LoadShare(Joint, Loads[Joint])), Dt);
+	}
+	const bool bDug = IsBucketInGround();
+	if (bDug && FMath::Abs(Levers.SwingRight) > 0.2)
+	{
+		Damage.SwingInGround(FMath::Abs(Loads[3]) / (MachineSpec::SwingTorqueKNm * 1000.0), Dt);
+	}
+	const double Drive = 0.5 * (Tracks[0].Speed + Tracks[1].Speed);
+	if (bDug && Drive != 0.0)
+	{
+		FVector Force, Torque;
+		GetBucketLoad(Force, Torque);
+		Damage.DigWithTracks(-FMath::Sign(Drive) * (Force | GetActorForwardVector()) / MachineSpec::DrawbarN, Dt);
+	}
+
+	// The arm lifted the tracks and let them fall.
+	double Fastest = 0.0;
+	for (int32 I = 0; I < 4; ++I)
+	{
+		const FVector Corner(I < 2 ? 200.0 : -240.0, I % 2 ? TrackAcross : -TrackAcross, 0.0);
+		const double Z = GetActorTransform().TransformPosition(Corner).Z;
+		if (CornerZ[I] != 0.0)
+		{
+			Fastest = FMath::Max(Fastest, (CornerZ[I] - Z) / 100.0 / Dt);
+		}
+		CornerZ[I] = Z;
+	}
+	DropSpeed = FMath::Max(Fastest, DropSpeed * FMath::Exp(-Dt / 0.1));
+	const double Lift = Body.GetLift();
+	if (IsDriving())
+	{
+		LiftedM = 0.0;
+	}
+	else if (Lift > 0.08)
+	{
+		LiftedM = FMath::Max(LiftedM, Lift);
+	}
+	else if (LiftedM > 0.0 && Lift < 0.03)
+	{
+		Damage.Drop(DropSpeed);
+		Sound->Hit(TEXT("Slam"), DropSpeed, GetActorLocation(), 0.8);
+		LiftedM = 0.0;
+	}
+	BucketSpeed = BucketVelocity.Size();
+}
+
+void AExcavator::FindLeak(int32 Joint, FVector& OutAt, FVector& OutAlong) const
+{
+	const double BoomAngle = BoomLinkage.AngleAt(BoomLength), StickAngle = StickLinkage.AngleAt(StickLength), BucketAngle = BucketLinkage.AngleAt(BucketLength);
+	const auto About = [](const FVector2D& P, const FVector2D& Pin, double Angle) { return Pin + Turn(P - Pin, Angle); };
+	const auto OnBoom = [&](const FVector2D& P) { return About(P, BoomLinkage.Joint, BoomAngle); };
+	const auto OnStick = [&](const FVector2D& P) { return OnBoom(About(P, StickLinkage.Joint, StickAngle)); };
+	const FVector2D Base = Joint == 0 ? BoomLinkage.BasePin : Joint == 1 ? OnBoom(StickLinkage.BasePin) : OnStick(BucketLinkage.BasePin);
+	const FVector2D Rod = Joint == 0 ? OnBoom(BoomLinkage.RodPin) : Joint == 1 ? OnStick(StickLinkage.RodPin) : OnStick(About(BucketLinkage.RodPin, BucketLinkage.Joint, BucketAngle));
+	const FVector2D Way = (Rod - Base).GetSafeNormal();
+	// The seal sits where the rod comes out of the barrel. Oil leaves across the rod, on the side away from the arm.
+	const FVector2D Out = (0.35 * Way + (Joint == 1 ? 1.0 : -1.0) * FVector2D(-Way.Y, Way.X)).GetSafeNormal();
+	const FTransform& Machine = GetActorTransform();
+	const FVector2D Seal = Base + BarrelReach[Joint] * Way;
+	OutAt = Machine.TransformPosition(ToMachine(BucketX, Seal, Swing));
+	OutAlong = (Machine.TransformPosition(ToMachine(BucketX, Seal + 100.0 * Out, Swing)) - OutAt).GetSafeNormal();
+	// The boom's cylinders are a pair, one on each side of it.
+	const FVector Side = (Machine.TransformPosition(ToMachine(BucketX + 1.0, Seal, Swing)) - OutAt).GetSafeNormal();
+	const TCHAR* Barrels[3] = { TEXT("SM_polySurface817"), TEXT("SM_polySurface819"), TEXT("SM_polySurface820") };
+	if (const UPrimitiveComponent* Barrel = Cast<UPrimitiveComponent>(FindPart(Barrels[Joint])))
+	{
+		OutAt += ((Barrel->Bounds.Origin - OutAt) | Side) * Side;
+	}
+}
+
+void AExcavator::ShowBreak(double Dt)
+{
+	if (BrokenTime < 0.0)
+	{
+		return;
+	}
+	const EMachinePart Part = Damage.GetWorst();
+	USiteEffects* Effects = USiteEffects::Get(GetWorld());
+	const double Left = FMath::Exp(-BrokenTime / 1.5);
+	if (Effects && Part < EMachinePart::SwingDrive)
+	{
+		FVector At, Along;
+		FindLeak(int32(Part), At, Along);
+		if (Pit.IsValid())
+		{
+			const FVector Middle = Pit->GetActorLocation();
+			Effects->SetDugArea(FBox2D(FVector2D(Middle) - 0.5 * FVector2D(Pit->Soil->PitSize), FVector2D(Middle) + 0.5 * FVector2D(Pit->Soil->PitSize)));
+		}
+		Effects->SprayOil(At, Along, Left > 0.03 ? Left : 0.0, BrokenTime == 0.0, Dt);
+	}
+	else if (Effects && BrokenTime == 0.0)
+	{
+		for (int32 I = 0; I < 28; ++I)
+		{
+			const FVector Out = FRotator(0.0, 360.0 * I / 28.0, 0.0).Vector();
+			Effects->Puff(GetActorLocation() + 190.0 * Out + FVector(0.0, 0.0, 25.0), 260.0 * Out + FVector(0.0, 0.0, 60.0), 110.0, 0.8);
+		}
+	}
+	if (Part < EMachinePart::SwingDrive)
+	{
+		// Nothing holds the joint now but the oil still running out of it, so the arm comes down on its own weight.
+		const FHydraulicLinkage* Linkages[3] = { &BoomLinkage, &StickLinkage, &BucketLinkage };
+		double* Lengths[3] = { &BoomLength, &StickLength, &BucketLength };
+		const int32 Joint = int32(Part);
+		const double Way = FMath::Sign(WeightLoads(BoomLength, StickLength, BucketLength)[Joint]);
+		const double Start = *Lengths[Joint], Allowed = Overrun() + 0.01;
+		*Lengths[Joint] = FMath::Clamp(Start + Way * Dt * 0.4 * GetSpeeds().At(Joint, Way) * FMath::Min(1.0, BrokenTime / 0.5), Linkages[Joint]->MinLength, Linkages[Joint]->MaxLength);
+		if (Overrun() > Allowed)
+		{
+			*Lengths[Joint] = Start;
+		}
+	}
+	BrokenTime += Dt;
+}
+
+void AExcavator::CheckFailure()
+{
+	const TOptional<FString> Touched = FindTouch();
+	if (Touched)
+	{
+		Job->Fail(TEXT("You touched the ") + *Touched);
+	}
+	else if (Damage.IsBroken())
+	{
+		BrokenTime = 0.0;
+		Sound->Hit(Damage.GetWorst() < EMachinePart::SwingDrive ? TEXT("Burst") : TEXT("Slam"), 1.4, GetActorTransform().TransformPosition(FVector(250.0, 0.0, 250.0)));
+		// The bang goes through the seat.
+		SpringSpeed += FVector(FMath::FRandRange(-60.0, 60.0), FMath::FRandRange(-60.0, 60.0), 180.0);
+		Job->Fail(FMachineDamage::GetFailure(Damage.GetWorst()), Damage.GetCause());
+	}
+	else if (FMath::RadiansToDegrees(Body.GetTilt()) > MaxTiltDegrees)
+	{
+		Job->Fail(TEXT("You leaned the machine too far"), FString::Printf(TEXT("Past %.0f degrees"), MaxTiltDegrees));
+	}
+	else if (Truck.IsValid() && Truck->IsParked() && GetPayloadKg() > 100.0 && Truck->IsOverCab(GetBucketLocation()))
+	{
+		Job->Fail(TEXT("You swung a load over the truck's cab"), TEXT("The driver is in there"));
+	}
+	if (Job->HasFailed())
+	{
+		BoomAxis.Speed = StickAxis.Speed = BucketAxis.Speed = SwingAxis.Speed = Tracks[0].Speed = Tracks[1].Speed = 0.0;
+	}
 }
 
 void AExcavator::Balance(double Dt)
@@ -816,10 +990,55 @@ void AExcavator::RollTracks(double Ahead, double Right)
 	}
 }
 
-void AExcavator::DustFromBucket()
+void AExcavator::MakeSound(double Dt, const FExcavatorLevers& Levers)
+{
+	Sound->SetInCab(View == EExcavatorView::Operator);
+	Sound->SetMuted(ULoadingScreen::IsUp(GetWorld()));
+
+	const FCylinderSpeeds Speeds = GetSpeeds();
+	const FMachineAxis* Axes[3] = { &BoomAxis, &StickAxis, &BucketAxis };
+	// Oil on the move, as a share of what one cylinder takes at full speed.
+	double Flow = 0.6 * FMath::Abs(SwingAxis.Speed) / SwingSpeed;
+	for (int32 Joint = 0; Joint < 3; ++Joint)
+	{
+		Flow += FMath::Abs(Axes[Joint]->Speed) / Speeds.At(Joint, Axes[Joint]->Speed);
+	}
+	Flow = FMath::Min(Flow, 1.6);
+	const double Drive = 0.5 * (FMath::Abs(Tracks[0].Speed) + FMath::Abs(Tracks[1].Speed)) / 100.0, Scrub = FMath::Abs(Tracks[0].Speed - Tracks[1].Speed) / 100.0;
+	const bool bAsked = FMath::Max(FMath::Max3(FMath::Abs(Levers.BoomUp), FMath::Abs(Levers.StickOut), FMath::Abs(Levers.BucketCurl)), FMath::Max3(FMath::Abs(Levers.SwingRight), FMath::Abs(Levers.LeftTrack), FMath::Abs(Levers.RightTrack))) > 0.05;
+	RestTime = bAsked ? 0.0 : RestTime + Dt;
+	Revs = FMath::FInterpConstantTo(Revs, RestTime < 5.0 ? 1.0 : 0.0, Dt, RestTime < 5.0 ? 1.3 : 0.6);
+	const double Load = bAsked ? FMath::Min(1.0, FMath::Max(Effort, Drive > 0.0 ? TrackShare : 0.0)) : 0.0;
+
+	const FTransform& Machine = GetActorTransform();
+	const auto OnHouse = [&](const FVector& At) { return Machine.TransformPosition(FRotator(0.0, Swing, 0.0).RotateVector(At)); };
+	const FVector Hood = OnHouse(FVector(-220.0, 0.0, 190.0)), Pump = OnHouse(FVector(60.0, 0.0, 170.0)), Bucket = GetBucketLocation();
+	// A governor holds the speed, so load is heard mostly as a deeper, louder note and a small drop.
+	Sound->Loop(TEXT("Engine"), 0.55 + 0.3 * Revs, 1.0 + 0.55 * Revs - 0.12 * Load, Hood, Dt);
+	Sound->Loop(TEXT("EngineLoad"), 0.75 * Revs * Load, 1.0 + 0.2 * Revs - 0.1 * Load, Hood, Dt);
+	Sound->Loop(TEXT("Hydraulics"), IsGivingWay() ? 0.9 : 0.5 * FMath::Sqrt(FMath::Min(1.0, Flow)), IsGivingWay() ? 1.5 : 0.75 + 0.3 * Flow, Pump, Dt);
+	Sound->Loop(TEXT("Tracks"), FMath::Min(1.0, 1.1 * FMath::Sqrt(Drive)), 0.7 + 0.3 * Drive, GetActorLocation(), Dt);
+	Sound->Loop(TEXT("TrackSqueal"), FMath::Min(0.7, 0.6 * Scrub), 0.8 + 0.2 * Drive, GetActorLocation(), Dt);
+	const bool bDigs = IsBucketInGround();
+	Sound->Loop(TEXT("Dig"), bDigs ? FMath::Min(1.2, BucketSpeed * (0.8 + SoilForce / 60000.0)) : 0.0, 0.8 + 0.15 * FMath::Min(BucketSpeed, 1.5), Bucket, Dt);
+	Sound->Loop(TEXT("Pour"), FMath::Min(1.2, FallingKgS / 600.0), 0.9, Bucket, Dt);
+	Sound->Loop(TEXT("Wind"), 0.5, 1.0, Bucket, Dt);
+	SinceScrape += Dt;
+	if (LimitTime > 0.0 && !bTrackLimit && BucketSpeed > 0.25 && SinceScrape > 2.6)
+	{
+		SinceScrape = 0.0;
+		Sound->Hit(TEXT("Scrape"), 0.5 * FMath::Min(BucketSpeed, 1.2), Bucket);
+	}
+}
+
+void AExcavator::DustFromBucket(double Dt)
 {
 	const double Now = FMath::Max(0.0, GetPayloadKg());
 	SpilledKg = GetBucketHeight() > 30.0 ? SpilledKg + FMath::Max(0.0, LastPayloadKg - Now) : 0.0;
+	if (Dt > 0.0)
+	{
+		FallingKgS = FMath::FInterpTo(FallingKgS, GetBucketHeight() > 30.0 ? FMath::Max(0.0, LastPayloadKg - Now) / Dt : 0.0, Dt, 6.0);
+	}
 	LastPayloadKg = Now;
 	constexpr double KgPerPuff = 70.0;
 	if (SpilledKg > KgPerPuff)
@@ -859,6 +1078,7 @@ AExcavator::AExcavator()
 	// Before the soil, so the soil sees where the bucket is this frame.
 	PrimaryActorTick.TickGroup = TG_PrePhysics;
 	AutoPossessPlayer = EAutoReceiveInput::Player0;
+	Sound = CreateDefaultSubobject<UMachineSound>(TEXT("Sound"));
 	SetView(EExcavatorView(FMath::Clamp(CVarView.GetValueOnGameThread(), 0, 2)));
 }
 
@@ -1004,6 +1224,12 @@ void AExcavator::GoToStart(bool bAtWork)
 	}
 	SetActorTransform(At);
 	LoadStart();
+	Damage.Reset();
+	BrokenTime = -1.0;
+	for (double& Speed : StrokeSpeed) { Speed = 0.0; }
+	for (double& Held : HeldShare) { Held = 0.0; }
+	for (double& Load : Loads) { Load = 0.0; }
+	SlamSpeed[0] = SlamSpeed[1] = SlamHeld[0] = SlamHeld[1] = 0.0;
 	ResetBalance();
 	UE_LOG(LogTemp, Display, TEXT("START number=%d level=%d away_m=%.1f turned=%.0f"), StartNumber, GetStartLevel(), FVector::Dist2D(At.GetLocation(), Home.GetLocation()) / 100.0, FMath::FindDeltaAngleDegrees(Home.Rotator().Yaw, At.Rotator().Yaw));
 }
@@ -1251,13 +1477,14 @@ void AExcavator::Do(EOperatorCommand Command)
 	if (USiteEffects* Effects = USiteEffects::Get(GetWorld()))
 	{
 		Effects->ClearMarks();
+		Effects->ClearOil();
 	}
 	DemoTime = 0.0;
 	DemoLoads = 0;
 	GradeScript->Reset();
 	if (Pit.IsValid())
 	{
-		Pit->Soil->ResetSoil();
+		Pit->ResetSoil();
 	}
 	if (Truck.IsValid())
 	{
@@ -1439,6 +1666,7 @@ void AExcavator::Tick(float DeltaSeconds)
 		const double Allowed = Overrun() + 0.01;
 		const bool bTooSteep = FMath::RadiansToDegrees(Body.GetTilt()) > MaxTiltDegrees;
 		const double Lowest = bTooSteep ? GetBucketHeight() : 0.0;
+		const int32 Swinging = &Axis == &SwingAxis ? 1 : 0;
 		for (const double Try : { Lever, 0.0 })
 		{
 			Axis = StartAxis;
@@ -1446,7 +1674,28 @@ void AExcavator::Tick(float DeltaSeconds)
 			// Where it would come to rest if the lever were let go now.
 			Position = FMath::Clamp(Next + FMath::Sign(Axis.Speed) * FMath::Square(Axis.Speed) / (2.0 * Decel), Min, Max);
 			const bool bClear = Overrun() <= Allowed && (!bTooSteep || GetBucketHeight() >= Lowest);
+			// The arm is braked here so that it can't go through solid ground. An operator still on the lever would have hit it.
+			const bool bSlams = !bClear && Try != 0.0 && FMath::Abs(Lever) > 0.3 && IsInHardGround();
 			Position = Next;
+			if (bSlams)
+			{
+				if (SinceSlam[Swinging] > 0.4)
+				{
+					SlamSpeed[Swinging] = BucketSpeed;
+					SlamHeld[Swinging] = 0.0;
+				}
+				SinceSlam[Swinging] = 0.0;
+				SlamHeld[Swinging] += Dt;
+				if (SlamHeld[Swinging] > 0.1)
+				{
+					Damage.Slam(Swinging == 1, SlamSpeed[Swinging]);
+					if (SlamSpeed[Swinging] > 0.3)
+					{
+						Sound->Clunk(0.45 * SlamSpeed[Swinging], GetBucketLocation());
+					}
+					SlamSpeed[Swinging] = 0.0;
+				}
+			}
 			if (bClear)
 			{
 				return;
@@ -1460,6 +1709,7 @@ void AExcavator::Tick(float DeltaSeconds)
 			Axis.Speed = 0.0;
 		}
 	};
+	for (double& Since : SinceSlam) { Since += Dt; }
 	const FCylinderSpeeds Speeds = GetSpeeds();
 	// Extending the stick cylinder pulls the stick in.
 	const FVector Asked(Levers.BoomUp, -Levers.StickOut, Levers.BucketCurl);
@@ -1482,6 +1732,22 @@ void AExcavator::Tick(float DeltaSeconds)
 		const double Share = Resistance(Joint, Lever);
 		// About 0.4 s to full speed and 0.25 s to stop.
 		MoveWithin(Axis, Length, Lever * Pumps * MachineSpec::Relief(Share), MaxSpeed, MaxSpeed / 0.4, MaxSpeed / 0.25 * (1.0 + 4.0 * Share), Linkage.MinLength, Linkage.MaxLength);
+		// Its cushion slows it at the end, so go by how fast it came in.
+		StrokeSpeed[Joint] = FMath::Max(FMath::Abs(Axis.Speed) / MaxSpeed, StrokeSpeed[Joint] * FMath::Exp(-Dt / 0.3));
+		const double Room = FMath::Min(Length - Linkage.MinLength, Linkage.MaxLength - Length);
+		if (Room > 3.0)
+		{
+			bAtEnd[Joint] = false;
+		}
+		else if (Room < 0.2 && !bAtEnd[Joint])
+		{
+			bAtEnd[Joint] = true;
+			if (Lever * (Length - 0.5 * (Linkage.MinLength + Linkage.MaxLength)) > 0.0 && FMath::Abs(Lever) > 0.7)
+			{
+				Damage.EndOfStroke(Joint, StrokeSpeed[Joint], GetPayloadKg() / 3000.0);
+				Sound->Clunk(0.6 * StrokeSpeed[Joint], GetActorTransform().TransformPosition(FVector(300.0, 0.0, 250.0)));
+			}
+		}
 	};
 	Move(0, BoomAxis, BoomLength, BoomLinkage);
 	Move(1, StickAxis, StickLength, StickLinkage);
@@ -1492,19 +1758,22 @@ void AExcavator::Tick(float DeltaSeconds)
 	const double SwingShare = Resistance(3, Levers.SwingRight);
 	MoveWithin(SwingAxis, Swing, Levers.SwingRight * MachineSpec::Relief(SwingShare), SwingSpeed, SwingAccel * (1.0 - 0.8 * SwingShare), SwingAccel * (1.0 + 4.0 * SwingShare), -1.0e9, 1.0e9);
 	GiveWay(Dt);
+	ShowBreak(Dt);
 	ApplyPose();
+	const FVector BucketVelocity = Dt > 0.0 ? (BucketFrame().GetLocation() - BucketStart.GetLocation()) / 100.0 / Dt : FVector::ZeroVector;
 	ReadGround();
 	DriveTracks(Dt, Levers, Oil);
 	Balance(Dt);
 	if (Job.IsValid() && Job->GetStage() != EJobStage::Done && !ULoadingScreen::IsUp(GetWorld()))
 	{
-		if (const TOptional<FString> Touched = FindTouch())
+		if (Dt > 0.0)
 		{
-			Job->Fail(*Touched);
-			BoomAxis.Speed = StickAxis.Speed = BucketAxis.Speed = SwingAxis.Speed = Tracks[0].Speed = Tracks[1].Speed = 0.0;
+			Strain(Dt, Levers, BucketVelocity);
 		}
+		CheckFailure();
 	}
-	DustFromBucket();
+	DustFromBucket(Dt);
+	MakeSound(Dt, Levers);
 	if (Pit.IsValid())
 	{
 		// The model's tracks, all the way round. Firm ground gives a little under them, and the soil there must not feel that.
@@ -1652,4 +1921,10 @@ void AExcavator::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 	OutResult.Location = Target - Turned.Vector() * OrbitDistance;
 	OutResult.Location.Z = FMath::Max(OutResult.Location.Z, GetActorLocation().Z + 30.0);
 	OutResult.Rotation = (Target - OutResult.Location).Rotation();
+	if (BrokenTime >= 0.0 && BrokenTime < 1.0)
+	{
+		const double Shake = 0.9 * FMath::Exp(-BrokenTime / 0.18);
+		OutResult.Rotation.Pitch += Shake * FMath::Sin(BrokenTime * 71.0);
+		OutResult.Rotation.Yaw += 0.7 * Shake * FMath::Sin(BrokenTime * 53.0 + 1.0);
+	}
 }

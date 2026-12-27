@@ -68,6 +68,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", ClampMax = "100", Units = "percent"))
 	double Goal = 80.0;
 
+	/** The job fails after this many times the par time. 0 never does. */
+	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "0"))
+	double TimeLimit = 3.0;
+
 	/** A decal material that takes the texture parameter Grade. */
 	UPROPERTY(EditAnywhere, Category = "Job")
 	TObjectPtr<UMaterialInterface> OverlayMaterial;
@@ -115,10 +119,15 @@ public:
 	void Restart();
 	/** Ends the job and writes the report. */
 	void Finish();
-	/** Ends the job at once with no score, because the machine touched something. */
-	void Fail(const FString& Touched);
-	bool HasFailed() const { return !TouchedThing.IsEmpty(); }
-	const FString& GetTouched() const { return TouchedThing; }
+	/** Ends the job at once with no score. What reads like "You touched the dump truck", and Why says more. */
+	void Fail(const FString& What, const FString& Why = FString());
+	/** The report waits a moment after a failure, so the operator sees what happened. */
+	bool IsReportUp() const { return Stage == EJobStage::Done && (!HasFailed() || SinceDone > 3.5); }
+	bool HasFailed() const { return !FailedBy.IsEmpty(); }
+	const FString& GetFailure() const { return FailedBy; }
+	const FString& GetFailureCause() const { return FailedWhy; }
+	/** Seconds until the job fails, or unset if it has no limit. */
+	TOptional<double> GetTimeLeft() const;
 	void SetOverlayShown(bool bShow);
 
 	virtual void BeginPlay() override;
@@ -157,8 +166,10 @@ private:
 	/** The first scan of the job. */
 	FGradeResult StartResult;
 	double SetupSeconds = 0.0;
-	/** What the machine touched, if that ended the job. */
-	FString TouchedThing;
+	/** What ended the job early, if anything did. */
+	FString FailedBy;
+	FString FailedWhy;
+	double SinceDone = 0.0;
 	bool bScripted = false;
 	bool bAssisted = false;
 	TOptional<FJobRun> AssistBest;

@@ -42,7 +42,9 @@ bool FSiteDiggableTest::RunTest(const FString&)
 			for (double Y = FSiteLayout::WorkArea.Min.Y; Y <= FSiteLayout::WorkArea.Max.Y; Y += 50)
 			{
 				const FSiteGround G = Site.Sample(FVector2D(X, Y));
-				if (FMath::Abs(G.Height) > 0.01 || G.Loose > 0.f || G.Cut > 0.f || G.Field > 0.f)
+				const bool bLevel = FSiteLayout::IsGraded(FVector2D(X, Y));
+				// Old ruts may show around the dig, but only shallow ones.
+				if (G.Height < (bLevel ? -0.01 : -FSiteLayout::ShallowRut) || G.Height > (bLevel ? 0.01 : 2.0) || G.Loose > (bLevel ? 0.0 : 0.3) || G.Cut > 0.f || G.Field > 0.f)
 				{
 					Fail(FString::Printf(TEXT("work area not flat and clear at %.0f, %.0f (%.2f cm)"), X, Y, G.Height));
 				}
@@ -53,11 +55,15 @@ bool FSiteDiggableTest::RunTest(const FString&)
 			for (double R = 0; R <= FSiteLayout::SwingRadius; R += 125)
 			{
 				const double H = Site.Height(FVector2D(R, 0).GetRotated(Angle));
-				if (FMath::Abs(H) > 5.0)
+				if (H > 10.0 || H < -25.0)
 				{
 					Fail(FString::Printf(TEXT("ground is %.1f cm high inside the swing circle"), H));
 				}
 			}
+		}
+		if (Site.GetTrails().Num() < 8)
+		{
+			Fail(FString::Printf(TEXT("only %d ruts"), Site.GetTrails().Num()));
 		}
 		TArray<FSitePlaced> Solid;
 		for (int32 Kind = 0; Kind < int32(ESitePiece::Count); ++Kind)

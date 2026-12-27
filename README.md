@@ -10,7 +10,9 @@ An excavator and dirt simulator in Unreal Engine 5.9. Dig a pit to grade, load t
 - The excavator is a 36-tonne machine driven by its cylinders and pumps. Dig too hard and the arm stalls or the tracks lift.
 - The tracks sink into loose dirt and pack it down.
 - Grade is scanned as you dig. The standard job allows 3 cm, about a tenth of a foot.
-- There are five levels of random pits. Hit the truck and you fail.
+- There are five levels of random pits.
+- You can fail: burst a cylinder, crack the frame, hit something, swing a load over the truck's cab or run out of time. The rules come from Caterpillar's operator's manual.
+- The engine, hydraulics, tracks and dirt are real recordings, driven by what the machine is doing.
 - A simulated lidar on the cab maps the ground, noise and blind spots included.
 
 It's real-time and physically based, but it hasn't been validated against a real machine or real soil.
@@ -21,11 +23,11 @@ A script runs the standard job through the same levers you use. The pit is 5.6 x
 
 | | |
 |---|---|
-| Score | 72.9 out of 100 |
-| Area within 3 cm | 58%. The goal is 80%, so it misses |
-| RMS grade error | 4.3 cm |
-| Dirt moved | 11.4 t in 9 buckets |
-| Time | 8 min 8 s |
+| Score | 76.5 out of 100 |
+| Area within 3 cm | 64%. The goal is 80%, so it misses |
+| RMS grade error | 3.9 cm |
+| Dirt moved | 11.5 t in 10 buckets |
+| Time | 8 min 14 s |
 
 ## How close is the machine?
 
@@ -43,7 +45,7 @@ A script runs the standard job through the same levers you use. The pit is 5.6 x
 - Soil cells are 10 cm, so the teeth don't leave separate grooves.
 - The soil squashes more than real ground does. That's what lets it run live.
 - Only dirt in the pit gives way under the tracks.
-- The machine can lean, but it can't tip over.
+- The machine can lean, but it can't roll over.
 - The truck drives a fixed path.
 
 ## Run it
@@ -63,6 +65,8 @@ Use an Xbox controller if you have one. Esc or Menu pauses and shows the [contro
 - [Pete- Driving Articulated Dump Truck](https://sketchfab.com/3d-models/79edce3312424b5995d6a674f9bbd7b6) by TG13730, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), repainted, rescaled, driver and badges removed
 
 **Textures, plants, props and sky:** [Poly Haven](https://polyhaven.com), CC0. [Every item and artist](docs/provenance.md#models-textures-and-fonts)
+
+**Sounds:** recorded by 16 people on [Freesound](https://freesound.org), CC0. [Every recording and who made it](docs/provenance.md#sounds)
 
 **Font:** [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), SIL OFL 1.1
 

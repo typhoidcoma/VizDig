@@ -23,6 +23,16 @@ namespace
 	/** Squares the solid things on the pad are mapped in, and that a machine's way is searched in. */
 	constexpr double ObstacleCell = 20.0;
 	constexpr double MachineStep = 50.0;
+	constexpr double RutCell = 10.0;
+	/** The pit with the slabs around it and the excavator's place at its end, and the truck's whole lane. */
+	const FBox2D DigArea(FVector2D(-150, -850), FVector2D(1300, 640));
+	const FBox2D TruckLane(FVector2D(-1100, -695), FVector2D(2600, -280));
+
+	/** Distance from the nearest ground that must stay level. */
+	double GradedDistance(const FVector2D& P)
+	{
+		return FMath::Min(BoxDistance(DigArea, P), BoxDistance(TruckLane, P));
+	}
 
 	const FSiteSoil Soils[] = {
 		{ TEXT("Blackland clay"), FLinearColor(0.095f, 0.070f, 0.050f), FLinearColor(0.200f, 0.150f, 0.100f) },
@@ -56,6 +66,7 @@ FSiteLayout::FSiteLayout(int32 InSeed)
 	MakeYard();
 	MakeFence();
 	MapObstacles();
+	MakeRuts();
 }
 
 double FSiteLayout::Noise(const FVector2D& P, double Size, int32 Layer) const
@@ -296,6 +307,13 @@ FSiteGround FSiteLayout::Sample(const FVector2D& P) const
 	Ground.Field *= 1.f - Ground.Loose;
 	// The pad is trafficked but not smooth.
 	Ground.Height += 3.0 * Noise(P, 95, 14) * Smooth(0.0, 300.0, Work) * (1.0 - Ground.Road);
+	if (const double Rut = RutHeight(P); Rut != 0.0)
+	{
+		Ground.Height += Rut;
+		// Crumbs lie along the edges, and nothing grows where wheels go.
+		Ground.Loose = FMath::Max(Ground.Loose, float(0.7 * Smooth(0.5, 5.0, Rut)));
+		Ground.Field *= float(1.0 - Smooth(1.0, 5.0, FMath::Abs(Rut)));
+	}
 	return Ground;
 }
 
@@ -803,6 +821,148 @@ void FSiteLayout::MakeFence()
 	{
 		PlacePanels(ESitePiece::Fence, FVector2D(Pad.Min.X - Out, Pad.Min.Y), FVector2D(Pad.Min.X - Out, Pad.Max.Y), 200.0, Straight, Allowed);
 	}
+}
+
+bool FSiteLayout::IsGraded(const FVector2D& P)
+{
+	return GradedDistance(P) <= 0.0;
+}
+
+void FSiteLayout::MakeRuts()
+{
+	FRandomStream Random(HashCombine(GetTypeHash(Seed), 0x2A7E5u));
+	struct FKeep
+	{
+		FVector2D At;
+		double Radius;
+	};
+	TArray<FKeep> Keep;
+	for (int32 Kind = 0; Kind < int32(ESitePiece::Count); ++Kind)
+	{
+		const bool bPanel = Kind == int32(ESitePiece::Fence) || Kind == int32(ESitePiece::SiltFence);
+		for (const FSitePlaced& Piece : Pieces[Kind])
+		{
+			const FVector2D At(Piece.Transform.GetLocation());
+			if (Kind != int32(ESitePiece::Wire) && BoxDistance(MarksArea, At) < 600.0)
+			{
+				Keep.Add({ At, FMath::Max(Piece.Radius, bPanel ? 110.0 : 15.0) });
+			}
+		}
+	}
+	for (const FPile& Pile : Piles)
+	{
+		Keep.Add({ Pile.Center, 1.15 * Pile.Radius * Pile.Stretch });
+	}
+	const auto KeepDistance = [&](const FVector2D& P, double Bigger)
+	{
+		double Nearest = UE_BIG_NUMBER;
+		for (const FKeep& K : Keep)
+		{
+			if (K.Radius >= Bigger) { Nearest = FMath::Min(Nearest, FVector2D::Distance(P, K.At) - K.Radius); }
+		}
+		return Nearest;
+	};
+
+	// Drivers steer around whatever stands there now, and wander between the road, the stockpiles and the work.
+	const FBox2D Near = Pad.ExpandBy(-180.0);
+	constexpr double Step = FSiteTrail::StepCm;
+	for (int32 Try = 0; Try < 90 && Trails.Num() < 22; ++Try)
+	{
+		FSiteTrail Trail;
+		const float Kind = Random.FRand();
+		// A loaded hauler, a digger on its tracks, or a wheel loader.
+		Trail.bTracked = Kind > 0.55f && Kind < 0.75f;
+		Trail.HalfGauge = Trail.bTracked ? 130.0 : Kind <= 0.55f ? 111.0 : 103.0;
+		Trail.Width = Trail.bTracked ? 60.0 : Kind <= 0.55f ? 62.0 : 54.0;
+		Trail.Depth = Trail.bTracked ? Random.FRandRange(4.f, 8.f) : Random.FRandRange(8.f, 18.f);
+		const double Tightest = Trail.bTracked ? 600.0 : 850.0;
+		FVector2D At(FMath::Lerp(Near.Min.X, Near.Max.X, double(Random.FRand())), FMath::Lerp(Near.Min.Y, Near.Max.Y, double(Random.FRand())));
+		// Mostly the way the haul road runs.
+		double Yaw = (Random.FRand() < 0.5f ? 0.0 : 180.0) + Random.FRandRange(-1.f, 1.f) * (Random.FRand() < 0.65f ? 28.0 : 90.0);
+		double Curve = 0.0, Wanted = 0.0;
+		const double Length = Random.FRandRange(1400.f, 5200.f);
+		for (double Gone = 0.0; Gone < Length && Near.IsInside(At) && KeepDistance(At, 40.0) > 190.0; Gone += Step)
+		{
+			Trail.Path.Add(At);
+			if (Trail.Path.Num() % 14 == 1)
+			{
+				Wanted = Random.FRandRange(-1.f, 1.f) * FMath::Abs(Random.FRandRange(-1.f, 1.f)) / Tightest;
+				// Turn away from what lies ahead.
+				const double Left = KeepDistance(At + 700.0 * Heading(Yaw - 30.0), 40.0), Right = KeepDistance(At + 700.0 * Heading(Yaw + 30.0), 40.0);
+				if (FMath::Min(Left, Right) < 260.0) { Wanted = (Right > Left ? 0.9 : -0.9) / Tightest; }
+			}
+			Curve += FMath::Clamp(Wanted - Curve, -0.15 / Tightest, 0.15 / Tightest);
+			Yaw += FMath::RadiansToDegrees(Curve * Step);
+			At += Step * Heading(Yaw);
+		}
+		if (Trail.Path.Num() * Step > 900.0)
+		{
+			Trails.Add(MoveTemp(Trail));
+		}
+	}
+
+	RutSize = FIntPoint(FMath::CeilToInt32(MarksArea.GetSize().X / RutCell), FMath::CeilToInt32(MarksArea.GetSize().Y / RutCell));
+	const int32 NumCells = RutSize.X * RutSize.Y;
+	TArray<float> Berm;
+	Ruts.SetNumZeroed(NumCells);
+	Berm.SetNumZeroed(NumCells);
+	for (const FSiteTrail& Trail : Trails)
+	{
+		const double Half = 0.5 * Trail.Width, Reach = 2.2 * Half;
+		const int32 Last = Trail.Path.Num() - 1;
+		for (int32 I = 0; I < Last; ++I)
+		{
+			const FVector2D Ahead = (Trail.Path[I + 1] - Trail.Path[I]) / Step, Across(-Ahead.Y, Ahead.X);
+			const double Ends = Smooth(0.0, 300.0, FMath::Min(I, Last - 1 - I) * Step);
+			const double Deep = Ends * Trail.Depth * FMath::Clamp(0.8 + 0.7 * Noise(Trail.Path[I], 370, 20), 0.35, 1.15);
+			for (const double Side : { -1.0, 1.0 })
+			{
+				const FVector2D Wheel = Trail.Path[I] + Side * Trail.HalfGauge * Across;
+				const FVector2D Low = (Wheel - FVector2D(Reach + Step) - MarksArea.Min) / RutCell, High = (Wheel + FVector2D(Reach + Step) - MarksArea.Min) / RutCell;
+				for (int32 Y = FMath::Max(0, FMath::FloorToInt32(Low.Y)); Y <= FMath::Min(RutSize.Y - 1, FMath::FloorToInt32(High.Y)); ++Y)
+				{
+					for (int32 X = FMath::Max(0, FMath::FloorToInt32(Low.X)); X <= FMath::Min(RutSize.X - 1, FMath::FloorToInt32(High.X)); ++X)
+					{
+						const FVector2D P = MarksArea.Min + FVector2D(X + 0.5, Y + 0.5) * RutCell, Off = P - Wheel;
+						const double Along = Off | Ahead;
+						const double D = FVector2D(Along - FMath::Clamp(Along, 0.0, Step), Off | Across).Size() + 5.0 * Noise(P, 45, 21);
+						// A flat floor with steep sides, and a rounded ridge of what was squeezed out.
+						const double Floor = Deep * (1.0 - Smooth(0.72 * Half, 1.25 * Half, D));
+						const double Ridge = Deep * (0.32 + 0.3 * Noise(P, 60, 22)) * FMath::Exp(-FMath::Square((D - 1.5 * Half) / (0.32 * Half)));
+						const int32 Cell = Y * RutSize.X + X;
+						Ruts[Cell] = FMath::Max(Ruts[Cell], float(Floor));
+						Berm[Cell] = FMath::Max(Berm[Cell], float(Ridge));
+					}
+				}
+			}
+		}
+	}
+	for (int32 I = 0; I < NumCells; ++I)
+	{
+		if (Ruts[I] == 0.f && Berm[I] == 0.f)
+		{
+			continue;
+		}
+		const FVector2D P = MarksArea.Min + FVector2D(I % RutSize.X + 0.5, I / RutSize.X + 0.5) * RutCell;
+		// A later wheel flattens the ridge an earlier one left.
+		double H = Berm[I] * (1.0 - Smooth(0.0, 5.0, Ruts[I])) - Ruts[I];
+		H *= Smooth(25.0, 120.0, KeepDistance(P, 0.0)) * Smooth(15.0, 150.0, GradedDistance(P));
+		// Shallow wherever the soil's solver reaches.
+		const double Share = Smooth(20.0, 220.0, BoxDistance(WorkArea, P));
+		Ruts[I] = float(H * FMath::Lerp(ShallowRut / 21.0, 1.0, Share));
+	}
+}
+
+double FSiteLayout::RutHeight(const FVector2D& P) const
+{
+	const FVector2D At = (P - MarksArea.Min) / RutCell - FVector2D(0.5);
+	const int32 X = FMath::FloorToInt32(At.X), Y = FMath::FloorToInt32(At.Y);
+	if (Ruts.IsEmpty() || X < 0 || Y < 0 || X + 1 >= RutSize.X || Y + 1 >= RutSize.Y)
+	{
+		return 0.0;
+	}
+	const float* Row = &Ruts[Y * RutSize.X + X];
+	return FMath::BiLerp(double(Row[0]), double(Row[1]), double(Row[RutSize.X]), double(Row[RutSize.X + 1]), At.X - X, At.Y - Y);
 }
 
 uint32 FSiteLayout::Hash() const

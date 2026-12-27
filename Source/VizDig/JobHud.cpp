@@ -255,7 +255,7 @@ int32 UJobHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, co
 	const FVector2f Local(Geometry.GetLocalSize());
 	const float Scale = Local.Y / 1080.f * Size;
 	FHudPainter P{ Geometry, Out, Layer + 1, Scale, Local.X / Scale, Local.Y / Scale, NumberFont, Accent, PanelOpacity };
-	const bool bDone = Job.IsValid() && Job->GetStage() == EJobStage::Done;
+	const bool bDone = Job.IsValid() && Job->IsReportUp();
 	if (Job.IsValid() && !bDone)
 	{
 		PaintDepths(P);
@@ -264,12 +264,16 @@ int32 UJobHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, co
 		PaintLoad(P);
 		PaintMapPanel(P);
 		PaintDepthGauge(P);
+		PaintMachine(P);
 		PaintCycle(P);
 	}
-	PaintStatus(P);
 	if (bDone)
 	{
 		PaintReport(P);
+	}
+	else
+	{
+		PaintStatus(P);
 	}
 	return P.Layer + 12;
 }
@@ -463,6 +467,25 @@ void UJobHud::PaintDepthGauge(FHudPainter& P) const
 	}
 }
 
+void UJobHud::PaintMachine(FHudPainter& P) const
+{
+	constexpr float W = 400.f, H = 92.f;
+	const FVector2f A(P.Width - Margin - W, Margin + MapPanelHeight() + 14 + 196 + 14);
+	P.Panel(A, FVector2f(W, H));
+	P.Title(TEXT("MACHINE"), A + FVector2f(Pad, 14), W - 2.f * Pad);
+	if (const TOptional<double> Left = Job->GetTimeLeft())
+	{
+		const int32 Seconds = FMath::CeilToInt32(*Left);
+		P.Label(FString::Printf(TEXT("Time left %d:%02d"), Seconds / 60, Seconds % 60), A + FVector2f(W - Pad, 16), EAlign::Right, Seconds < 60 ? UtilityRed : Seconds < 180 ? SignalYellow : Steel);
+	}
+	const FMachineDamage& Damage = Machine->GetDamage();
+	const EMachinePart Worst = Damage.GetWorst();
+	const double Wear = Damage.GetWear(Worst);
+	P.Label(Wear < 0.005 ? FString(TEXT("No damage")) : FString::Printf(TEXT("%s damage"), FMachineDamage::GetName(Worst)), A + FVector2f(Pad, 46));
+	P.Label(FString::Printf(TEXT("%.0f%%"), 100.0 * Wear), A + FVector2f(W - Pad, 46), EAlign::Right, Bone);
+	P.Bar(A + FVector2f(Pad, 70), W - 2.f * Pad, float(Wear), Wear > 0.75 ? UtilityRed : Wear > 0.4 ? SignalYellow : P.Accent);
+}
+
 void UJobHud::PaintCompare(FHudPainter& P, const FVector2f& At, float Width) const
 {
 	const FJobRun Run = Job->GetRun();
@@ -576,7 +599,17 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 {
 	FString Status;
 	FLinearColor Dot = Steel;
-	if (Machine->IsLifting())
+	if (Job.IsValid() && Job->HasFailed())
+	{
+		Status = Job->GetFailure();
+		Dot = UtilityRed;
+	}
+	else if (Machine->GetDamage().IsHurting())
+	{
+		Status = FString::Printf(TEXT("Damage: %s"), Machine->GetDamage().GetCause());
+		Dot = UtilityRed;
+	}
+	else if (Machine->IsLifting())
 	{
 		Status = TEXT("Pushing too hard: the tracks are off the ground");
 		Dot = SignalYellow;
@@ -717,12 +750,17 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	P.Panel(A, FVector2f(W, H), 0.93f);
 	const bool bMet = Job->HasReachedGoal();
 	P.Title(TEXT("JOB REPORT"), A + FVector2f(Edge, 30));
-	const float TitleWidth = P.Text(Job->HasFailed() ? FString::Printf(TEXT("FAILED: YOU TOUCHED THE %s"), *Job->GetTouched().ToUpper()) : FString(bMet ? TEXT("GRADE REACHED") : TEXT("STOPPED SHORT OF GOAL")), A + FVector2f(Edge, 50), P.Words(30.f, true), Job->HasFailed() ? UtilityRed : Bone);
+	const float TitleWidth = P.Text(Job->HasFailed() ? TEXT("FAILED: ") + Job->GetFailure().ToUpper() : FString(bMet ? TEXT("GRADE REACHED") : TEXT("STOPPED SHORT OF GOAL")), A + FVector2f(Edge, 50), P.Words(30.f, true), Job->HasFailed() ? UtilityRed : Bone);
 	if (bMet)
 	{
 		const FVector2f Tick = A + FVector2f(Edge + TitleWidth + 22, 62);
 		P.Box(Tick, FVector2f(26, 26), Bone, 2.f);
 		FSlateDrawElement::MakeLines(P.Out, P.Layer + 4, P.At(Tick, FVector2f(26, 26)), TArray<FVector2f>{ { 7.f, 13.5f }, { 11.5f, 18.f }, { 19.f, 9.f } }, ESlateDrawEffect::None, Carbon, true, 3.f);
+	}
+	{
+		const EMachinePart Worst = Machine->GetDamage().GetWorst();
+		const double Wear = 100.0 * Machine->GetDamage().GetWear(Worst);
+		P.Label(!Job->GetFailureCause().IsEmpty() ? Job->GetFailureCause() : Wear < 0.5 ? FString(TEXT("No damage to the machine")) : FString::Printf(TEXT("Worst damage: %s, %.0f%%"), *FString(FMachineDamage::GetName(Worst)).ToLower(), Wear), A + FVector2f(Edge, 94));
 	}
 	const int32 Seconds = FMath::RoundToInt(Timer.GetElapsed());
 	P.Label(FString::Printf(TEXT("%s     %d:%02d on the clock"), Job->GetPitNumber() > 0 ? *FString::Printf(TEXT("Level %d, pit %d"), Job->GetPitLevel(), Job->GetPitNumber()) : TEXT("Standard pit"), Seconds / 60, Seconds % 60), A + FVector2f(W - Edge, 62), EAlign::Right);
