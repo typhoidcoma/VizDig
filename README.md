@@ -18,6 +18,10 @@ An excavator and dirt simulator in Unreal Engine 5.9. Dig a pit to grade, pile t
 - The engine, hydraulics, tracks and dirt are real recordings, driven by what the machine is doing.
 - A simulated lidar on the cab maps the ground, noise and blind spots included.
 
+
+https://github.com/user-attachments/assets/aaefcb4c-222e-490f-b749-da74e728d469
+
+
 It's real-time and physically based. The dirt has been [compared with published lab experiments](docs/soil-test.md#against-real-experiments-and-texas-clay-2026-12-27): columns of dry sand spread about as far as measured, except short ones. It hasn't been validated against a real machine or real clay in the ground.
 
 ## How well does it dig?
