@@ -67,15 +67,32 @@ namespace
 		constexpr double TopSpeed = 48.0;
 		return FMath::Max3(0.3, FMath::Sqrt(6.0 * FMath::Abs(Degrees) / Accel), 1.5 * FMath::Abs(Degrees) / TopSpeed);
 	}
-	/** Tucked in, the machine turns more easily, most of all with nothing in the bucket. */
-	constexpr double LoadedAccel = 24.0;
-	constexpr double EmptyAccel = 32.0;
-	/** The bucket has to be all the way up before it swings past here, because it must not touch the truck. */
-	constexpr double ClearSwing = -18.5;
+	/** How high the bucket's lowest point is when it is out of the cut and free to swing. Centimeters. */
+	constexpr double OutOfCut = 25.0;
+	/** The swing back starts once this little is left in the bucket, or after this long. */
+	constexpr double EmptyKg = 250.0;
+	constexpr double EmptySeconds = 1.2;
 
-	const FVector Carry(347, 385, 326);
-	const FVector Emptied(347, 360, 266);
+	/** Where a load goes, and the arm's poses on the way there. */
+	struct FDumpSpot
+	{
+		FVector Carry;
+		FVector Emptied;
+		/** The bucket has to be up before it swings past ClearSwing, with its lowest point at ClearHeight, so it doesn't hit what stands there. */
+		double ClearSwing;
+		double ClearHeight;
+		/** It starts to open this many degrees before the swing stops. The dirt takes a moment to let go. */
+		double OpenEarly;
+	};
+	const FDumpSpot IntoTruck = { FVector(347, 385, 326), FVector(347, 360, 266), -18.5, 288.0, 35.0 };
+	/** Lower, because a pile is lower than a truck. */
+	const FDumpSpot OntoPile = { FVector(325, 384, 311), FVector(325, 360, 250), -28.0, 150.0, 25.0 };
 	constexpr double TruckSwing = -66.5;
+	/** Loads go to each of these in turn, for a row along the cut instead of one tall heap. The dirt stays about 60 cm back from the edge, the usual rule for trenches. */
+	constexpr double PileSwings[] = { -50.0, -60.0, -70.0 };
+	const FVector Rest(344, 350, 262);
+
+	const FDumpSpot& SpotFor(const ADumpTruck* Truck) { return Truck ? IntoTruck : OntoPile; }
 }
 
 void FGradeScript::PlanStations(const AExcavator& Machine, const AGradeJob& Job)
@@ -158,42 +175,123 @@ double FGradeScript::Fastest(const AExcavator& Machine, const FVector& To, doubl
 	return Spare * Peak * FMath::Max(Seconds, Oil / MachineSpec::PumpFlow);
 }
 
-void FGradeScript::AddPose(const AExcavator& Machine, double Seconds, const FVector& To, double ToSwing)
+FExcavatorLevers FGradeScript::FullSpeed(const AExcavator& Machine, const FVector& Lengths, const FVector& To, double& OutSeconds) const
 {
-	// Eased moves peak at 1.5 times their average speed.
-	Keys.Add({ FMath::Max(Seconds, Fastest(Machine, To, 1.5)), To, ToSwing, false, FVector::ZeroVector });
+	// All three cylinders get there together, so the bucket takes the path it was planned to.
+	const FCylinderSpeeds Speeds = Machine.GetSpeeds();
+	const FVector Travel = To - Lengths;
+	double Oil = 0.0;
+	OutSeconds = 0.0;
+	for (int32 I = 0; I < 3; ++I)
+	{
+		OutSeconds = FMath::Max(OutSeconds, FMath::Abs(Travel[I]) / Speeds.At(I, Travel[I]));
+		Oil += FMath::Abs(Travel[I]) * 1.0e4 * MachineSpec::Cylinders[I].Force(1.0, Travel[I] > 0.0);
+	}
+	OutSeconds = FMath::Max(OutSeconds, Oil / MachineSpec::PumpFlow);
+	// Eases off over the last bit.
+	constexpr double Ease = 0.15;
+	const auto Lever = [&](int32 I) { return Travel[I] / (OutSeconds + Ease) / Speeds.At(I, Travel[I]); };
+	FExcavatorLevers Out;
+	Out.BoomUp = Lever(0);
+	Out.StickOut = -Lever(1);
+	Out.BucketCurl = Lever(2);
+	return Out;
 }
 
-void FGradeScript::PlanDump(const AExcavator& Machine, const FVector& Lengths, double Swing)
+void FGradeScript::StartLoading(const AExcavator& Machine, const ADumpTruck* Truck)
 {
+	++Buckets;
+	BucketKg = Machine.GetPayloadKg();
+	TruckKg = Truck ? Truck->GetLoadKg() : 0.0;
 	Keys.Reset();
 	Next = Lifted = Passes = 0;
-	Time = 0.0;
-	LastTarget = Lengths;
-	LastSwing = Swing;
-	bDumping = true;
-	const double At = Lanes[Current].Swing;
-	// Up out of the cut while it starts to swing, and through to the truck without a stop.
-	const double Turned = FMath::Min(At, ClearSwing);
-	AddPose(Machine, FMath::Max(1.0, FMath::Sqrt(2.0 * (At - Turned) / LoadedAccel)), Carry, Turned);
-	const double Before = At - Turned, Speed = 2.0 * Before / Keys.Last().Seconds;
-	constexpr double FastEnough = 26.0;
-	if (Speed > FastEnough)
+	Time = Stalled = 0.0;
+	Loading = ELoading::Swing;
+	LoadingTime = 0.0;
+	DumpSwing = Truck ? TruckSwing : PileSwings[Buckets % UE_ARRAY_COUNT(PileSwings)];
+}
+
+FExcavatorLevers FGradeScript::Load(double Dt, const AExcavator& Machine, AGradeJob& Job, ADumpTruck* Truck, const FVector& Lengths, double Swing, double SwingRate)
+{
+	const auto& [Carry, Emptied, ClearSwing, ClearHeight, OpenEarly] = SpotFor(Truck);
+	// What the swing motor can do with this load at this reach. A little is kept back so it can always stop in time.
+	const double Accel = 0.8 * FMath::RadiansToDegrees(MachineSpec::SwingTorqueKNm * 1000.0 / AExcavator::SwingInertia(Lengths.X, Lengths.Y, Lengths.Z, Machine.GetPayloadKg()));
+	// Full lever until it is time to slow down.
+	const auto SwingTo = [&](double To)
 	{
-		// It is at this speed when the bucket is up, and slows from there.
-		Keys.Last().Pace = EPace::SpeedUp;
-		AddPose(Machine, 2.0 * (Turned - TruckSwing) / Speed, Carry, TruckSwing);
-		Keys.Last().Pace = EPace::SlowToStop;
+		const double Left = To - Swing, Far = FMath::Abs(Left);
+		return FMath::Sign(Left) * FMath::Min3(1.0, FMath::Sqrt(2.0 * Accel * Far) / Machine.SwingSpeed, 4.0 * Far / Machine.SwingSpeed);
+	};
+	LoadingTime += Dt;
+	constexpr double GiveUpAfter = 12.0;
+	const bool bGiveUp = LoadingTime > GiveUpAfter;
+	double Seconds = 0.0;
+	FExcavatorLevers Out;
+	if (Loading == ELoading::Swing)
+	{
+		const bool bOver = Swing < DumpSwing + OpenEarly;
+		Out = FullSpeed(Machine, Lengths, bOver ? Emptied : Carry, Seconds);
+		const double Height = AExcavator::LowestPoint(Lengths.X, Lengths.Y, Lengths.Z);
+		if (Height > ClearHeight || bOver)
+		{
+			Out.SwingRight = SwingTo(DumpSwing);
+		}
+		else if (Height > OutOfCut && Swing > ClearSwing)
+		{
+			// Swing while it lifts, timed so the bucket is up just as it gets there. The swing takes some of the boom's oil.
+			constexpr double SharedOil = 1.25, ToSpare = 0.3;
+			const double Toward = FMath::Max(0.0, -SwingRate);
+			const double Arrives = (FMath::Sqrt(Toward * Toward + 2.0 * Accel * (Swing - ClearSwing)) - Toward) / Accel;
+			const bool bInTime = Arrives > SharedOil * Seconds + ToSpare;
+			// Too early, it holds off, or stops short if it is already moving.
+			Out.SwingRight = SwingTo(bInTime ? DumpSwing : Toward > 3.0 ? FMath::Min(Swing, ClearSwing + 1.0) : Swing);
+		}
+		if ((bOver && Seconds < 0.05 && FMath::Abs(Swing - DumpSwing) < 2.0) || bGiveUp)
+		{
+			Loading = ELoading::Empty;
+			LoadingTime = 0.0;
+		}
+	}
+	else if (Loading == ELoading::Empty)
+	{
+		Out = FullSpeed(Machine, Lengths, Emptied, Seconds);
+		Out.SwingRight = SwingTo(DumpSwing);
+		if (Machine.GetPayloadKg() < EmptyKg || LoadingTime > EmptySeconds)
+		{
+			// Pick the next cut now, and swing straight to it.
+			const double Back = Lanes[Current].Swing;
+			if (Buckets >= MaxBuckets || !PlanPass(Machine, Job, Lengths, Swing, 0.0))
+			{
+				Keys.Reset();
+				Keys.Add({ 0.1, Rest, Back, false, FVector::ZeroVector });
+				Lifted = 0;
+			}
+			Loading = ELoading::Return;
+			LoadingTime = 0.0;
+			bFromTruck = true;
+		}
 	}
 	else
 	{
-		// Too short a run-up to be worth it.
-		Keys.Last().Seconds = FMath::Max(Keys.Last().Seconds, SwingTime(Before, LoadedAccel));
-		AddPose(Machine, SwingTime(TruckSwing - Turned, LoadedAccel), Carry, TruckSwing);
+		const FKey& Start = Keys[0];
+		// Down only once it is clear of the truck or pile. The arm takes a moment to get going.
+		const bool bClear = !bFromTruck || Swing + 0.15 * SwingRate > ClearSwing;
+		Out = FullSpeed(Machine, Lengths, bClear ? Start.Lengths : Emptied, Seconds);
+		Out.SwingRight = SwingTo(Start.Swing);
+		if ((bClear && Seconds < 0.05 && FMath::Abs(Swing - Start.Swing) < 1.0) || bGiveUp)
+		{
+			Loading = ELoading::None;
+			Next = 1;
+			Time = Stalled = 0.0;
+			// The truck leaves when it has no room for another bucket, as on a real job. Or when most of this one ran off the heap.
+			constexpr double Kept = 0.4;
+			if (bFromTruck && Truck && (Truck->IsFull(1.0 / Job.FillFactor(1.0)) || Truck->GetLoadKg() - TruckKg < Kept * BucketKg))
+			{
+				Truck->StartTrip();
+			}
+		}
 	}
-	AddPose(Machine, 1.7, Emptied, TruckSwing);
-	AddPose(Machine, 0.4, Emptied, TruckSwing);
-	AddPose(Machine, SwingTime(TruckSwing - At, EmptyAccel), FVector(344, 350, 262), At);
+	return Out;
 }
 
 bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, const FVector& Lengths, double Swing, double LoadKg)
@@ -242,7 +340,6 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	Time = 0.0;
 	LastTarget = Lengths;
 	LastSwing = Swing;
-	bDumping = false;
 	++Passes;
 	const double Near = Lane->Near, Far = Lane->Far, At = Lane->Swing;
 	const bool bFinal = Left < LastLayerCm;
@@ -259,7 +356,7 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	};
 
 	// Top speed over average speed.
-	const auto Peak = [](EPace Pace) { return Pace == EPace::Steady ? 1.0 : Pace == EPace::SlowToStop ? 2.0 : 1.5; };
+	const auto Peak = [](EPace Pace) { return Pace == EPace::Steady ? 1.0 : Pace == EPace::SlowToStop ? 2.0 : Pace == EPace::Brisk ? 1.25 : 1.5; };
 	const auto Bucket = [&](double Seconds, double Reach, double Height, double Pitch, bool bStraight = true, EPace Pace = EPace::Steady)
 	{
 		// The ends of some lanes are just past what the arm can do at this pitch. Go as far as it can.
@@ -286,11 +383,11 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	const double Bank = FMath::Max(0.0, -Floor(Far));
 	const double HeelClears = Bank > TallBank ? FMath::RadiansToDegrees(FMath::Asin(FMath::Min(0.6, (Bank + 3.0) / FloorLength))) : 0.0;
 	// With dirt already on its floor, the bucket goes in flatter so it doesn't pour out.
-	// To fill it, go in on the teeth and curl through the pull, as operators do.
-	const bool bBite = !bShave && !bLoaded;
+	// In deep dirt, go in on the teeth and curl through the pull, as operators do. In a thin layer that leaves half of it behind.
+	const bool bBite = !bFinal && !bLoaded;
 	const double Entry = FMath::Max(bLoaded ? 14.0 : bBite ? 45.0 : 25.0, HeelClears);
 	Bucket(FMath::Max(1.5, SwingTime(Swing - At)), Far + 34, 30, Entry, false, EPace::EaseBothEnds);
-	Bucket(0.9, Far + 34, Floor(Far + 34), Entry);
+	Bucket(0.7, Far + 34, Floor(Far + 34), Entry);
 	const double Cutting = bShave ? 1.0 : bBite ? 12.0 : 6.0;
 	// Only the finish needs a slow, even pull.
 	const double Pull = bShave ? 1.0 : 0.65;
@@ -309,9 +406,10 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	}
 	Bucket(bShave ? 1.2 : 2.9 * Pull, Near - 6, Floor(Near - 6), Cutting);
 	// The boom is dropping fast by now. Feather it to a stop before the curl, or the bucket plunges.
-	Bucket(1.0, Near - 46, Floor(Near - 46), Cutting, true, EPace::SlowToStop);
+	// A rough pass starts to curl here already. The finish keeps its floor flat to the end.
+	Bucket(1.0, Near - 46, Floor(Near - 46) + (bShave ? 0.0 : 2.0), bShave ? Cutting : -4.0, true, EPace::SlowToStop);
 	// Lift while it curls, because the heel rolls under the load and presses in.
-	Bucket(1.7, Near - 72, Floor(Near - 72) + 8, -30, true, EPace::EaseBothEnds);
+	Bucket(1.7, Near - 72, Floor(Near - 72) + 8, -30, true, EPace::Brisk);
 	Bucket(1.0, Near - 75, 30, -40);
 	Lifted = Keys.Num();
 	return true;
@@ -320,6 +418,12 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGradeJob& Job, ADumpTruck* Truck, const FVector& Lengths, double Swing)
 {
 	const bool bTruckAway = Truck && !Truck->IsParked();
+	const double SwingRate = Dt > 0.0 ? (Swing - SeenSwing) / Dt : 0.0;
+	SeenSwing = Swing;
+	if (Loading != ELoading::None)
+	{
+		return Load(Dt, Machine, Job, Truck, Lengths, Swing, SwingRate);
+	}
 	if (Next >= Keys.Num() && !bDone && Job.GetStage() != EJobStage::Done)
 	{
 		if (Job.GetGround().HeightsM.Num() == 0)
@@ -360,6 +464,10 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 		}
 		else if (Buckets < MaxBuckets && Passes < MaxPasses && Machine.GetPayloadKg() * Job.FillFactor(1.0) < FullEnough && PlanPass(Machine, Job, Lengths, Swing, Machine.GetPayloadKg()))
 		{
+			Loading = ELoading::Return;
+			LoadingTime = 0.0;
+			bFromTruck = false;
+			return FExcavatorLevers();
 		}
 		else if (Passes > 0 && Machine.GetPayloadKg() > LeastLoadKg)
 		{
@@ -368,10 +476,8 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 				// Loaded and ready. It digs while the truck is away, but can only wait to dump.
 				return FExcavatorLevers();
 			}
-			++Buckets;
-			BucketKg = Machine.GetPayloadKg();
-			TruckKg = Truck ? Truck->GetLoadKg() : 0.0;
-			PlanDump(Machine, Lengths, Swing);
+			StartLoading(Machine, Truck);
+			return FExcavatorLevers();
 		}
 		else if (Passes >= MaxPasses)
 		{
@@ -410,7 +516,9 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 	const FKey& Key = Keys[Next];
 	const auto At = [&](double Alpha, FVector& OutLengths, double& OutSwing)
 	{
-		const double A = Key.Pace == EPace::Steady ? Alpha : Key.Pace == EPace::SpeedUp ? Alpha * Alpha : Key.Pace == EPace::SlowToStop ? Alpha * (2.0 - Alpha) : FMath::SmoothStep(0.0, 1.0, Alpha);
+		// Up to speed in the first fifth, and down again in the last.
+		const auto Brisk = [](double X) { return X < 0.2 ? X * X / 0.32 : X < 0.8 ? (X - 0.1) / 0.8 : 1.0 - FMath::Square(1.0 - X) / 0.32; };
+		const double A = Key.Pace == EPace::Steady ? Alpha : Key.Pace == EPace::Brisk ? Brisk(Alpha) : Key.Pace == EPace::SpeedUp ? Alpha * Alpha : Key.Pace == EPace::SlowToStop ? Alpha * (2.0 - Alpha) : FMath::SmoothStep(0.0, 1.0, Alpha);
 		OutSwing = FMath::Lerp(Start.Swing, Key.Swing, A);
 		OutLengths = FMath::Lerp(Start.Lengths, Key.Lengths, A);
 		if (Key.bStraight)
@@ -456,18 +564,17 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 		LastTarget = Lengths;
 		LastSwing = Swing;
 		Keys.RemoveAt(0, Lifted);
-		Keys.Insert({ 2.0, FVector(Carry.X, Lengths.Y, Lengths.Z), Swing, false, FVector::ZeroVector }, 0);
+		Keys.Insert({ 2.0, FVector(IntoTruck.Carry.X, Lengths.Y, Lengths.Z), Swing, false, FVector::ZeroVector }, 0);
 		Next = Lifted = 0;
 		Time = Stalled = 0.0;
 	}
 	else if ((Time >= Key.Seconds && Behind < 1.0) || Stalled > GiveUpAfter)
 	{
 		Time = Stalled = 0.0;
-		// The truck leaves when it has no room for another bucket, as on a real job. Or when most of this one ran off the heap.
-		constexpr double Kept = 0.4;
-		if (++Next == Keys.Num() && bDumping && Truck && (Truck->IsFull(1.0 / Job.FillFactor(1.0)) || Truck->GetLoadKg() - TruckKg < Kept * BucketKg))
+		// With a full bucket there is no need to finish the last move. Lift and swing in one go.
+		if (++Next == Lifted - 1 && !bTruckAway && Machine.GetPayloadKg() * Job.FillFactor(1.0) >= FullEnough)
 		{
-			Truck->StartTrip();
+			StartLoading(Machine, Truck);
 		}
 	}
 	return Out;

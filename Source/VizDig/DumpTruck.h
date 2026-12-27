@@ -34,6 +34,9 @@ class VIZDIG_API ADumpTruck : public AActor
 public:
 	ADumpTruck();
 
+	/** Whether jobs are loaded into a truck. Without one, the dirt is piled beside the cut. Read when play begins. */
+	static bool IsUsed();
+
 	/** How far the truck reverses before it tips. */
 	UPROPERTY(EditAnywhere, Category = "Truck", meta = (ClampMin = "0", Units = "cm"))
 	double TripLength = 900.0;

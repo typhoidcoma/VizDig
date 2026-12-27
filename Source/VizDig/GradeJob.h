@@ -91,9 +91,11 @@ public:
 	int32 GetPitLevel() const { return PitNumber > 0 ? PitLevel : 0; }
 	/** Error before any digging. */
 	double GetStartRmsCm() const { return StartResult.RmsCm; }
-	/** Soil put in the truck since the job began. */
+	/** Soil put in the truck since the job began, or set down outside the pit if there is no truck. */
 	double GetMovedKg() const;
 	double GetTonnesPerHour() const;
+	/** How much of the cut is done, from 0 to 1. */
+	double GetCutDone() const;
 	FJobScore GetScore() const { return HasFailed() ? FJobScore() : ScoreJob(StartResult, Result, Timer.GetElapsed(), ParTime); }
 	/** This run, best earlier run by a person without grade assist, and best run by the script. Unset if there isn't one. */
 	FJobRun GetRun() const;
@@ -175,8 +177,12 @@ private:
 	TOptional<FJobRun> AssistBest;
 	TOptional<FJobRun> PersonBest;
 	TOptional<FJobRun> ScriptBest;
-	/** What the truck had moved before this job. */
+	/** Total when the job ended. */
 	double MovedAtEnd = 0.0;
+	/** Without a truck: set down outside the pit so far, and what the bucket carried out of the pit this time. */
+	void WatchPile();
+	double PiledKg = 0.0;
+	double CarriedOutKg = 0.0;
 	FString ReportPath;
 	bool bShowOverlay = true;
 };

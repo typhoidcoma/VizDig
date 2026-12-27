@@ -2,13 +2,34 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27: Grade first, trucks later
+
+- **Jobs pile the dirt beside the cut, with no truck.** That is how trenches are often dug, and it leaves one thing to learn: grade. Loading a truck will come back as a harder kind of job. Until then `VizDig.Truck 1` turns it on, and nothing about it was removed.
+- The script lays the dirt in a row along the cut. It aims to keep it 60 cm back from the edge, which is [OSHA's rule for trenches](https://www.osha.gov/laws-regs/regulations/standardnumber/1926/1926.651). Nothing checks that yet, for the script or for a person.
+- Best runs with and without a truck are kept apart.
+- **The script swings, dumps and comes back at full lever.** It used to follow a timed plan that used about a quarter of the machine's strength. Now it watches where the bucket is, and the pumps, swing motor and weight set the pace. None of the machine's limits changed.
+- **It only goes in on its teeth in deep layers.** In the last thin layer that left more loose dirt behind, and the grade got worse: 58% in tolerance against 63%.
+
+The standard job, one run each. None of them wore the machine:
+
+| | Score | Within 3 cm | RMS | Time |
+|---|---|---|---|---|
+| Truck, before | 76.1 | 63% | 3.8 cm | 522 s |
+| Truck, now | 75.8 | 63% | 3.8 cm | 384 s |
+| Pile, now | 75.2 | 62% | 3.8 cm | 382 s |
+| Pile, again | 76.7 | 64% | 3.8 cm | 366 s |
+
+To the pile, a load takes about 3 s to lift and swing, 3 s to dump and 4 s to come back. A clip of a real machine trenching shows about 3, 2.5 and 4 s. Digging is still slower than an operator, because a shallow pit takes two pulls to fill the bucket. `ScriptRun.json` is now the pile run. Levels 2 to 5 have not been scored with this version.
+
+- **The job report has the score at the top**, up to 7 cycles, and columns that line up.
+
 ## 2026-12-27: Lumpier dirt, a steadier truck, and an assist like the real one
 
 - **Grade assist also works the bucket.** Within 10 cm of grade, moving only the stick runs the boom to follow the grade and the bucket to keep its angle, as [Caterpillar's does](https://www.cat.com/en_US/products/new/technology/grade/grade/15969804.html). The stick slows down when the bucket can't turn back fast enough. Holding the button pauses it, and a tap turns it off. It is still off by default and scored separately.
 - **Dirt has lumps.** Some particles are drawn as one rough piece up to about 25 cm across, and a few of those are pale rocks. Whole patches of ground are lumpier than others. This is only how it looks: the solver still knows one kind of dirt, and a rock can't stop a tooth.
 - **The truck no longer shakes when it dumps.** It rolled by up to 5.9 degrees, about three times a second, because the springs treated a load in a raised bed as if it sat low. The load's height now counts, and the roll stays under 0.25 degrees. `VizDig.Machine.TruckSettlesUnderLoad` checks it.
 - **The truck's rams are two parts each side, aimed from pin to pin.** They lean outward, and the rods used to run beside their barrels.
-- **The script digs more like an operator.** It goes in on the teeth, curls through the pull, cuts deeper layers, and swings to the truck in one move when it can. A cycle with one pull takes about 29 s. Caterpillar's Performance Handbook puts a typical one for this size at 19 to 22 s. This version has not been scored on a full job, so the results in the README are from the version before it.
+- **The script digs more like an operator.** It goes in on the teeth, curls through the pull, cuts deeper layers, and swings to the truck in one move when it can. A cycle with one pull takes about 29 s. Caterpillar's Performance Handbook puts a typical one for this size at 19 to 22 s.
 
 ## 2026-12-27: The script can dig the deep pits
 

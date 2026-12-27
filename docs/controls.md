@@ -10,7 +10,7 @@ The levers follow the ISO layout, as in most excavator cabs. The same list is in
 | Bucket curl, dump | Right stick, left and right | Left, Right |
 | Left track | LT. Hold LB as well to go back | Hold Space, then W, S to drive |
 | Right track | RT. Hold RB as well to go back | Hold Space, then A, D to turn |
-| Send the truck | A | T |
+| Send the truck, on jobs that have one | A | T |
 | Grade assist on or off. Hold to pause it | B | F |
 | Grade colors on the ground | X | G |
 | Cut and fill map, or the cab lidar | View | L |

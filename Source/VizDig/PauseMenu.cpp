@@ -1,5 +1,6 @@
 #include "PauseMenu.h"
 
+#include "DumpTruck.h"
 #include "EngineUtils.h"
 #include "Excavator.h"
 #include "GameFramework/PlayerController.h"
@@ -22,9 +23,9 @@ namespace
 	struct FControl { const TCHAR* Action; const TCHAR* Pad; const TCHAR* Keys; };
 	struct FControlGroup { const TCHAR* Name; TArray<FControl> Controls; };
 
-	const TArray<FControlGroup>& Controls()
+	TArray<FControlGroup> Controls()
 	{
-		static const TArray<FControlGroup> Groups = {
+		TArray<FControlGroup> Groups = {
 			{ TEXT("ARM"), {
 				{ TEXT("Swing left, right"), TEXT("[Left stick] left, right"), TEXT("[A] [D]") },
 				{ TEXT("Stick out, in"), TEXT("[Left stick] up, down"), TEXT("[W] [S]") },
@@ -43,6 +44,10 @@ namespace
 				{ TEXT("Next view"), TEXT("[Y]"), TEXT("[1] [2] [3]") },
 				{ TEXT("Look around"), TEXT("[D-pad]"), TEXT("Mouse") },
 				{ TEXT("Zoom"), TEXT("Click [Right stick]"), TEXT("Mouse wheel") } } } };
+		if (!ADumpTruck::IsUsed())
+		{
+			Groups[2].Controls.RemoveAt(0);
+		}
 		return Groups;
 	}
 

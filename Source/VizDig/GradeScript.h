@@ -10,7 +10,7 @@ class AGradeJob;
  * Digs a job's target grade by fixed rules. A long area is dug from several places, backing up in between.
  * What it can reach from one place is split into lanes, one bucket wide, fanning out from the machine.
  * Each pass goes to the lane with the most left to cut that still fits in the bucket. Like an operator, it keeps a light
- * bucket in the cut and takes another pass instead of swinging a few shavings to the truck.
+ * bucket in the cut and takes another pass instead of swinging a few shavings away.
  * It only moves the levers, so the machine's speed, strength and limits apply as they do to a person.
  * It is a script, not autonomy: it uses the measured ground to choose a lane and to stop, and nothing else.
  */
@@ -23,7 +23,7 @@ public:
 
 private:
 	/** How a move spreads its speed. Heavy arms need the ends eased, or they run past the turn. */
-	enum class EPace : uint8 { Steady, SpeedUp, SlowToStop, EaseBothEnds };
+	enum class EPace : uint8 { Steady, SpeedUp, SlowToStop, EaseBothEnds, Brisk };
 	struct FKey
 	{
 		double Seconds;
@@ -56,9 +56,15 @@ private:
 	void PlanLanes(const AExcavator& Machine, const AGradeJob& Job);
 	/** One pass with LoadKg already in the bucket. Returns false if no lane is worth one, or if what is left there would not fit. */
 	bool PlanPass(const AExcavator& Machine, const AGradeJob& Job, const FVector& Lengths, double Swing, double LoadKg);
-	/** Swing to the truck, dump and come back. */
-	void PlanDump(const AExcavator& Machine, const FVector& Lengths, double Swing);
-	void AddPose(const AExcavator& Machine, double Seconds, const FVector& To, double ToSwing);
+	/**
+	 * Swing to the truck or the pile, dump and come back. Digging follows a timed plan, but here the levers go all the way over and it watches where
+	 * the bucket is, as an operator does. So the pumps, the swing motor and the weight in the bucket set the pace.
+	 */
+	enum class ELoading : uint8 { None, Swing, Empty, Return };
+	void StartLoading(const AExcavator& Machine, const ADumpTruck* Truck);
+	FExcavatorLevers Load(double Dt, const AExcavator& Machine, AGradeJob& Job, ADumpTruck* Truck, const FVector& Lengths, double Swing, double SwingRate);
+	/** Levers that take the arm to a pose as fast as its cylinders go. */
+	FExcavatorLevers FullSpeed(const AExcavator& Machine, const FVector& Lengths, const FVector& To, double& OutSeconds) const;
 	/** The shortest a move can take. Peak is its top speed over its average. */
 	double Fastest(const AExcavator& Machine, const FVector& To, double Peak) const;
 
@@ -90,8 +96,13 @@ private:
 	double TruckKg = 0.0;
 	/** Passes since the last dump. */
 	int32 Passes = 0;
-	/** The moves under way end at the truck. */
-	bool bDumping = false;
+	ELoading Loading = ELoading::None;
+	double LoadingTime = 0.0;
+	/** Coming back from the truck, not from the end of another pass. */
+	bool bFromTruck = false;
+	double SeenSwing = 0.0;
+	/** Where this load goes, in degrees. */
+	double DumpSwing = 0.0;
 	bool bSentOff = false;
 	bool bDone = false;
 	FVector LastTarget = FVector::ZeroVector;

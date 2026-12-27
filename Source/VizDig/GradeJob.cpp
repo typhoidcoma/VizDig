@@ -110,7 +110,7 @@ void AGradeJob::Restart()
 		Machine->GetLidar()->Forget();
 	}
 	bScripted = bAssisted = false;
-	SetupSeconds = 0.0;
+	SetupSeconds = PiledKg = CarriedOutKg = 0.0;
 	FailedBy.Reset();
 	FailedWhy.Reset();
 	SinceDone = 0.0;
@@ -162,7 +162,30 @@ void AGradeJob::Fail(const FString& What, const FString& Why)
 
 double AGradeJob::GetMovedKg() const
 {
-	return Stage == EJobStage::Done ? MovedAtEnd : Truck.IsValid() ? Truck->GetMovedKg() : 0.0;
+	return Stage == EJobStage::Done ? MovedAtEnd : Truck.IsValid() ? Truck->GetMovedKg() : PiledKg;
+}
+
+double AGradeJob::GetCutDone() const
+{
+	return StartResult.CutM3 > 0.0 ? FMath::Clamp(1.0 - Result.CutM3 / StartResult.CutM3, 0.0, 1.0) : 0.0;
+}
+
+void AGradeJob::WatchPile()
+{
+	const FVector At = Pit->Soil->GetComponentTransform().InverseTransformPosition(Machine->GetBucketLocation());
+	const double Kg = FMath::Max(0.0, Machine->GetPayloadKg());
+	if (FMath::Abs(At.X) < Pit->Soil->PitSize.X / 2 && FMath::Abs(At.Y) < Pit->Soil->PitSize.Y / 2)
+	{
+		CarriedOutKg = 0.0;
+		return;
+	}
+	// The reading jitters, so only a new low counts.
+	if (CarriedOutKg == 0.0)
+	{
+		CarriedOutKg = Kg;
+	}
+	PiledKg += FMath::Max(0.0, CarriedOutKg - Kg);
+	CarriedOutKg = FMath::Min(CarriedOutKg, Kg);
 }
 
 double AGradeJob::GetTonnesPerHour() const
@@ -241,6 +264,13 @@ void AGradeJob::ReadRun(const FString& File)
 	{
 		return;
 	}
+	// Runs from before there was a choice all had a truck.
+	bool bTruck = true;
+	Root->TryGetBoolField(TEXT("truck"), bTruck);
+	if (bTruck != ADumpTruck::IsUsed())
+	{
+		return;
+	}
 	bool bFailed = false;
 	if (Root->TryGetBoolField(TEXT("failed"), bFailed) && bFailed)
 	{
@@ -298,6 +328,7 @@ void AGradeJob::Tick(float DeltaSeconds)
 	SinceDone += Stage == EJobStage::Done ? DeltaSeconds : 0.0;
 	if (Stage != EJobStage::Done && !ULoadingScreen::IsUp(GetWorld()))
 	{
+		WatchPile();
 		FCycleSample Now;
 		Now.PayloadKg = Machine->GetPayloadKg();
 		// Leaning on the bucket on the way over doesn't start the job.
@@ -318,7 +349,7 @@ void AGradeJob::Tick(float DeltaSeconds)
 		bAssisted |= Stage == EJobStage::Working && Machine->IsAssisting();
 		if (const TOptional<double> Left = GetTimeLeft(); Left.IsSet() && *Left <= 0.0)
 		{
-			Fail(TEXT("You ran out of time"), FString::Printf(TEXT("The limit was %.0f minutes"), TimeLimit * ParTime / 60.0));
+			Fail(TEXT("You ran out of time"), FString::Printf(TEXT("The limit was %d:%02d"), int32(TimeLimit * ParTime) / 60, int32(TimeLimit * ParTime) % 60));
 		}
 	}
 	if (Pit->Soil->GetSurface(Ground))
@@ -331,7 +362,7 @@ void AGradeJob::Tick(float DeltaSeconds)
 			{
 				StartResult = Result;
 			}
-			// Only between loads, once the last dirt has landed in the truck.
+			// Only between loads, once the last dirt has landed.
 			if (Stage == EJobStage::Working && bScripted && Timer.GetCurrent().Seconds[int32(ECyclePhase::Return)] > 1.5 && HasReachedGoal())
 			{
 				Finish();
@@ -427,6 +458,7 @@ void AGradeJob::WriteReport()
 	Json->WriteValue(TEXT("site_seed"), GetSiteSeed());
 	Json->WriteValue(TEXT("driver"), bScripted ? TEXT("script") : TEXT("person"));
 	Json->WriteValue(TEXT("grade_assist"), bAssisted);
+	Json->WriteValue(TEXT("truck"), Truck.IsValid());
 	Json->WriteValue(TEXT("failed"), HasFailed());
 	if (HasFailed())
 	{

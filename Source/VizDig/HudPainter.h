@@ -114,6 +114,12 @@ struct FHudPainter
 		return Size.X;
 	}
 
+	/** The same, but Position is at half the text's height. For a row of things of different sizes. */
+	float Middle(const FString& Words, const FVector2f& Position, const FSlateFontInfo& Font, const FLinearColor& Color, EAlign Align = EAlign::Left)
+	{
+		return Text(Words, Position - FVector2f(0.f, 0.5f * Measure(Words, Font).Y), Font, Color, Align);
+	}
+
 	/** A number with its unit, sharing a baseline. Returns the width. */
 	float Value(const FString& Digits_, const TCHAR* Unit, const FVector2f& Position, float Size, const FLinearColor& Color, EAlign Align = EAlign::Left)
 	{

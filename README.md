@@ -2,16 +2,16 @@
 
 # VizDig
 
-An excavator and dirt simulator in Unreal Engine 5.9. Dig a pit to grade, load the truck, and see how close you got.
+An excavator and dirt simulator in Unreal Engine 5.9. Dig a pit to grade, pile the dirt beside it, and see how close you got.
 
-![In the game: loading the truck, with the grade map and cycle times on screen](docs/images/digging.jpg)
+![In the game: piling dirt beside the cut, with the grade map and cycle times on screen](docs/images/digging.jpg)
 
 - The dirt is about 930,000 particles, simulated live on the GPU.
 - The excavator is a 36-tonne machine driven by its cylinders and pumps. Dig too hard and the arm stalls or the tracks lift.
 - The tracks sink into loose dirt and pack it down.
 - Grade is scanned as you dig. The standard job allows 3 cm, about a tenth of a foot.
 - There are five levels of random pits.
-- You can fail: burst a cylinder, crack the frame, hit something, swing a load over the truck's cab or run out of time. The rules come from Caterpillar's operator's manual.
+- You can fail: burst a cylinder, crack the frame, hit something or run out of time. The rules come from Caterpillar's operator's manual.
 - The engine, hydraulics, tracks and dirt are real recordings, driven by what the machine is doing.
 - A simulated lidar on the cab maps the ground, noise and blind spots included.
 
@@ -23,11 +23,11 @@ A script runs the standard job through the same levers you use. The pit is 5.6 x
 
 | | |
 |---|---|
-| Score | 76.1 out of 100 |
-| Area within 3 cm | 63%. The goal is 80%, so it misses |
+| Score | 75.2 out of 100 |
+| Area within 3 cm | 62%. The goal is 80%, so it misses |
 | RMS grade error | 3.8 cm |
-| Dirt moved | 14.2 t in 11 buckets |
-| Time | 8 min 42 s |
+| Dirt moved | 14.5 t in 11 buckets |
+| Time | 6 min 22 s |
 
 ## How close is the machine?
 
@@ -46,7 +46,7 @@ A script runs the standard job through the same levers you use. The pit is 5.6 x
 - The soil squashes more than real ground does. That's what lets it run live.
 - Only dirt in the pit gives way under the tracks.
 - The machine can lean, but it can't roll over.
-- The truck drives a fixed path.
+- Loading a truck works, but it is off for now. `VizDig.Truck 1` in the console brings it back, on a fixed path.
 
 ## Run it
 

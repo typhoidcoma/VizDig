@@ -9,6 +9,13 @@
 #include "SiteEffects.h"
 #include "SoilPit.h"
 
+static TAutoConsoleVariable<int32> CVarTruck(TEXT("VizDig.Truck"), 0, TEXT("1 loads the dirt into a dump truck. 0 piles it beside the cut. Takes effect when play begins."));
+
+bool ADumpTruck::IsUsed()
+{
+	return CVarTruck.GetValueOnGameThread() != 0;
+}
+
 namespace
 {
 	/** The model was measured at 1.87 m tires, then scaled to the 1.6 m tires of a 25-tonne hauler. */
@@ -147,6 +154,11 @@ void ADumpTruck::PoseParts()
 void ADumpTruck::BeginPlay()
 {
 	Super::BeginPlay();
+	if (!IsUsed())
+	{
+		Destroy();
+		return;
+	}
 	Home = GetActorTransform();
 	TInlineComponentArray<UStaticMeshComponent*> Meshes(this);
 	for (UStaticMeshComponent* Mesh : Meshes)
