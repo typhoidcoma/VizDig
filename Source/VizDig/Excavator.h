@@ -206,6 +206,8 @@ public:
 	bool IsAssisting() const { return bAssisting; }
 	/** A script is working the levers. */
 	static bool IsScripted();
+	/** Most scripts only show the digging, so they start in place. */
+	static bool StartsInPlace();
 	/** The looping demo, where the truck leaves after two buckets only to show its trip. */
 	static bool IsShortDemo();
 	/** The middle of the bucket, in world space. */
@@ -240,6 +242,8 @@ private:
 	void RollTracks(double Ahead, double Right);
 	/** Moves the machine through one slice of a frame. */
 	void Work(double Dt, const FExcavatorLevers& Levers);
+	/** Levers to drive from a random start to the dig, for the demo that tests the starts. */
+	FExcavatorLevers DriveIn();
 	/** Dust from soil falling out of the bucket. */
 	void DustFromBucket(double Dt);
 	/** Engine, hydraulics, tracks and dirt, as loud as the machine is working. */
@@ -315,6 +319,8 @@ private:
 	/** Half the height of the model's tracks, in centimeters. Measured from the mesh. */
 	double TrackRadius = 0.0;
 	double HeldShare[4] = {};
+	/** The same, smoothed for longer, for wear. */
+	double StrainShare[4] = {};
 	/** Speed of the drive last frame, in m/s. */
 	double LastDriveSpeed = 0.0;
 	/** Keep the lifting and sliding messages up briefly. */
@@ -335,6 +341,9 @@ private:
 	bool bAssisting = false;
 	TSharedPtr<class FGradeScript> GradeScript;
 	double DemoTime = 0.0;
+	/** Where the drive-in demo goes next. */
+	TArray<FVector2D> Route;
+	bool bDroveIn = false;
 	int32 DemoLoads = 0;
 	/** Smoothed soil load on the boom, stick and bucket cylinders in newtons, and on the swing in newton-meters. */
 	double Loads[4] = {};

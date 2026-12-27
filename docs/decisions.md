@@ -2,6 +2,18 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27: The script can dig the deep pits
+
+The script burst the boom cylinder on levels 4 and 5. It was the script's fault, and the machine was right to break.
+
+- **It keeps the bucket tilted until its heel is clear of the bank.** Laid flat at the far end of a deep cut, the heel lands on dirt that hasn't been dug and lifts the machine. This only applies to banks over 35 cm, so the standard pit is dug as before.
+- **It no longer pushes down harder when the bucket lifts the machine.** It allows for how high the machine stands, and took being jacked up for standing high. That allowance now stops at 5 cm.
+- **Deep pits get up to five finishing passes** instead of three, because the bank keeps crumbling onto the floor.
+- **Cylinder wear follows a load averaged over about 0.1 s.** Ramming the pit's wall still costs a lot: 29% of the stick cylinder in one run.
+- **`VizDig.Machine.Demo 12` drives in from a random start and then digs.** It checks that a start can be driven from. It uses the same search that places the starts.
+
+Results are in [soil-test.md](soil-test.md). Level 5 still misses its goal by a lot.
+
 ## 2026-12-26: Loads count the heap, and heaps come to rest
 
 - **The scale counts dirt heaped above the rim**, in the bucket and in the truck. It used to stop at the rim. On one full dig the pit lost 13.1 t and the scale showed 11.5 t. The truck's springs, which feel the soil's real force, gave it away. The two now agree within about 3%.

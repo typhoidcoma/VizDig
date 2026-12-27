@@ -156,7 +156,11 @@ public:
 	 */
 	bool FindStart(int32 Number, int32 Level, const FTransform& Work, const FBox2D& KeepOff, FTransform& Out) const;
 	/** Whether the tracks fit all the way from one place to another. */
-	bool CanDriveBetween(const FVector2D& From, const FVector2D& To) const;
+	bool CanDriveBetween(const FVector2D& From, const FVector2D& To) const { return FindRoute(From, To).Num() > 0; }
+	/** Room around a machine standing or driving here, counting the truck's lane as taken. */
+	bool HasRoom(const FVector2D& P, double Radius) const;
+	/** Places to drive to in turn, in straight lines, ending at To. Empty if there is no way. */
+	TArray<FVector2D> FindRoute(const FVector2D& From, const FVector2D& To) const;
 
 	/** A number that changes if anything about the site does. */
 	uint32 Hash() const;
@@ -182,8 +186,6 @@ private:
 
 	double Noise(const FVector2D& P, double Size, int32 Layer) const;
 	double PadDistance(const FVector2D& P) const;
-	/** Room around a machine standing or driving here, counting the truck's lane as taken. */
-	bool HasRoom(const FVector2D& P, double Radius) const;
 	void MapObstacles();
 	/** Ground before the road is graded through it. */
 	double Natural(const FVector2D& P, FSiteGround* Out = nullptr) const;

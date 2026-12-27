@@ -124,7 +124,7 @@ A part that reaches 100% ends the job. So does any of these:
 
 When a cylinder bursts, oil sprays from its seal and the arm sags on its own weight. Real oil at that pressure leaves as a fine jet that can cut skin. Ours is slower, so that you can see it.
 
-The manual gives no amounts. How much wear each mistake costs is our estimate, and it is far faster than real wear, which takes months. `VizDig.Machine.AbuseBreaksIt` checks it. In the game, `VizDig.Machine.Demo` 7 to 11 ram the pit's wall, slam the bucket, swing into the pit's sides, swing a load over the cab and jack the machine up. The 35° lean is the one we have not reached by driving.
+The manual gives no amounts. How much wear each mistake costs is our estimate, and it is far faster than real wear, which takes months. `VizDig.Machine.AbuseBreaksIt` checks it. Wear follows a load averaged over about 0.1 s, because a valve sheds a shorter jolt. In the game, `VizDig.Machine.Demo` 7 to 11 ram the pit's wall, slam the bucket, swing into the pit's sides, swing a load over the cab and jack the machine up. The 35° lean is the one we have not reached by driving.
 
 ## The dirt
 

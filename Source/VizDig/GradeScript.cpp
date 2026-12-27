@@ -19,12 +19,17 @@ namespace
 	/** The first pass with the teeth down rakes below the bucket's floor, so it leaves this much to shave off. */
 	constexpr double LeaveCm = 4.5;
 	constexpr int32 MaxFinalPasses = 3;
+	constexpr int32 MoreForTallBanks = 2;
 	constexpr int32 MaxBuckets = 60;
 	/** A bucket at least this full goes to the truck, because a fuller one pours out when it is set down for another pass.
 	 * A pass is only added if the total should stay under the second figure. */
 	constexpr double FullEnough = 0.7;
 	constexpr double MostFull = 1.0;
 	constexpr int32 MaxPasses = 4;
+	/** Length of the bucket's flat floor behind its teeth, in centimeters. */
+	constexpr double FloorLength = 133.0;
+	/** Banks taller than this hold the machine up on the bucket's heel, and keep crumbling onto the finished floor. Centimeters. */
+	constexpr double TallBank = 35.0;
 	/** Less than this isn't worth a trip to the truck. */
 	constexpr double LeastLoadKg = 150.0;
 	/** Half the width a pass can be trusted to clear, in centimeters. The bucket's sides reach a little further. */
@@ -183,13 +188,14 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	const FSoilHeightfield& Ground = Job.GetGround();
 	const FGradeTarget Target = Job.GetTarget();
 	FLane* Lane = nullptr;
+	const int32 MostPasses = MaxFinalPasses + (100.0 * Target.Depth > TallBank ? MoreForTallBanks : 0);
 	double MostCut = 0.0, Left = 0.0;
 	const bool bLoaded = LoadKg > LeastLoadKg;
 	const double RoomM3 = bLoaded ? (MostFull / Job.FillFactor(1.0) - LoadKg) / Job.GetPit()->Soil->GetDensity() : UE_BIG_NUMBER;
 	for (FLane& Try : Lanes)
 	{
 		// The bucket goes in flatter with a load in it, and its floor can come down on ground that isn't dug yet. After a jam, come back empty.
-		if (Try.TimesStuck > (bLoaded ? 0 : 2) || Try.FinalPasses >= MaxFinalPasses)
+		if (Try.TimesStuck > (bLoaded ? 0 : 2) || Try.FinalPasses >= MostPasses)
 		{
 			continue;
 		}
@@ -260,13 +266,22 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 			UE_LOG(LogTemp, Warning, TEXT("Grade script can't put the bucket %.0f cm out and %.0f cm up at %.0f degrees."), Reach, Height, Pitch);
 		}
 	};
+	// The heel is behind the teeth, still over the bank at the far end. Too flat, it lands on the bank and lifts the machine off its tracks.
+	const double Bank = FMath::Max(0.0, -Floor(Far));
+	const double HeelClears = Bank > TallBank ? FMath::RadiansToDegrees(FMath::Asin(FMath::Min(0.6, (Bank + 3.0) / FloorLength))) : 0.0;
 	// With dirt already on its floor, the bucket goes in flatter so it doesn't pour out.
-	const double Entry = bLoaded ? 14.0 : 25.0;
+	const double Entry = FMath::Max(bLoaded ? 14.0 : 25.0, HeelClears);
 	Bucket(FMath::Max(2.0, SwingTime(Swing - At)), Far + 34, 30, Entry, false, EPace::EaseBothEnds);
 	Bucket(1.2, Far + 34, Floor(Far + 34), Entry);
 	const double Cutting = bShave ? 1.0 : 6.0;
-	Bucket(1.0, Far - 5, Floor(Far - 5), 14);
-	Bucket(0.7, Far - 45, Floor(Far - 45), 7);
+	// Tilted, the teeth rake and leave loose dirt behind, so they finish lower than a flat bucket does.
+	const double Rake = bShave && HeelClears > 0.0 ? 4.0 : 0.0;
+	Bucket(1.0, Far - 5, Floor(Far - 5) - Rake, FMath::Max(14.0, HeelClears));
+	Bucket(0.7, Far - 45, Floor(Far - 45) - Rake, FMath::Max(7.0, HeelClears));
+	if (HeelClears > 0.0 && Far - FloorLength > Near)
+	{
+		Bucket(1.3, Far - FloorLength, Floor(Far - FloorLength) - Rake, HeelClears);
+	}
 	if (bShave)
 	{
 		// Not until the heel, which is well behind the teeth, is off the bank at the far end.
@@ -382,7 +397,9 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 		{
 			// Lines are measured from level ground, and the machine may lean on it.
 			FVector Line = FMath::Lerp(Start.Line, Key.Line, A);
-			Line.Y -= StandsUp + Rises * Line.X;
+			// Not when the bucket is what holds it up, or reaching lower would jack it up further.
+			constexpr double MostUneven = 5.0;
+			Line.Y -= FMath::Min(StandsUp + Rises * Line.X, MostUneven);
 			SolveLowest(Line, OutLengths);
 		}
 	};

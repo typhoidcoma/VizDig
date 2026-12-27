@@ -735,39 +735,80 @@ bool FSiteLayout::HasRoom(const FVector2D& P, double Radius) const
 	return true;
 }
 
-bool FSiteLayout::CanDriveBetween(const FVector2D& From, const FVector2D& To) const
+TArray<FVector2D> FSiteLayout::FindRoute(const FVector2D& From, const FVector2D& To) const
 {
 	// Half the machine's width and some to spare.
 	constexpr double Wide = 260.0;
 	const FIntPoint Size(FMath::CeilToInt32(Pad.GetSize().X / MachineStep), FMath::CeilToInt32(Pad.GetSize().Y / MachineStep));
 	const auto CellAt = [&](const FVector2D& P) { return FIntPoint(FMath::Clamp(FMath::FloorToInt32((P.X - Pad.Min.X) / MachineStep), 0, Size.X - 1), FMath::Clamp(FMath::FloorToInt32((P.Y - Pad.Min.Y) / MachineStep), 0, Size.Y - 1)); };
 	const FIntPoint First = CellAt(From), Goal = CellAt(To);
-	TArray<bool> Seen;
-	Seen.SetNumZeroed(Size.X * Size.Y);
+	const auto Middle = [&](const FIntPoint& Cell) { return Pad.Min + (FVector2D(Cell) + 0.5) * MachineStep; };
+	// The cell before each one, plus one. 0 is not seen yet.
+	TArray<int32> Before;
+	Before.SetNumZeroed(Size.X * Size.Y);
 	TArray<FIntPoint> Open = { First };
-	Seen[First.Y * Size.X + First.X] = true;
+	Before[First.Y * Size.X + First.X] = First.Y * Size.X + First.X + 1;
 	for (int32 I = 0; I < Open.Num(); ++I)
 	{
 		const FIntPoint At = Open[I];
 		if (At == Goal)
 		{
-			return true;
+			TArray<FVector2D> Cells;
+			for (FIntPoint Cell = Goal; Cell != First;)
+			{
+				Cells.Insert(Cell == Goal ? To : Middle(Cell), 0);
+				const int32 Last = Before[Cell.Y * Size.X + Cell.X] - 1;
+				Cell = FIntPoint(Last % Size.X, Last / Size.X);
+			}
+			if (Cells.IsEmpty())
+			{
+				return { To };
+			}
+			// Skip the cells that a straight line passes with room to spare.
+			TArray<FVector2D> Route;
+			FVector2D Here = From;
+			for (int32 Next = 0; Next < Cells.Num(); ++Next)
+			{
+				const auto IsStraight = [&](const FVector2D& There)
+				{
+					const double Far = FVector2D::Distance(Here, There);
+					for (double Along = 0.0; Along < Far - MachineStep; Along += 50.0)
+					{
+						if (!HasRoom(FMath::Lerp(Here, There, Along / Far), Wide))
+						{
+							return false;
+						}
+					}
+					return true;
+				};
+				for (int32 Later = Cells.Num() - 1; Later > Next; --Later)
+				{
+					if (IsStraight(Cells[Later]))
+					{
+						Next = Later;
+						break;
+					}
+				}
+				Here = Cells[Next];
+				Route.Add(Here);
+			}
+			return Route;
 		}
 		for (const FIntPoint& Way : { FIntPoint(1, 0), FIntPoint(-1, 0), FIntPoint(0, 1), FIntPoint(0, -1) })
 		{
 			const FIntPoint To2 = At + Way;
-			if (To2.X < 0 || To2.Y < 0 || To2.X >= Size.X || To2.Y >= Size.Y || Seen[To2.Y * Size.X + To2.X])
+			if (To2.X < 0 || To2.Y < 0 || To2.X >= Size.X || To2.Y >= Size.Y || Before[To2.Y * Size.X + To2.X] != 0)
 			{
 				continue;
 			}
-			Seen[To2.Y * Size.X + To2.X] = true;
-			if (To2 == Goal || HasRoom(Pad.Min + FVector2D(To2.X + 0.5, To2.Y + 0.5) * MachineStep, Wide))
+			Before[To2.Y * Size.X + To2.X] = At.Y * Size.X + At.X + 1;
+			if (To2 == Goal || HasRoom(Middle(To2), Wide))
 			{
 				Open.Add(To2);
 			}
 		}
 	}
-	return false;
+	return {};
 }
 
 bool FSiteLayout::FindStart(int32 Number, int32 Level, const FTransform& Work, const FBox2D& KeepOff, FTransform& Out) const

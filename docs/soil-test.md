@@ -302,6 +302,25 @@ Limits:
 - A heap still creeps a little, up to about 2 kg/s.
 - Loads tipped onto a full bed lose 100 to 280 kg over the side. The script always dumps in the same spot.
 
+## Harder pits and random starts (2026-12-27)
+
+The script, one run each. Levels 2 to 5 are random pit 3.
+
+| Pit | Score | In tolerance | RMS | Time | Buckets | Worst wear | Before |
+|---|---|---|---|---|---|---|---|
+| Standard, 30 cm deep | 76.1 | 63% within ±3 cm | 3.8 cm | 522 s | 11 | 0 | 76.8 |
+| Level 2, 25 cm deep, driven in from a random start | 79.1 | 75% within ±4 cm | 3.5 cm | 322 s | 6 | 0 | 80.1, started in place |
+| Level 3, 35 cm deep, 1% slope | 70.9 | 53% within ±3 cm | 4.2 cm | 481 s | 9 | 0 | 70.2 |
+| Level 4, 50 cm deep, 2% slope | 73.8 | 62% within ±3 cm | 3.4 cm | 936 s | 23 | 0 | Boom cylinder burst |
+| Level 5, 50 cm deep, 6% slope | 59.1 | 39% within ±2.5 cm | 5.4 cm | 1,405 s | 56 | 0 | Boom cylinder burst |
+
+Random starts: the script drove in from 12 of them, across all five levels. Ten parked the first time. The other two swung the tail into the truck, because the script turned around beside it. It now turns where the tail has room, and both parked within 5 cm. Two of the ten were driven again after that change, and parked.
+
+Limits:
+
+- Every level misses the 80% goal. Most of the miss on the deep pits is dirt left high at the far end of each cut.
+- The script took longer than the target time on levels 2, 4 and 5. On level 2, 32 s of that was the drive in.
+
 ## Still to test
 
 - c. Heightfield and hand-off, with exact volume accounting
