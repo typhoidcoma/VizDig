@@ -27,7 +27,7 @@ Log each third-party asset here before importing it. Confirm the license on the 
 | barrel_03 | https://polyhaven.com/a/barrel_03 | Serhii Khromov | CC0 | 2026-12-26 | `Content/VizDig/Site`, drums |
 | old_tyre | https://polyhaven.com/a/old_tyre | MP | CC0 | 2026-12-26 | `Content/VizDig/Site`, tires |
 | kloofendal_48d_partly_cloudy_puresky | https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky | Greg Zaal, Jarod Guest | CC0 | 2026-12-26 | `Content/VizDig/Site`, sky |
-| VizDig logo and splash | Supplied by the project owner; copies in `SourceAssets/brand` | Supplied by the project owner | Project artwork | 2026-12-26 | `Content/VizDig/UI`, loading screen, README banner |
+| VizDig logo and splash | Made for this project; copies in `SourceAssets/brand` | Tyler Esselstrom | Project artwork, all rights reserved | 2026-12-26 | `Content/VizDig/UI`, loading screen, README banner |
 | Parked excavator and truck | Merged from the two machines at the top of this table | sarvesh903; TG13730 | CC Attribution 4.0 (credit required) | 2026-12-26 | `Content/VizDig/Site/Meshes` |
 
 ## Sounds
