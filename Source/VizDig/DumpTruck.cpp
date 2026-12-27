@@ -82,9 +82,21 @@ FTransform ADumpTruck::BedFrame() const
 	return FTransform(SideTurn(FMath::DegreesToRadians(Tip)), ToModel(Hinge)) * Suspension.GetSway() * GetActorTransform();
 }
 
+void ADumpTruck::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	// So that the parts line up in the editor too.
+	PoseParts();
+}
+
 void ADumpTruck::ApplyPose()
 {
 	SetActorLocation(Home.TransformPosition(FVector(0.0, -Travel, 0.0)));
+	PoseParts();
+}
+
+void ADumpTruck::PoseParts()
+{
 	const double Angle = FMath::DegreesToRadians(Tip);
 	const FTransform Sway = Suspension.GetSway();
 	const auto Set = [&](USceneComponent* Part, const FTransform& Rest)

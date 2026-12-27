@@ -82,12 +82,14 @@ public:
 	void Reset();
 
 	virtual void BeginPlay() override;
+	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
 	USceneComponent* FindPart(const TCHAR* PartName) const;
 	FTransform BedFrame() const;
 	void ApplyPose();
+	void PoseParts();
 	/** The body moves on its springs under the load and the brakes. */
 	void Sway(double Dt);
 	/** Drives, tips and parks. */
