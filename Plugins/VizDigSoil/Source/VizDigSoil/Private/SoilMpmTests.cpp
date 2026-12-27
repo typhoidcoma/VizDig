@@ -1421,4 +1421,78 @@ bool FVizDigSoilColumnTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilWallsTest, "VizDig.Soil.WallsReadSharp", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilWallsTest::RunTest(const FString& Parameters)
+{
+	// Ground made by hand, smeared the way the scan smears it, has to come back as it was made.
+	FSoilMpmSettings Settings;
+	Settings.CellSizeM = 0.1f;
+	Settings.GridSize = FIntVector(77, 63, 60);
+	Settings.bHasPit = true;
+	Settings.GroundM = 1.6f;
+	Settings.PitMinM = FVector2f(1.3f, 1.3f);
+	Settings.PitMaxM = FVector2f(6.3f, 4.9f);
+	const FIntVector Size = Settings.SurfaceSize();
+	const double H = Settings.CellSizeM;
+	const double FloorM = Settings.SurfaceMin().Z * H - Settings.GroundM;
+	const auto Read = [&](TFunctionRef<double(int32, int32)> Ground, FSoilHeightfield& Out)
+	{
+		TArray<uint32> Cells;
+		Cells.SetNumZeroed(Settings.SurfaceCount());
+		for (int32 Y = 0; Y < Size.Y; ++Y)
+		{
+			for (int32 X = 0; X < Size.X; ++X)
+			{
+				double Smeared = 0.0;
+				for (int32 J = -1; J <= 1; ++J)
+				{
+					for (int32 I = -1; I <= 1; ++I)
+					{
+						Smeared += (I ? 1.0 : 4.0) * (J ? 1.0 : 4.0) / 36.0 * Ground(FMath::Clamp(X + I, 0, Size.X - 1), FMath::Clamp(Y + J, 0, Size.Y - 1));
+					}
+				}
+				double Left = (Smeared - FloorM) / H;
+				for (int32 Z = 0; Z < Size.Z && Left > 0.0; ++Z, Left -= 1.0)
+				{
+					Cells[X + Size.X * (Y + Size.Y * Z)] = FMath::RoundToInt(FMath::Min(Left, 1.0) * 8.0 * 1024.0);
+				}
+			}
+		}
+		FSoilMpmSolver::ReadSurface(Settings, Cells, Out);
+	};
+	const auto Worst = [&](TFunctionRef<double(int32, int32)> Ground, const FSoilHeightfield& Out)
+	{
+		double Most = 0.0;
+		for (int32 I = 0; I < Out.HeightsM.Num(); ++I)
+		{
+			Most = FMath::Max(Most, FMath::Abs(Out.HeightsM[I] - Ground(I % Size.X, I / Size.X)));
+		}
+		return 100.0 * Most;
+	};
+	const FIntRect Box(Size.X / 5, Size.Y / 5, Size.X * 4 / 5, Size.Y * 4 / 5);
+	for (const double Depth : { 0.25, 0.3, 0.5, 0.8 })
+	{
+		const auto Ground = [&](int32 X, int32 Y) { return Box.Contains(FIntPoint(X, Y)) ? -Depth : 0.0; };
+		FSoilHeightfield Out;
+		Read(Ground, Out);
+		double Hole = 0.0;
+		for (const float Height : Out.HeightsM)
+		{
+			Hole -= Height * H * H;
+		}
+		const double Dug = Depth * Box.Area() * H * H, Off = Worst(Ground, Out);
+		AddInfo(FString::Printf(TEXT("SOIL walls depth_cm=%.0f worst_cm=%.2f hole_m3=%.4f dug_m3=%.4f"), 100.0 * Depth, Off, Hole, Dug));
+		// The worst is the one column just outside each corner, where the smear is too faint to tell from rough ground.
+		TestTrue(TEXT("A square hole reads square, within 2 cm"), Off < 2.0);
+		TestTrue(TEXT("Its volume is still right"), FMath::Abs(Hole / Dug - 1.0) < 0.002);
+	}
+	// A slope is not a wall, and should read as it always has.
+	const auto Slope = [&](int32 X, int32 Y) { return -0.3 - 0.02 * FMath::Abs(X - Size.X / 2); };
+	FSoilHeightfield Out;
+	Read(Slope, Out);
+	TestTrue(TEXT("A gentle slope is left alone"), Worst(Slope, Out) < 1.0);
+	return true;
+}
+
 #endif

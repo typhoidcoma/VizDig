@@ -270,6 +270,40 @@ FIntVector FSoilMpmSettings::SurfaceSize() const
 	return FIntVector(FMath::RoundToInt(Size.X), FMath::RoundToInt(Size.Y), FMath::RoundToInt((GroundM + 1.f) / CellSizeM) - FSoilMpmSolver::Border);
 }
 
+/**
+ * The scan shares each grain over three columns each way, which smears a wall into the floor beside it by a sixth of its height.
+ * This finds the line of heights that smears into the measured one. Only steps too steep to be rough ground are undone,
+ * so the smoothing still hides the grain. What one column loses its neighbor gains, so the volume stays the same.
+ */
+static void SharpenSteps(TArrayView<float> Heights, int32 First, int32 Stride, int32 Num)
+{
+	// The difference in height between two columns, in meters, where a step starts to count and where it fully counts.
+	constexpr float Rough = 0.05f, Wall = 0.12f;
+	TArray<float, TInlineAllocator<128>> Line, Next;
+	Line.SetNumUninitialized(Num);
+	Next.SetNumUninitialized(Num);
+	for (int32 I = 0; I < Num; ++I)
+	{
+		Line[I] = Heights[First + I * Stride];
+	}
+	for (int32 Pass = 0; Pass < 20; ++Pass)
+	{
+		float Before = 0.f;
+		for (int32 I = 0; I < Num; ++I)
+		{
+			const float Step = I + 1 < Num ? Line[I + 1] - Line[I] : 0.f;
+			const float After = Step * FMath::SmoothStep(Rough, Wall, FMath::Abs(Step));
+			Next[I] = Heights[First + I * Stride] - (After - Before) / 6.f;
+			Before = After;
+		}
+		Swap(Line, Next);
+	}
+	for (int32 I = 0; I < Num; ++I)
+	{
+		Heights[First + I * Stride] = Line[I];
+	}
+}
+
 void FSoilMpmSolver::ReadSurface(const FSoilMpmSettings& Settings, TConstArrayView<uint32> Cells, FSoilHeightfield& Out)
 {
 	const FIntVector Size = Settings.SurfaceSize();
@@ -298,6 +332,14 @@ void FSoilMpmSolver::ReadSurface(const FSoilMpmSettings& Settings, TConstArrayVi
 		}
 		Out.HeightsM[Column] = Floor + float(Grains / (8.0 * 1024.0) * H);
 		Out.LooseM[Column] = float(Cells[Column + Size.X * Size.Y * Size.Z] / (8.0 * 1024.0) * H);
+	}
+	for (int32 Y = 0; Y < Size.Y; ++Y)
+	{
+		SharpenSteps(Out.HeightsM, Y * Size.X, 1, Size.X);
+	}
+	for (int32 X = 0; X < Size.X; ++X)
+	{
+		SharpenSteps(Out.HeightsM, X, Size.X, Size.Y);
 	}
 }
 

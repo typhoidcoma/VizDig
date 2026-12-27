@@ -359,6 +359,7 @@ There is no autonomy planner. A person digs the job and is scored against their 
 `GradeJob` in the level holds a target grade, scores the pit against it about eight times a second, times each load cycle, and saves a report when the job ends.
 
 - **Ground height comes from how much soil is in each 10 cm column**, not the highest grain in it as the original plan suggested. The highest grain gave a hole of 1.37 m³ where 1.73 m³ had been removed. Counting gives 1.74 m³. The counts are smoothed over neighboring columns, which cuts cell-to-cell noise from 4.7 to 1.5 cm.
+- **Walls are sharpened again after that smoothing** (added 2026-12-27). Smoothing spread a sixth of a wall's height onto the floor beside it, so a perfect 30 cm box read 5 cm high all the way round and scored 92%. Steps over about 10 cm between columns are now undone. A perfect box scores 100%, and volumes don't change. Real digs score about 1% higher at most, because what is left along their edges is real dirt.
 - Soil in the bucket or in the air doesn't count as ground.
 - Over-dig is kept apart from cut, so digging too deep can never hide dirt that is still too high.
 - The cycle timer watches only the bucket, payload and truck, so it times a person and a script the same way. Average cycle time uses complete cycles and leaves out waiting for the truck.
