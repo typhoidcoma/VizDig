@@ -6,6 +6,8 @@
 
 An excavator and dirt simulator in Unreal Engine 5.9. Dig a pit to grade, pile the dirt beside it, and see how close you got.
 
+https://github.com/user-attachments/assets/aaefcb4c-222e-490f-b749-da74e728d469
+
 ![In the game: piling dirt beside the cut, with the grade map and cycle times on screen](docs/images/digging.jpg)
 
 - The dirt is red Beaumont clay, the stiff clay under Houston, Texas. Its weight and friction come from [Texas highway lab tests](docs/machine.md#the-dirt).
@@ -17,10 +19,6 @@ An excavator and dirt simulator in Unreal Engine 5.9. Dig a pit to grade, pile t
 - You can fail: burst a cylinder, crack the frame, hit something or run out of time. The rules come from Caterpillar's operator's manual.
 - The engine, hydraulics, tracks and dirt are real recordings, driven by what the machine is doing.
 - A simulated lidar on the cab maps the ground, noise and blind spots included.
-
-
-https://github.com/user-attachments/assets/aaefcb4c-222e-490f-b749-da74e728d469
-
 
 It's real-time and physically based. The dirt has been [compared with published lab experiments](docs/soil-test.md#against-real-experiments-and-texas-clay-2026-12-27): columns of dry sand spread about as far as measured, except short ones. It hasn't been validated against a real machine or real clay in the ground.
 
