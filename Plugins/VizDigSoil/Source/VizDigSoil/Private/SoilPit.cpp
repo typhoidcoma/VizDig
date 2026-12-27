@@ -699,6 +699,24 @@ ASoilPit::ASoilPit()
 void ASoilPit::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
+	PlaceGround();
+}
+
+void ASoilPit::SetPitSize(const FVector& Size)
+{
+	if (Size == Soil->PitSize)
+	{
+		return;
+	}
+	Soil->PitSize = Size;
+	PlaceGround();
+	// Made again to fit the next scan.
+	UntouchedMap = nullptr;
+	ResetSoil();
+}
+
+void ASoilPit::PlaceGround()
+{
 	const FVector Half(Soil->PitSize.X / 2, Soil->PitSize.Y / 2, 0);
 	// Looks straight down. A little past the rim, over clods that stick out.
 	constexpr double Past = 12.0, Reach = 14.0;
@@ -742,7 +760,7 @@ void ASoilPit::UpdateTopsoil()
 	const FIntPoint Size = Surface.Size;
 	const int32 Num = Surface.HeightsM.Num();
 	bool bChanged = false;
-	if (StartHeights.Num() != Num)
+	if (StartHeights.Num() != Num || !UntouchedMap)
 	{
 		StartHeights = Surface.HeightsM;
 		Untouched.Init(255, Num);

@@ -70,23 +70,54 @@ void AGradeJob::ChoosePit()
 	Slope = Plan.Slope;
 	Tolerance = Plan.Tolerance;
 	ParTime = Plan.ParTime;
+	bTrench = Plan.IsTrench();
+	if (Pit.IsValid())
+	{
+		Pit->SetPitSize(Plan.Pit);
+	}
+	// The next scan may be another size.
+	Ground = FSoilHeightfield();
 	UE_LOG(LogTemp, Display, TEXT("PIT number=%d level=%d size=%.0fx%.0f at=%.0f,%.0f depth=%.0f slope=%.0f tolerance=%.1f par=%.0f"), PitNumber, GetPitLevel(), Size.X, Size.Y, Center.X, Center.Y, Depth, Slope, Tolerance, ParTime);
 }
 
 void AGradeJob::BeginPlay()
 {
 	Super::BeginPlay();
-	Standard = { Center, Size, Depth, Slope, Tolerance, ParTime };
-	ChoosePit();
 	Pit = FindFirst<ASoilPit>(GetWorld());
+	Standard = { Center, Size, Depth, Slope, Tolerance, ParTime };
+	if (Pit.IsValid())
+	{
+		Standard.Pit = Pit->Soil->PitSize;
+	}
+	ChoosePit();
 	Machine = FindFirst<AExcavator>(GetWorld());
 	Truck = FindFirst<ADumpTruck>(GetWorld());
 	if (Machine.IsValid())
 	{
 		// So it times the bucket where it is this frame.
 		AddTickPrerequisiteActor(Machine.Get());
+		if (bTrench && Machine->HasActorBegunPlay())
+		{
+			// It took its place before this was chosen.
+			Machine->GoToStart(AExcavator::StartsInPlace());
+		}
 	}
 	ReadBestRuns();
+}
+
+FTransform AGradeJob::GetWorkSpot(const FTransform& Home) const
+{
+	FTransform Out = Home;
+	// Beside a truck, it stays where the arm reaches the bed.
+	if (bTrench && Pit.IsValid() && !Truck.IsValid())
+	{
+		// The script digs from this far back too. The bucket hangs to the right of the machine's middle.
+		const FVector2D Ahead(Home.GetUnitAxis(EAxis::X)), Right(Home.GetUnitAxis(EAxis::Y));
+		const FVector Middle = Pit->Soil->GetComponentTransform().TransformPosition(FVector(Center, 0.0));
+		const FVector2D At = FVector2D(Middle) - Ahead * (0.5 * Size.X + AExcavator::DigFrom + AExcavator::BackForTrench) - Right * AExcavator::BucketRight;
+		Out.SetLocation(FVector(At, Home.GetLocation().Z));
+	}
+	return Out;
 }
 
 void AGradeJob::EndPlay(const EEndPlayReason::Type Reason)
@@ -368,8 +399,8 @@ void AGradeJob::Tick(float DeltaSeconds)
 			{
 				StartResult = Result;
 			}
-			// Only between loads, once the last dirt has landed.
-			if (Stage == EJobStage::Working && bScripted && Timer.GetCurrent().Seconds[int32(ECyclePhase::Return)] > 1.5 && 100.0 * Result.InTolerance >= ScriptGoal)
+			// Only between loads, once the last dirt has landed. Every pass knocks a little back in, so going on can lose the pass again.
+			if (Stage == EJobStage::Working && bScripted && Timer.GetCurrent().Seconds[int32(ECyclePhase::Return)] > 1.5 && HasPassed())
 			{
 				Finish();
 			}
@@ -396,7 +427,7 @@ void AGradeJob::UpdateOverlay()
 		return;
 	}
 	const FBox2D Area(Center - Size / 2, Center + Size / 2);
-	if (!OverlayTexture)
+	if (!OverlayTexture || OverlayTexture->GetSizeX() != Ground.Size.X || OverlayTexture->GetSizeY() != Ground.Size.Y)
 	{
 		// One texel per cell: height above the target in centimeters, steepness (1 is 45 degrees) and height in the world.
 		OverlayTexture = UTexture2D::CreateTransient(Ground.Size.X, Ground.Size.Y, PF_FloatRGBA);

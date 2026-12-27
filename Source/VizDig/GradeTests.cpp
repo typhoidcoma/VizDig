@@ -117,7 +117,6 @@ bool FPassTest::RunTest(const FString&)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDigPlanTest, "VizDig.Grade.PitsGetHarderAndFit", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FDigPlanTest::RunTest(const FString&)
 {
-	const FBox2D Pit(FVector2D(-450, -360), FVector2D(450, 360));
 	double LastVolume = 0.0;
 	double LastTolerance = 100.0;
 	for (int32 Level = 1; Level <= 5; ++Level)
@@ -129,12 +128,15 @@ bool FDigPlanTest::RunTest(const FString&)
 		{
 			const FDigPlan Plan = PlanDig(Number, Level), Again = PlanDig(Number, Level);
 			const FBox2D Area(Plan.Center - Plan.Size / 2, Plan.Center + Plan.Size / 2);
+			const FBox2D Pit(-FVector2D(Plan.Pit) / 2, FVector2D(Plan.Pit) / 2);
 			const double Deepest = Plan.Depth + 0.01 * FMath::Abs(Plan.Slope) * Plan.Size.X / 2, Shallowest = 2.0 * Plan.Depth - Deepest;
 			const FString Name = FString::Printf(TEXT("level %d pit %d"), Level, Number);
 			// Its sides may slump to about 45 degrees.
 			TestTrue(Name + TEXT(" has room for its sides"), Pit.IsInsideOrOn(Area.Min - FVector2D(70, 70)) && Pit.IsInsideOrOn(Area.Max + FVector2D(70, 70)));
 			TestTrue(Name + TEXT(" is in reach without swinging the tail into the truck"), Area.Max.Y <= 190.0);
-			TestTrue(Name + TEXT(" stays well above the pit's floor"), Deepest <= 90.0);
+			TestTrue(Name + TEXT(" stays well above the pit's floor"), Deepest <= Plan.Pit.Z / 2 + 20.0);
+			TestTrue(Name + TEXT(" is no more dirt to simulate than the standard pit"), Plan.Pit.X * Plan.Pit.Y * Plan.Pit.Z <= 900.0 * 720.0 * 180.0);
+			TestEqual(Name + TEXT(" is a trench only on level 1"), Plan.IsTrench(), Level == 1);
 			TestTrue(Name + TEXT(" is all digging"), Shallowest >= 15.0);
 			TestTrue(Name + TEXT(" has a sane par time"), Plan.ParTime >= 80.0 && Plan.ParTime <= 1600.0);
 			TestTrue(Name + TEXT(" is the same every time"), Plan.Center == Again.Center && Plan.Size == Again.Size && Plan.Depth == Again.Depth && Plan.Slope == Again.Slope);
@@ -143,8 +145,9 @@ bool FDigPlanTest::RunTest(const FString&)
 			LastTolerance = Number == Count ? Plan.Tolerance : LastTolerance;
 		}
 		AddInfo(FString::Printf(TEXT("Level %d: %.1f m3 on average, %d different pits"), Level, Volume, Looks.Num()));
-		TestTrue(TEXT("Each level is more dirt than the last"), Volume > 1.2 * LastVolume);
-		TestTrue(TEXT("Pits differ"), Looks.Num() > Count / 2);
+		// The trench has more dirt than level 2, but it takes no driving and allows more error.
+		TestTrue(TEXT("Each wide level is more dirt than the last"), Level <= 2 || Volume > 1.2 * LastVolume);
+		TestTrue(TEXT("Pits differ"), Looks.Num() > (Level == 1 ? 15 : Count / 2));
 		LastVolume = Volume;
 	}
 	TestTrue(TEXT("The top level is the most exact"), LastTolerance < 3.0);

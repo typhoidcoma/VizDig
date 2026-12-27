@@ -1388,8 +1388,10 @@ void AExcavator::GoToStart(bool bAtWork)
 	const int32 Asked = CVarStart.GetValueOnGameThread();
 	StartNumber = 0;
 	StartLevel = GetLevel();
-	FTransform At = Home;
-	if (!bAtWork && Asked != 0 && Site && Pit.IsValid())
+	const bool bTrench = Job.IsValid() && Job->IsTrench();
+	FTransform At = bTrench ? Job->GetWorkSpot(Home) : Home;
+	// A trench is dug from one spot, so it starts there, unless a random start is asked for.
+	if (!bAtWork && (bTrench ? Asked > 0 : Asked != 0) && Site && Pit.IsValid())
 	{
 		const int32 Number = Asked > 0 ? Asked : FMath::RandRange(1000, 9999);
 		const FVector2D Center(Pit->GetActorLocation()), Half(0.5 * FVector2D(Pit->Soil->PitSize));
@@ -1651,6 +1653,11 @@ void AExcavator::Do(EOperatorCommand Command)
 	{
 		return;
 	}
+	// First, because it picks the next dig, and where the machine stands depends on it.
+	if (Job.IsValid())
+	{
+		Job->Restart();
+	}
 	GoToStart(StartsInPlace());
 	if (USiteEffects* Effects = USiteEffects::Get(GetWorld()))
 	{
@@ -1667,10 +1674,6 @@ void AExcavator::Do(EOperatorCommand Command)
 	if (Truck.IsValid())
 	{
 		Truck->Reset();
-	}
-	if (Job.IsValid())
-	{
-		Job->Restart();
 	}
 }
 

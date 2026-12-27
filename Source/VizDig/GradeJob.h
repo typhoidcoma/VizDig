@@ -64,13 +64,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", Units = "s"))
 	double ParTime = 550.0;
 
-	/** This much of the area has to be within tolerance to pass. The same on every level, because the tolerance gets tighter. */
+	/** This much of the area has to be within tolerance to pass. A script stops there, and a person decides when to stop. The same on every level, because the tolerance gets tighter. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", ClampMax = "100", Units = "percent"))
 	double PassMark = 60.0;
-
-	/** The script keeps improving until this much is within tolerance, or it has nothing left to dig. A person decides when to stop. */
-	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", ClampMax = "100", Units = "percent"))
-	double ScriptGoal = 80.0;
 
 	/** The job fails after this many times the par time. 0 never does. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "0"))
@@ -93,6 +89,9 @@ public:
 	/** Which random dig this is, and how hard. Zero for the standard job. */
 	int32 GetPitNumber() const { return PitNumber; }
 	int32 GetPitLevel() const { return PitNumber > 0 ? PitLevel : 0; }
+	bool IsTrench() const { return bTrench; }
+	/** Where the machine starts to dig a trench: in line with it, and close enough to reach all of it. Other digs start from Home. */
+	FTransform GetWorkSpot(const FTransform& Home) const;
 	/** Error before any digging. */
 	double GetStartRmsCm() const { return StartResult.RmsCm; }
 	/** Soil put in the truck since the job began, or set down outside the pit if there is no truck. */
@@ -149,7 +148,7 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
-	/** Sets the target: a random dig, or the standard one set on this actor. */
+	/** Sets the target and the ground around it: a random dig, or the standard one set on this actor. */
 	void ChoosePit();
 	void UpdateOverlay();
 	void WriteReport();
@@ -172,6 +171,7 @@ private:
 	FDigPlan Standard;
 	int32 PitNumber = 0;
 	int32 PitLevel = 0;
+	bool bTrench = false;
 	FSoilHeightfield Ground;
 	FGradeResult Result;
 	FLidarCheck LidarCheck;

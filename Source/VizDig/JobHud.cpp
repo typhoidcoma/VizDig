@@ -219,7 +219,7 @@ void UJobHud::UpdateMap()
 		return;
 	}
 	MapVersion = Ground.Version;
-	if (!Map)
+	if (!Map || Map->GetSizeX() != Ground.Size.Y || Map->GetSizeY() != Ground.Size.X)
 	{
 		Map = UTexture2D::CreateTransient(Ground.Size.Y, Ground.Size.X, PF_B8G8R8A8);
 		Map->SRGB = true;
@@ -314,7 +314,7 @@ void UJobHud::PaintGrade(FHudPainter& P) const
 	Volume(Pad, SignalYellow, TEXT("Cut left"), Now.CutM3);
 	const float Column = (W - 2.f * Pad) / 3.f;
 	Volume(Pad + Column, UtilityRed, TEXT("Too deep"), Now.FillM3);
-	Volume(Pad + 2.f * Column, UtilityRed, TEXT("Outside box"), Now.OutsideM3, Job->IsTooWide());
+	Volume(Pad + 2.f * Column, UtilityRed, TEXT("Outside"), Now.OutsideM3, Job->IsTooWide());
 }
 
 void UJobHud::PaintLoad(FHudPainter& P) const
@@ -658,7 +658,7 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 	}
 	else if (Job.IsValid() && Job->GetStage() == EJobStage::Working && Job->IsTooWide())
 	{
-		Status = TEXT("Too much dug outside the box to pass. Fill it back in, or restart");
+		Status = TEXT("Too much dug outside the lines to pass. Fill it back in, or restart");
 		Dot = UtilityRed;
 	}
 	else if (Machine->IsDriving())
@@ -722,10 +722,10 @@ void UJobHud::PaintBrief(FHudPainter& P) const
 		return;
 	}
 	const FString Depth = Job->Slope != 0.0 ? FString::Printf(TEXT("%.0f cm deep in the middle, with a %.0f%% slope"), Job->Depth, FMath::Abs(Job->Slope)) : FString::Printf(TEXT("%.0f cm deep"), Job->Depth);
-	const FString Task = FString::Printf(TEXT("Dig the box %s. Turn %.0f%% of it green."), *Depth, Job->PassMark);
+	const FString Task = FString::Printf(TEXT("Dig the %s %s. Turn %.0f%% of it green."), Job->IsTrench() ? TEXT("trench") : TEXT("box"), *Depth, Job->PassMark);
 	TArray<FString> Rules = {
 		FString::Printf(TEXT("Green is within %g cm of the right depth. Yellow is still too high, and red is too deep."), Job->Tolerance),
-		FString(TEXT("Stay inside the box, and don't hit anything.")) };
+		FString(TEXT("Stay inside the lines, and don't hit anything.")) };
 	if (const TOptional<double> Left = Job->GetTimeLeft())
 	{
 		Rules[1] += FString::Printf(TEXT(" The time limit is %s. Under %s earns full points for speed."), *Clock(*Left), *Clock(Job->ParTime));
@@ -812,7 +812,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	const bool bPassed = Job->HasPassed(), bFailed = Job->HasFailed();
 	P.Title(TEXT("JOB REPORT"), A + FVector2f(0, 28));
 	const FString Headline = bFailed ? TEXT("FAILED: ") + Job->GetFailure().ToUpper() : bPassed ? FString(TEXT("PASSED"))
-		: 100.0 * Grade.InTolerance < Job->PassMark ? FString::Printf(TEXT("NOT PASSED: %s%% GREEN, YOU NEED %.0f%%"), *Green(Grade.InTolerance), Job->PassMark) : FString(TEXT("NOT PASSED: TOO MUCH DUG OUTSIDE THE BOX"));
+		: 100.0 * Grade.InTolerance < Job->PassMark ? FString::Printf(TEXT("NOT PASSED: %s%% GREEN, YOU NEED %.0f%%"), *Green(Grade.InTolerance), Job->PassMark) : FString(TEXT("NOT PASSED: TOO MUCH DUG OUTSIDE THE LINES"));
 	float HeadlineSize = 28.f;
 	while (HeadlineSize > 16.f && P.Measure(Headline, P.Words(HeadlineSize, true)).X > Inner - 200.f)
 	{
@@ -849,7 +849,7 @@ void UJobHud::PaintReport(FHudPainter& P) const
 	};
 	Tile(0, TEXT("RMS grade error"), Number(Grade.RmsCm, 1), TEXT("cm"), FString::Printf(TEXT("from %.1f cm"), Job->GetStartRmsCm()));
 	Tile(1, FString::Printf(TEXT("Green, within %g cm"), Job->Tolerance), Green(Grade.InTolerance), TEXT("%"), FString::Printf(TEXT("%.0f%% to pass"), Job->PassMark));
-	Tile(2, TEXT("Dug outside the box"), Number(Grade.OutsideM3, 2), TEXT("m\u00B3"), FString::Printf(TEXT("%.2f m\u00B3 or less to pass"), Job->GetOutsideLimitM3()));
+	Tile(2, TEXT("Dug outside the lines"), Number(Grade.OutsideM3, 2), TEXT("m\u00B3"), FString::Printf(TEXT("%.2f m\u00B3 or less to pass"), Job->GetOutsideLimitM3()));
 	Tile(3, TEXT("Moved"), Tonnes(Job->GetMovedKg()), TEXT("t"), FString::Printf(TEXT("%.0f t/h"), Job->GetTonnesPerHour()));
 	Tile(4, TEXT("Average work cycle"), Number(Average.Working(), 1), TEXT("s"), FString::Printf(TEXT("%.0f%% bucket fill"), 100.0 * Job->FillFactor(Average.LoadKg)));
 	P.Box(A + FVector2f(0, 254), FVector2f(Inner, 1), Line);

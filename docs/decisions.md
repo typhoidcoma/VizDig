@@ -2,6 +2,17 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27: Level 1 is a trench
+
+Level 1 was a shallow box about 3.6 x 2.7 m. It took two lanes side by side, which is a lot to ask of someone who has never driven one.
+
+- **The trench is one bucket wide (1.5 m), 2.6 to 3 m long and 90 to 120 cm deep.** That is just under 4 feet, where a real trench starts to need a ladder. It holds about 4.4 m³, more than twice the old box.
+- **The machine starts in line with it**, so it is dug from one spot. It stands 5 m back from the near end. From closer, the arm can't hold the bucket upright at the far end, which left that end 17 to 20 cm high.
+- **The ground that can be dug follows the job.** The trench sits in 5.6 x 4.4 x 2 m of simulated dirt, which is 394,000 particles instead of 933,000. `FDigPlan::Pit` sets it.
+- The later levels are still wide pits. Moving the machine is part of those.
+
+The script ran pit 1 three times while this was being set up. One run was stopped early because of a bug. The other two peaked at about 60% and 64% green, then lost some of it on the last loads and ended at 57 and 58%. That is why the script now stops when it passes. In the last run it would have stopped after about 3 minutes 15 seconds, with 61%.
+
 ## 2026-12-27: One rule to pass
 
 The goal was 80% within tolerance on every level. Nobody had reached it since the script stopped digging outside the box, and the screen never said what it took to win.
@@ -11,7 +22,7 @@ The goal was 80% within tolerance on every level. Nobody had reached it since th
 - **A run ends as PASSED, NOT PASSED or FAILED.** Not passing says what was missing. Failing is for breaking something, hitting something, leaning too far or running out of time, and gives no score.
 - **Time doesn't decide a pass**, short of the time limit. It is 20 of the 100 points.
 - The task and its rules show until the clock starts. Once the box is green enough, A or Enter finishes.
-- The script still works toward 80%, so its runs compare with older ones.
+- The script stops as soon as it passes. Its older runs went on toward 80%, so their times don't compare.
 
 ## 2026-12-27: Stay inside the lines
 
@@ -359,7 +370,7 @@ F turns on grade assist. It works the boom so the bucket can't cut below grade, 
 There is no autonomy planner. A person digs the job and is scored against their own best run and a scripted run. This replaces section 2.9 of the original plan.
 
 - The score is out of 100: 70 for accuracy, 10 for not over-digging, 20 for speed. Care and speed scale with how much of the dirt was dug, so finishing early with nothing done scores nothing.
-- A person decides when to stop. The script stops at the goal.
+- A person decides when to stop. The script stops when it passes.
 - Reports record who drove. A run with any scripted time counts as the script's.
 - Best runs are only compared on the same site seed and target. `Content/VizDig/Data/ScriptRun.json` is a real saved run of the script, so there is always something to beat. Replace it if the soil, target or score changes.
 - Shift slows the keyboard levers to 30%. On the first, smaller job, with the script's moves played through simulated key presses, one run each scored 53 with little Shift and 69 with Shift held near grade. With smooth levers the script scored 89.

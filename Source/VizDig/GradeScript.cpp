@@ -15,7 +15,7 @@ namespace
 	/** Up to this much is taken in one go, rather than leave a sliver for another pass. */
 	constexpr double LastLayerCm = 34.0;
 	/** What the arm can dig level without moving: from this far in front of the machine, for this length. */
-	constexpr double DigFrom = 430.0;
+	constexpr double DigFrom = AExcavator::DigFrom;
 	constexpr double DigLength = 280.0;
 	/** Neighboring lanes overlap, and each pass shaves off a little more than it should. The last passes stay this much higher. */
 	constexpr double SpareCm = 1.4;
@@ -40,14 +40,12 @@ namespace
 	/** Half the width a pass can be trusted to clear, in centimeters. The bucket's sides reach a little further. */
 	constexpr double LaneHalfWidth = 60.0;
 	/** The bucket hangs this far to the right of the machine's swing center. */
-	constexpr double BucketRight = 37.0;
+	constexpr double BucketRight = AExcavator::BucketRight;
 	/** Half the width of the bucket itself. */
 	constexpr double BucketHalfWidth = 72.0;
 	/** The teeth go this far past the line, to clear the ground right up to it. The allowance is 15 cm. */
 	constexpr double PastWall = 12.0;
 	constexpr double PastFarWall = 14.0;
-	/** Reaching further out holds the bucket more upright, so it stands this much further back for the far wall. */
-	constexpr double BackForWall = 50.0;
 	constexpr int32 MaxLoadedPasses = 2;
 	/** Upright, a loaded bucket would pour out. With dirt in it, it stays flat and goes in this far from the far wall, where its back clears it. */
 	constexpr double LoadedOff = 95.0;
@@ -140,6 +138,10 @@ void FGradeScript::PlanStations(const AExcavator& Machine, const AGradeJob& Job,
 	{
 		Columns.Add({ ToPlan(Machine.GetActorLocation()).Y, Box.Min.Y, Box.Max.Y });
 	}
+	else if (Job.IsTrench())
+	{
+		Columns.Add({ Box.GetCenter().Y - BucketRight, Box.Min.Y, Box.Max.Y });
+	}
 	else
 	{
 		const double Middle = Box.GetCenter().Y;
@@ -156,7 +158,7 @@ void FGradeScript::PlanStations(const AExcavator& Machine, const AGradeJob& Job,
 		{
 			// Back along the side it is on, then over to the other.
 			const FColumn& C = Columns[I % 2 ? Columns.Num() - 1 - J : J];
-			const double Stand = From - DigFrom - (I == 0 && Count > 1 ? BackForWall : 0.0);
+			const double Stand = From - DigFrom - (Job.IsTrench() ? AExcavator::BackForTrench : I == 0 && Count > 1 ? AExcavator::BackForWall : 0.0);
 			Stations.Add({ FVector2D(Stand, C.Stand), FBox2D(FVector2D(From, C.Low), FVector2D(To, C.High)), I == Count - 1, I == 0 });
 			UE_LOG(LogTemp, Display, TEXT("Grade script station %d: stand at %.0f,%.0f, dig %.0f to %.0f by %.0f to %.0f"), Stations.Num(), Stand, C.Stand, From, To, C.Low, C.High);
 		}
@@ -520,16 +522,20 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	{
 		// The ends of some lanes are just past what the arm can do at this pitch. Go as far as it can.
 		bool bSolved = false;
-		for (double Short = 0.0; Short <= 60.0 && !bSolved; Short += 2.0)
+		// Further out the bucket can't curl as far. Curl as far as it goes, rather than leave out the lift.
+		for (double Curl = Pitch; !bSolved && (Curl == Pitch || Curl < 0.0); Curl += 5.0)
 		{
-			for (const double Try : { Reach + Short, Reach - Short })
+			for (double Short = 0.0; Short <= 60.0 && !bSolved; Short += 2.0)
 			{
-				FVector Solved;
-				if (SolveLowest(FVector(Try, Height, Pitch), Solved))
+				for (const double Try : { Reach + Short, Reach - Short })
 				{
-					Keys.Add({ FMath::Max(Seconds, Fastest(Machine, Solved, Peak(Pace))), Solved, At, bStraight, FVector(Try, Height, Pitch), Pace });
-					bSolved = true;
-					break;
+					FVector Solved;
+					if (SolveLowest(FVector(Try, Height, Curl), Solved))
+					{
+						Keys.Add({ FMath::Max(Seconds, Fastest(Machine, Solved, Peak(Pace))), Solved, At, bStraight, FVector(Try, Height, Curl), Pace });
+						bSolved = true;
+						break;
+					}
 				}
 			}
 		}

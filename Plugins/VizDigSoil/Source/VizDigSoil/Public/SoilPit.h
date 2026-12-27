@@ -181,6 +181,9 @@ public:
 	/** Puts all the soil back as it was. */
 	void ResetSoil();
 
+	/** Changes how much ground can be dug, and starts it fresh. Its cost follows its volume. Has to fit inside GroundReach, in multiples of two cells. */
+	void SetPitSize(const FVector& Size);
+
 	/** Moves soil forward while the bucket moves. Bucket frames are in world space. */
 	void MoveBucket(double Seconds, const FTransform& Start, const FTransform& End);
 
@@ -193,6 +196,8 @@ public:
 	virtual void OnConstruction(const FTransform& Transform) override;
 
 private:
+	/** Fits the solid ground and the decal around the pit. */
+	void PlaceGround();
 	/** Takes the decal off soil that has moved since the start. */
 	void UpdateTopsoil();
 

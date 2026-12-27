@@ -101,6 +101,15 @@ static FAutoConsoleCommandWithWorld PauseCommand(TEXT("VizDig.Pause"), TEXT("Ope
 	}
 }));
 
+static FAutoConsoleCommandWithWorld RestartCommand(TEXT("VizDig.Restart"), TEXT("Starts a fresh pit at the current level, as Restart in the pause menu does."), FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+{
+	const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+	if (AExcavator* Machine = Player ? Cast<AExcavator>(Player->GetPawn()) : nullptr)
+	{
+		Machine->Do(EOperatorCommand::Restart);
+	}
+}));
+
 UPauseMenu::UPauseMenu(const FObjectInitializer& Init)
 	: Super(Init)
 {

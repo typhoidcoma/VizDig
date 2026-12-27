@@ -84,10 +84,16 @@ struct FDigPlan
 	double Slope = 0.0;
 	double Tolerance = 0.0;
 	double ParTime = 0.0;
+	/** The ground that can be dug, with the target somewhere inside. */
+	FVector Pit = FVector(900, 720, 180);
+
+	/** One bucket wide, so it is dug from one spot, straight ahead. */
+	bool IsTrench() const { return Size.Y <= 155.0; }
 };
 
 /**
  * A dig of some difficulty, from 1 to 5. The same number and level always give the same dig.
- * Higher levels are bigger, deeper and sloped, and allow less error. Every one fits in the pit with room for its sides to slump.
+ * Level 1 is a short trench. Higher levels are wide, so the machine has to move, and get bigger, deeper and sloped, and allow less error.
+ * Every one fits in the pit with room for its sides to slump.
  */
 VIZDIG_API FDigPlan PlanDig(int32 Number, int32 Level);

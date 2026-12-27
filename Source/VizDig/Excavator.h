@@ -217,6 +217,15 @@ public:
 	static bool IsScripted();
 	/** Most scripts only show the digging, so they start in place. */
 	static bool StartsInPlace();
+	/** Puts the machine at the dig, or at a random start as VizDig.Machine.Start says. */
+	void GoToStart(bool bAtWork);
+	/** What the arm can dig level without moving starts this far in front of the machine. Centimeters. */
+	static constexpr double DigFrom = 430.0;
+	/** Reaching further out holds the bucket more upright, so for a far wall it stands this much further back. A trench is deeper, and needs more. */
+	static constexpr double BackForWall = 50.0;
+	static constexpr double BackForTrench = 70.0;
+	/** The bucket hangs this far to the right of the machine's swing center. */
+	static constexpr double BucketRight = 37.0;
 	/** The looping demo, where the truck leaves after two buckets only to show its trip. */
 	static bool IsShortDemo();
 	/** The middle of the bucket, in world space. */
@@ -228,8 +237,6 @@ private:
 	USceneComponent* FindPart(const TCHAR* PartName) const;
 	void LoadStart();
 	void AddLidar();
-	/** Puts the machine at the dig, or at a random start as VizDig.Machine.Start says. */
-	void GoToStart(bool bAtWork);
 	/** How far the bucket or stick would be past the ground, the pit or the work area, in centimeters. */
 	double Overrun() const { return Overrun(GetActorTransform()); }
 	/** The same, if the machine stood somewhere else. */

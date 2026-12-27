@@ -11,7 +11,7 @@ An excavator and dirt simulator in Unreal Engine 5.9. Dig a pit to grade, pile t
 - The excavator is a 36-tonne machine driven by its cylinders and pumps. Dig too hard and the arm stalls or the tracks lift.
 - The tracks sink into loose dirt and pack it down.
 - Grade is scanned as you dig. The standard job allows 3 cm, about a tenth of a foot.
-- There are five levels of random pits.
+- There are five levels. Level 1 is a trench one bucket wide. The rest are wider pits, where you have to move the machine.
 - You can fail: burst a cylinder, crack the frame, hit something or run out of time. The rules come from Caterpillar's operator's manual.
 - The engine, hydraulics, tracks and dirt are real recordings, driven by what the machine is doing.
 - A simulated lidar on the cab maps the ground, noise and blind spots included.

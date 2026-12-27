@@ -67,7 +67,8 @@ FDigPlan PlanDig(int32 Number, int32 Level)
 	struct FLevel { FRange Length, Width, Depth, Slope; double Tolerance; };
 	static const FLevel Levels[] =
 	{
-		{ { 320, 400 }, { 240, 300 }, { 20, 25 }, { 0, 0 }, 5.0 },
+		// A bucket's width, and just under 4 feet deep at most. From there on a real trench needs a ladder, and at 5 feet its sides need support.
+		{ { 260, 300 }, { 150, 150 }, { 90, 120 }, { 0, 0 }, 5.0 },
 		{ { 400, 480 }, { 280, 340 }, { 25, 35 }, { 0, 0 }, 4.0 },
 		{ { 480, 560 }, { 320, 400 }, { 30, 40 }, { 0, 2 }, 3.0 },
 		{ { 520, 600 }, { 340, 400 }, { 40, 50 }, { 2, 4 }, 3.0 },
@@ -87,7 +88,15 @@ FDigPlan PlanDig(int32 Number, int32 Level)
 	Plan.Slope = Random.GetFraction() < 0.5f && Rise > 0.0 ? -Rise : Rise;
 	Plan.Tolerance = L.Tolerance;
 	const FBox2D Middle(Room.Min + Plan.Size / 2, Room.Max - Plan.Size / 2);
-	Plan.Center = FVector2D(Pick({ Middle.Min.X, Middle.Max.X }, 10.0), Pick({ Middle.Min.Y, Middle.Max.Y }, 10.0));
+	if (Plan.IsTrench())
+	{
+		// Less ground around it leaves room to go deeper, with fewer than half the particles.
+		Plan.Pit = FVector(560, 440, 200);
+	}
+	else
+	{
+		Plan.Center = FVector2D(Pick({ Middle.Min.X, Middle.Max.X }, 10.0), Pick({ Middle.Min.Y, Middle.Max.Y }, 10.0));
+	}
 	// The standard job is 6.72 m3 to within 3 cm in 550 s. More dirt and a closer finish take longer, but even a small job takes a while.
 	const double VolumeM3 = Plan.Size.X * Plan.Size.Y * Plan.Depth / 1.0e6;
 	Plan.ParTime = FMath::GridSnap((150.0 + 400.0 * VolumeM3 / 6.72) * FMath::Sqrt(3.0 / Plan.Tolerance), 10.0);
