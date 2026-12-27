@@ -23,11 +23,11 @@ A script runs the standard job through the same levers you use. The pit is 5.6 x
 
 | | |
 |---|---|
-| Score | 76.5 out of 100 |
+| Score | 76.8 out of 100 |
 | Area within 3 cm | 64%. The goal is 80%, so it misses |
-| RMS grade error | 3.9 cm |
-| Dirt moved | 11.5 t in 10 buckets |
-| Time | 8 min 14 s |
+| RMS grade error | 3.8 cm |
+| Dirt moved | 14.1 t in 11 buckets |
+| Time | 8 min 43 s |
 
 ## How close is the machine?
 

@@ -81,7 +81,7 @@ Limits:
 - Cells are 10 cm, coarser than the 8 cm target, to keep the frame rate up with the larger bucket and pit.
 - Soil only exists inside a 10 x 16 m area up to 6 m high. The arm stops the bucket at its edges.
 - The stick and tracks pass through soil. (The bucket's teeth and real wall thickness came later, see below.)
-- Payload counts soil inside the bucket up to the level of its rim, not the heap above.
+- Payload counts soil inside the bucket up to the level of its rim, not the heap above. (Fixed later, see the last section.)
 
 An earlier count missed soil touching the steel, about 370 kg here. The box bucket's figures above were taken before that fix.
 
@@ -135,7 +135,7 @@ Limits at this stage (the next section replaces the truck):
 - The scripted dig repeats the same cut, so its second bucket holds only about 0.6 t.
 - The truck is parked. It does not drive, tip its bed or sag under load.
 - Only the bed holds soil. Spilled soil passes through the wheels and cab.
-- The weight in the bed counts soil up to its rim, not a heap above it.
+- The weight in the bed counts soil up to its rim, not a heap above it. (Fixed later, see the last section.)
 
 ## Hauling and tipping (2026-12-25)
 
@@ -193,7 +193,7 @@ Limits:
 - The scan has about 1.5 cm of cell-to-cell noise on disturbed soil, which is half the tolerance.
 - Disturbed soil keeps settling a little. While the machine waited for the truck, the score drifted from 71% to 65% and RMS error from 3.5 to 3.7 cm.
 - Heights are of soil at its original density, so loosened dirt reads slightly lower than it looks.
-- The truck's load is counted up to the rim of its bed.
+- The truck's load is counted up to the rim of its bed. (Fixed later, see the last section.)
 - Buckets are light, 20% full on average, because level passes shave thin layers.
 - The J, G and R keys have not been tried by hand.
 
@@ -281,6 +281,26 @@ Limits:
 - The forces are checked against a formula, not a real machine.
 - Clods are drawn a few centimeters in from steel walls, so they don't show through. This changes only the picture.
 - The script misses the 80% goal. Most of the miss is at the far edge and the near corner of the dig.
+
+## Heaps, weighed and at rest (2026-12-26)
+
+Two new checks, and one new test, `VizDig.Soil.HeapedBucketStopsSpilling`: loose dirt is poured over a bucket until it runs off, then the bucket is held still.
+
+| Measure | Before | After |
+|---|---|---|
+| Heaped bucket held level, lost from second 11 to 25 | 199 kg | 26 kg |
+| The same, tipped 14 degrees toward the lip | 379 kg | 32 kg |
+| Digging bucket, force it feels against the weight it carries | 2.4% low | 0.3% low |
+| Heaped bed, counted against weighed | Not checked | 14,557 and 14,556 kg |
+
+In the game, a full bucket held for 11 s lost 4 kg, where it had lost 58 kg.
+
+Ground against truck, over one full scripted dig: the pit lost 13.5 t and the truck hauled 14.1 t. The difference is most likely loose dirt left on the floor, which takes up more room than packed ground. About 4 t of it slid in from outside the target.
+
+Limits:
+
+- A heap still creeps a little, up to about 2 kg/s.
+- Loads tipped onto a full bed lose 100 to 280 kg over the side. The script always dumps in the same spot.
 
 ## Still to test
 

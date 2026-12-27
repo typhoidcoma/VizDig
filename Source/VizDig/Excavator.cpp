@@ -30,7 +30,7 @@ static TAutoConsoleVariable<int32> CVarStart(TEXT("VizDig.Machine.Start"), -1, T
 static TAutoConsoleVariable<int32> CVarView(TEXT("VizDig.Machine.View"), 0, TEXT("The view to start in. 0: around the machine. 1: the operator's. 2: the bucket."));
 static TAutoConsoleVariable<int32> CVarLevel(TEXT("VizDig.Level"), 1, TEXT("How hard the next job is, from 1 to 5. Sets how far off the machine starts, and how big, deep, sloped and exact the dig is."));
 static TAutoConsoleVariable<int32> CVarMachineLog(TEXT("VizDig.Machine.Log"), 0, TEXT("Write the arm's motion and loads for every frame to Saved/MachineLog.csv when play ends."));
-static TAutoConsoleVariable<int32> CVarMachineDemo(TEXT("VizDig.Machine.Demo"), 0, TEXT("Work the levers from a script. 1 digs, swings and dumps in a loop. 2 digs too deep, to stall the arm. 3 digs the job's target grade. 4 leans on hard ground, to lift the tracks. 5 pushes dirt by driving. 6 drives over what it dug. 7 drives the bucket into the end of the pit."));
+static TAutoConsoleVariable<int32> CVarMachineDemo(TEXT("VizDig.Machine.Demo"), 0, TEXT("Work the levers from a script. 1 digs, swings and dumps in a loop. 2 digs too deep, to stall the arm. 3 digs the job's target grade. 4 leans on hard ground, to lift the tracks. 5 pushes dirt by driving. 6 drives over what it dug. 7 drives the bucket into the end of the pit. 8 slams the bucket down. 9 swings it into the sides of the pit. 10 swings a load over the truck's cab. 11 jacks the machine up as far as it goes."));
 
 namespace
 {
@@ -144,6 +144,55 @@ namespace
 		{ 24.0, 347, 360, 266, 0 }, // swing back
 		{ 25.0, 302, 366, 251, 0 }, // back to the pit
 	};
+	/** Drops the bucket on hard ground at full speed, over and over. */
+	const FDemoKey SlamDemo[] = {
+		{ 2.5, 330, 275, 260, 12 },
+		{ 5.0, 240, 275, 260, 12 },
+	};
+	/** Swings the arm into the sides of the pit with the bucket below ground. */
+	const TArray<FDemoKey>& SwingDemo()
+	{
+		static const TArray<FDemoKey> Keys = []
+		{
+			FVector In(285, 364, 242);
+			AExcavator::SolveTeeth(600.0, -20.0, 20.0, In);
+			return TArray<FDemoKey>{
+				{ 4.0, In.X, In.Y, In.Z, 0 },
+				{ 7.0, In.X, In.Y, In.Z, 80 },
+				{ 10.0, In.X, In.Y, In.Z, -80 } };
+		}();
+		return Keys;
+	}
+	/** Takes a load past the bed and over the truck's cab. */
+	const FDemoKey CabDemo[] = {
+		{ 2.0, 302, 366, 251, 0 }, { 4.0, 285, 364, 242, 0 }, { 6.5, 277, 389, 234, 0 }, { 8.0, 287, 388, 266, 0 }, { 9.5, 296, 386, 296, 0 },
+		{ 12.5, 347, 385, 326, 0 },
+		{ 14.5, 347, 340, 326, 0 }, // stick out, to clear the cab
+		{ 22.0, 347, 340, 326, -140 },
+	};
+	/** Jacks the machine up as far as the arm goes. */
+	const FDemoKey JackDemo[] = {
+		{ 4.0, 320, 330, 260, 12 },
+		{ 12.0, 232, 330, 260, 12 },
+		{ 16.0, 320, 330, 260, 12 },
+	};
+
+	TConstArrayView<FDemoKey> DemoScript(int32 Kind)
+	{
+		switch (Kind)
+		{
+		case 2: return DeepDemo;
+		case 4: return PressDemo;
+		case 5: return PushDemo();
+		case 6: return RoughDemo;
+		case 7: return WallDemo();
+		case 8: return SlamDemo;
+		case 9: return SwingDemo();
+		case 10: return CabDemo;
+		case 11: return JackDemo;
+		default: return Demo;
+		}
+	}
 }
 
 const FHydraulicLinkage AExcavator::BoomLinkage{ Side(FVector(0, -174, -54)), { -99.2, -110.9 }, { 55.3, 145.1 }, 232.0, 349.0 };
@@ -953,19 +1002,20 @@ void AExcavator::RollTracks(double Ahead, double Right)
 	constexpr double Across = TrackAcross, Width = 100.0 * MachineSpec::TrackWidthM, Middle = -100.0 * MachineSpec::ModelTrackBackM, Length = 484.0;
 	constexpr double ShoePitch = 22.06;
 	static const TCHAR* Meshes[2] = { TEXT("SM_tire1_pCylinder25"), TEXT("SM_tire1_pCylinder26") };
-	bRolling = Ahead != 0.0 || Right != 0.0;
 	USiteEffects* Effects = USiteEffects::Get(GetWorld());
+	bRolling = false;
 	for (int32 I = 0; I < 2; ++I)
 	{
 		const double Side = I == 0 ? -1.0 : 1.0;
 		const double Moved = Ahead - Side * FMath::DegreesToRadians(Right) * Across;
 		TrackTravel[I] += Moved;
+		bRolling |= TrackTravel[I] != FrameTravel[I];
 		double Offset = FMath::Fmod(TrackTravel[I], ShoePitch);
 		Offset += Offset < 0.0 ? ShoePitch : 0.0;
 		if (UPrimitiveComponent* Track = Cast<UPrimitiveComponent>(FindPart(Meshes[I])))
 		{
 			// Shoes, then wheels. Each is for now and last frame, so the renderer knows how they moved and keeps them sharp.
-			Track->SetCustomPrimitiveDataVector4(0, FVector4(Offset, Offset - Moved, TrackTravel[I], TrackTravel[I] - Moved));
+			Track->SetCustomPrimitiveDataVector4(0, FVector4(Offset, Offset - TrackTravel[I] + FrameTravel[I], TrackTravel[I], FrameTravel[I]));
 		}
 		SinceMark[I] += FMath::Abs(Moved);
 		SinceDust[I] += FMath::Abs(Moved);
@@ -1265,7 +1315,7 @@ void AExcavator::WriteLog()
 {
 	if (!Log.IsEmpty())
 	{
-		FFileHelper::SaveStringToFile(TEXT("time,boom_cm,stick_cm,bucket_cm,swing_deg,boom_v,stick_v,bucket_v,swing_v,soil_n,boom_n,stick_n,bucket_n,swing_nm,effort,payload_kg,truck_kg,pitch_deg,roll_deg,lift_cm,slide_mps,moved_x_cm,bucket_cm_up,drive_cms,track_n,truck_mm,truck_nose_deg,truck_lean_deg,camera_cm,up_cm,ground_deg,boom_held,stick_held,bucket_held,swing_held,gives\n") + Log, *(FPaths::ProjectSavedDir() / TEXT("MachineLog.csv")));
+		FFileHelper::SaveStringToFile(TEXT("time,boom_cm,stick_cm,bucket_cm,swing_deg,boom_v,stick_v,bucket_v,swing_v,soil_n,boom_n,stick_n,bucket_n,swing_nm,effort,payload_kg,truck_kg,pitch_deg,roll_deg,lift_cm,slide_mps,moved_x_cm,bucket_cm_up,drive_cms,track_n,truck_mm,truck_nose_deg,truck_lean_deg,camera_cm,up_cm,ground_deg,boom_held,stick_held,bucket_held,swing_held,gives,wear\n") + Log, *(FPaths::ProjectSavedDir() / TEXT("MachineLog.csv")));
 	}
 }
 
@@ -1553,106 +1603,9 @@ FExcavatorLevers AExcavator::ReadLevers(const APlayerController& Player) const
 	return Out;
 }
 
-void AExcavator::Tick(float DeltaSeconds)
+void AExcavator::Work(double Dt, const FExcavatorLevers& Levers)
 {
-	Super::Tick(DeltaSeconds);
-	// Below 30 fps the machine and soil run slower than real time together.
-	const double Dt = FMath::Min(double(DeltaSeconds), 1.0 / 30.0);
-	const int32 DemoKind = ULoadingScreen::IsUp(GetWorld()) ? 0 : CVarMachineDemo.GetValueOnGameThread();
-	if (DemoKind != 0 && StartNumber > 0)
-	{
-		GoToStart(true);
-	}
-	FExcavatorLevers Levers;
-	if (const APlayerController* Player = Cast<APlayerController>(GetController()))
-	{
-		if (Job.IsValid() && Job->GetStage() == EJobStage::Done)
-		{
-			if (IsAsked(*Player, EOperatorCommand::Restart))
-			{
-				Do(EOperatorCommand::Restart);
-			}
-		}
-		else if (Truck.IsValid() && IsAsked(*Player, EOperatorCommand::Truck))
-		{
-			Truck->StartTrip();
-		}
-		ReadView(*Player, Dt);
-		Levers = ReadLevers(*Player);
-		// The help shows the controls that were last used.
-		for (const FKey& Key : { EKeys::W, EKeys::A, EKeys::S, EKeys::D, EKeys::Up, EKeys::Down, EKeys::Left, EKeys::Right, EKeys::SpaceBar })
-		{
-			bOnGamepad &= !Player->IsInputKeyDown(Key);
-		}
-		for (const FKey& Key : { EKeys::Gamepad_LeftX, EKeys::Gamepad_LeftY, EKeys::Gamepad_RightX, EKeys::Gamepad_RightY, EKeys::Gamepad_LeftTriggerAxis, EKeys::Gamepad_RightTriggerAxis })
-		{
-			bOnGamepad |= FMath::Abs(Player->GetInputAnalogKeyState(Key)) > 0.3;
-		}
-		for (const FKey& Key : { EKeys::Gamepad_FaceButton_Bottom, EKeys::Gamepad_FaceButton_Right, EKeys::Gamepad_FaceButton_Left, EKeys::Gamepad_FaceButton_Top, EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_RightShoulder, EKeys::Gamepad_Special_Left, EKeys::Gamepad_Special_Right })
-		{
-			bOnGamepad |= Player->IsInputKeyDown(Key);
-		}
-		if (IsAsked(*Player, EOperatorCommand::Assist))
-		{
-			bAssist = !bAssist;
-		}
-	}
-	bAssisting = false;
-	double AboveGrade = 0.0;
-	if (bAssist && !IsScripted() && Job.IsValid() && Job->GetBucketAboveTarget(AboveGrade))
-	{
-		const FExcavatorLevers Wanted = Levers;
-		Levers = AssistLevers(Wanted, FVector(BoomLength, StickLength, BucketLength), FVector(BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed), GetSpeeds(), AboveGrade);
-		bAssisting = Levers.BoomUp != Wanted.BoomUp || Levers.StickOut != Wanted.StickOut;
-	}
-	if (DemoKind == 3 && Job.IsValid())
-	{
-		Levers = GradeScript->Update(Dt, *this, *Job, Truck.Get(), FVector(BoomLength, StickLength, BucketLength), Swing);
-	}
-	else if (DemoKind != 0)
-	{
-		DemoTime += Dt;
-		const TConstArrayView<FDemoKey> Script = DemoKind == 2 ? TConstArrayView<FDemoKey>(DeepDemo) : DemoKind == 4 ? TConstArrayView<FDemoKey>(PressDemo) : DemoKind == 5 ? TConstArrayView<FDemoKey>(PushDemo()) : DemoKind == 6 ? TConstArrayView<FDemoKey>(RoughDemo) : DemoKind == 7 ? TConstArrayView<FDemoKey>(WallDemo()) : TConstArrayView<FDemoKey>(Demo);
-		if (DemoTime >= Script.Last().Until)
-		{
-			DemoTime = 0.0;
-			// Two buckets, then the truck takes them away.
-			if (++DemoLoads % 2 == 0 && Truck.IsValid())
-			{
-				Truck->StartTrip();
-			}
-		}
-		if (Truck.IsValid() && !Truck->IsParked())
-		{
-			DemoTime = FMath::Min(DemoTime, Script[0].Until * 0.5);
-		}
-		const FDemoKey* Key = Script.GetData();
-		while (DemoTime >= Key->Until)
-		{
-			++Key;
-		}
-		// Full lever until close, then ease off.
-		const auto Toward = [](double Target, double Position, double Ease) { return FMath::Clamp((Target - Position) / Ease, -1.0, 1.0); };
-		// Later buckets start from the hole the earlier ones left, so they dig deeper.
-		const double Deeper = Key > Script.GetData() && Key < Script.GetData() + 3 ? FMath::Min(6.0 * DemoLoads, 12.0) : 0.0;
-		Levers.BoomUp = Toward(Key->Boom - Deeper, BoomLength, 12.0);
-		Levers.StickOut = -Toward(Key->Stick, StickLength, 12.0);
-		Levers.BucketCurl = Toward(Key->Bucket, BucketLength, 12.0);
-		Levers.SwingRight = Toward(Key->Swing, Swing, 25.0);
-		Levers.LeftTrack = Levers.RightTrack = Key->Drive;
-		if (Key->Boom < 0.0)
-		{
-			Levers.BoomUp = Levers.StickOut = Levers.BucketCurl = Levers.SwingRight = 0.0;
-		}
-	}
-
-	if (Job.IsValid() && Job->HasFailed())
-	{
-		// Everything stops where it is until the next try.
-		Levers = FExcavatorLevers();
-	}
-	LastLevers = Levers;
-	const FTransform BucketStart = BucketFrame();
+	const FTransform Before = BucketFrame();
 	LimitTime = FMath::Max(0.0, LimitTime - Dt);
 	UpdateLoads(Dt);
 	Effort = 0.0;
@@ -1781,7 +1734,7 @@ void AExcavator::Tick(float DeltaSeconds)
 	GiveWay(Dt);
 	ShowBreak(Dt);
 	ApplyPose();
-	const FVector BucketVelocity = Dt > 0.0 ? (BucketFrame().GetLocation() - BucketStart.GetLocation()) / 100.0 / Dt : FVector::ZeroVector;
+	const FVector BucketVelocity = Dt > 0.0 ? (BucketFrame().GetLocation() - Before.GetLocation()) / 100.0 / Dt : FVector::ZeroVector;
 	ReadGround();
 	DriveTracks(Dt, Levers, Oil);
 	Balance(Dt);
@@ -1792,6 +1745,117 @@ void AExcavator::Tick(float DeltaSeconds)
 			Strain(Dt, Levers, BucketVelocity);
 		}
 		CheckFailure();
+	}
+}
+
+void AExcavator::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	// Below 30 fps the machine and soil run slower than real time together.
+	const double Dt = FMath::Min(double(DeltaSeconds), 1.0 / 30.0);
+	const int32 DemoKind = ULoadingScreen::IsUp(GetWorld()) ? 0 : CVarMachineDemo.GetValueOnGameThread();
+	if (DemoKind != 0 && StartNumber > 0)
+	{
+		GoToStart(true);
+	}
+	FExcavatorLevers Levers;
+	if (const APlayerController* Player = Cast<APlayerController>(GetController()))
+	{
+		if (Job.IsValid() && Job->GetStage() == EJobStage::Done)
+		{
+			if (IsAsked(*Player, EOperatorCommand::Restart))
+			{
+				Do(EOperatorCommand::Restart);
+			}
+		}
+		else if (Truck.IsValid() && IsAsked(*Player, EOperatorCommand::Truck))
+		{
+			Truck->StartTrip();
+		}
+		ReadView(*Player, Dt);
+		Levers = ReadLevers(*Player);
+		// The help shows the controls that were last used.
+		for (const FKey& Key : { EKeys::W, EKeys::A, EKeys::S, EKeys::D, EKeys::Up, EKeys::Down, EKeys::Left, EKeys::Right, EKeys::SpaceBar })
+		{
+			bOnGamepad &= !Player->IsInputKeyDown(Key);
+		}
+		for (const FKey& Key : { EKeys::Gamepad_LeftX, EKeys::Gamepad_LeftY, EKeys::Gamepad_RightX, EKeys::Gamepad_RightY, EKeys::Gamepad_LeftTriggerAxis, EKeys::Gamepad_RightTriggerAxis })
+		{
+			bOnGamepad |= FMath::Abs(Player->GetInputAnalogKeyState(Key)) > 0.3;
+		}
+		for (const FKey& Key : { EKeys::Gamepad_FaceButton_Bottom, EKeys::Gamepad_FaceButton_Right, EKeys::Gamepad_FaceButton_Left, EKeys::Gamepad_FaceButton_Top, EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_RightShoulder, EKeys::Gamepad_Special_Left, EKeys::Gamepad_Special_Right })
+		{
+			bOnGamepad |= Player->IsInputKeyDown(Key);
+		}
+		if (IsAsked(*Player, EOperatorCommand::Assist))
+		{
+			bAssist = !bAssist;
+		}
+	}
+	bAssisting = false;
+	double AboveGrade = 0.0;
+	if (bAssist && !IsScripted() && Job.IsValid() && Job->GetBucketAboveTarget(AboveGrade))
+	{
+		const FExcavatorLevers Wanted = Levers;
+		Levers = AssistLevers(Wanted, FVector(BoomLength, StickLength, BucketLength), FVector(BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed), GetSpeeds(), AboveGrade);
+		bAssisting = Levers.BoomUp != Wanted.BoomUp || Levers.StickOut != Wanted.StickOut;
+	}
+	if (DemoKind == 3 && Job.IsValid())
+	{
+		Levers = GradeScript->Update(Dt, *this, *Job, Truck.Get(), FVector(BoomLength, StickLength, BucketLength), Swing);
+	}
+	else if (DemoKind != 0)
+	{
+		DemoTime += Dt;
+		const TConstArrayView<FDemoKey> Script = DemoScript(DemoKind);
+		if (DemoTime >= Script.Last().Until)
+		{
+			DemoTime = 0.0;
+			// Two buckets, then the truck takes them away.
+			if (++DemoLoads % 2 == 0 && Truck.IsValid())
+			{
+				Truck->StartTrip();
+			}
+		}
+		if (Truck.IsValid() && !Truck->IsParked())
+		{
+			DemoTime = FMath::Min(DemoTime, Script[0].Until * 0.5);
+		}
+		const FDemoKey* Key = Script.GetData();
+		while (DemoTime >= Key->Until)
+		{
+			++Key;
+		}
+		// Full lever until close, then ease off.
+		const auto Toward = [](double Target, double Position, double Ease) { return FMath::Clamp((Target - Position) / Ease, -1.0, 1.0); };
+		// Later buckets start from the hole the earlier ones left, so they dig deeper.
+		const double Deeper = Key > Script.GetData() && Key < Script.GetData() + 3 ? FMath::Min(6.0 * DemoLoads, 12.0) : 0.0;
+		Levers.BoomUp = Toward(Key->Boom - Deeper, BoomLength, 12.0);
+		Levers.StickOut = -Toward(Key->Stick, StickLength, 12.0);
+		Levers.BucketCurl = Toward(Key->Bucket, BucketLength, 12.0);
+		Levers.SwingRight = Toward(Key->Swing, Swing, 25.0);
+		Levers.LeftTrack = Levers.RightTrack = Key->Drive;
+		if (Key->Boom < 0.0)
+		{
+			Levers.BoomUp = Levers.StickOut = Levers.BucketCurl = Levers.SwingRight = 0.0;
+		}
+	}
+
+	const bool bFailed = Job.IsValid() && Job->HasFailed();
+	if (bFailed)
+	{
+		// Everything stops where it is until the next try.
+		Levers = FExcavatorLevers();
+	}
+	LastLevers = Levers;
+	const FTransform BucketStart = BucketFrame();
+	FrameTravel[0] = TrackTravel[0];
+	FrameTravel[1] = TrackTravel[1];
+	// In slices of at most 10 ms, so that contact with the ground works out the same at any frame rate.
+	const int32 Slices = FMath::Max(1, FMath::CeilToInt(Dt / 0.01));
+	for (int32 Slice = 0; Slice < Slices && (bFailed || !Job.IsValid() || !Job->HasFailed()); ++Slice)
+	{
+		Work(Dt / Slices, Levers);
 	}
 	DustFromBucket(Dt);
 	MakeSound(Dt, Levers);
@@ -1815,12 +1879,12 @@ void AExcavator::Tick(float DeltaSeconds)
 	if (CVarMachineLog.GetValueOnGameThread() != 0)
 	{
 		LogTime += Dt;
-		Log += FString::Printf(TEXT("%.4f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.0f,%.0f,%.3f,%.3f,%.2f,%.3f,%.2f,%.2f,%.1f,%.0f,%.2f,%.3f,%.3f,%.2f,%.1f,%.1f,%.2f,%.2f,%.2f,%.2f,%d\n"), LogTime, BoomLength, StickLength, BucketLength, Swing,
+		Log += FString::Printf(TEXT("%.4f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.0f,%.0f,%.3f,%.3f,%.2f,%.3f,%.2f,%.2f,%.1f,%.0f,%.2f,%.3f,%.3f,%.2f,%.1f,%.1f,%.2f,%.2f,%.2f,%.2f,%d,%.3f\n"), LogTime, BoomLength, StickLength, BucketLength, Swing,
 			BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed, SwingAxis.Speed, SoilForce, Loads[0], Loads[1], Loads[2], Loads[3], Effort, FMath::Max(0.0, GetPayloadKg()), Truck.IsValid() ? Truck->GetLoadKg() : 0.0,
 			GetActorRotation().Pitch, GetActorRotation().Roll, 100.0 * Body.GetLift(), Body.GetSlideSpeed(), GetActorLocation().X - Home.GetLocation().X, GetBucketHeight(), 0.5 * (Tracks[0].Speed + Tracks[1].Speed), Body.GetTrackForce() | FVector2D(GetActorForwardVector()),
 			Truck.IsValid() ? 1000.0 * Truck->GetSuspension().GetHeave() : 0.0, Truck.IsValid() ? FMath::RadiansToDegrees(Truck->GetSuspension().GetTilt().X) : 0.0,
 			Truck.IsValid() ? FMath::RadiansToDegrees(Truck->GetSuspension().GetTilt().Y) : 0.0, bSpringSet ? FVector::Dist(SpringAt, SpringMount) : 0.0,
-			GetActorLocation().Z - Home.GetLocation().Z, FMath::RadiansToDegrees(FMath::Atan(Body.GetGroundSlope().Size())), HeldShare[0], HeldShare[1], HeldShare[2], HeldShare[3], IsGivingWay() ? 1 : 0);
+			GetActorLocation().Z - Home.GetLocation().Z, FMath::RadiansToDegrees(FMath::Atan(Body.GetGroundSlope().Size())), HeldShare[0], HeldShare[1], HeldShare[2], HeldShare[3], IsGivingWay() ? 1 : 0, Damage.GetWear(Damage.GetWorst()));
 	}
 }
 

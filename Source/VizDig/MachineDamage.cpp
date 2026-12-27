@@ -20,7 +20,8 @@ void FMachineDamage::Update(double Dt)
 
 void FMachineDamage::Overload(int32 Joint, double Share, double Dt)
 {
-	const double Over = (Share - WearsAt) / (BurstsAt - WearsAt);
+	// A knock is over before a hose or seal gives, however hard it is. It takes a load that stays.
+	const double Over = FMath::Min(MostOver, (Share - WearsAt) / (BurstsAt - WearsAt));
 	if (Over <= 0.0)
 	{
 		return;

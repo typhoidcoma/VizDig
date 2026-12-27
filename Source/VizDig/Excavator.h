@@ -238,6 +238,8 @@ private:
 	void DriveTracks(double Dt, const FExcavatorLevers& Levers, double Oil);
 	/** Turns the tracks, and leaves their marks and dust. Ahead is in centimeters and Right in degrees. */
 	void RollTracks(double Ahead, double Right);
+	/** Moves the machine through one slice of a frame. */
+	void Work(double Dt, const FExcavatorLevers& Levers);
 	/** Dust from soil falling out of the bucket. */
 	void DustFromBucket(double Dt);
 	/** Engine, hydraulics, tracks and dirt, as loud as the machine is working. */
@@ -277,6 +279,8 @@ private:
 	bool bLowGear = false;
 	/** How far each track has run, in centimeters. Left, right. */
 	double TrackTravel[2] = {};
+	/** The same when this frame began. */
+	double FrameTravel[2] = {};
 	bool bRolling = false;
 	/** Travel since each track last left marks, and since it last raised dust. */
 	double SinceMark[2] = {};

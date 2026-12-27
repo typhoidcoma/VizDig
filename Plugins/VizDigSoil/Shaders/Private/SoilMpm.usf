@@ -87,13 +87,17 @@ StructuredBuffer<uint> BlockListIn;
 RWBuffer<uint> BlockArgs;
 RWStructuredBuffer<float4> GridVelocity;
 StructuredBuffer<float4> GridVelocityIn;
-// For each shell: momentum given to it (xyz), angular momentum (xyz), particles in the cavity, and for the first shell, particles awake.
+// For each shell: momentum given to it (xyz), angular momentum (xyz), particles it carries, and for the first shell, particles awake.
 RWStructuredBuffer<int> ShellLoad;
 
 // Grid sums use integers because HLSL has no portable float atomics.
 static const float FixedScale = 1048576.0;
 static const int Border = 3;
 static const float LoadScale = 4096.0;
+// Share of its cell that steel has to fill to hold soil at rest.
+static const float StillHold = 0.2;
+// Share of gravity that soil resting on steel withstands before it starts to move.
+static const float StillGrip = 0.6;
 
 // Distance to the solid ground, negative inside it.
 float GroundDistance(float3 P, out float3 Normal)
@@ -151,6 +155,18 @@ float CavityDistance(uint S, float3 P, out float3 Normal)
 float MouthDistance(uint S, float3 P, out float3 Normal)
 {
 	return PlanesDistance(S, P, uint(ShellCounts[S].x), uint(ShellCounts[S].y), Normal);
+}
+
+// True for soil heaped above an opening that faces up, over the space between the walls.
+bool IsHeaped(uint S, float3 P)
+{
+	float3 N;
+	if (CavityDistance(S, P, N) > 0.05 * CellSize)
+	{
+		return false;
+	}
+	const float Above = MouthDistance(S, P, N);
+	return Above > 0.0 && Above < 1.2 && N.x * ShellAxisX[S].z + N.y * ShellAxisY[S].z + N.z * ShellAxisZ[S].z > 0.7;
 }
 
 // Distance to a shell's walls, negative inside the steel. Normal points toward the nearest free side.
@@ -314,6 +330,19 @@ float CavityFreeSpace(uint S, float3 P, float Reach)
 	return Open;
 }
 
+// Adds momentum given to a shell to its load. R is from its origin.
+void PushShell(uint S, float3 R, float3 Push)
+{
+	const int3 Linear = int3(round(Push * LoadScale));
+	const int3 Angular = int3(round(cross(R, Push) * LoadScale));
+	InterlockedAdd(ShellLoad[S * 8 + 0], Linear.x);
+	InterlockedAdd(ShellLoad[S * 8 + 1], Linear.y);
+	InterlockedAdd(ShellLoad[S * 8 + 2], Linear.z);
+	InterlockedAdd(ShellLoad[S * 8 + 3], Angular.x);
+	InterlockedAdd(ShellLoad[S * 8 + 4], Angular.y);
+	InterlockedAdd(ShellLoad[S * 8 + 5], Angular.z);
+}
+
 // Stops soil moving into the steel, with friction, and adds the reaction to the shell's load.
 float3 CollideWithShell(uint S, float3 Position, float3 V, float Mass, float3 Normal)
 {
@@ -328,15 +357,7 @@ float3 CollideWithShell(uint S, float3 Position, float3 V, float Mass, float3 No
 	const float3 Slide = Relative - Into * Normal;
 	const float Speed = length(Slide);
 	const float3 NewV = Wall + (Speed > 1e-6 ? max(0.0, 1.0 + ShellSize[S].z * Into / Speed) : 0.0) * Slide;
-	const float3 Push = Mass * (V - NewV);
-	const int3 Linear = int3(round(Push * LoadScale));
-	const int3 Angular = int3(round(cross(R, Push) * LoadScale));
-	InterlockedAdd(ShellLoad[S * 8 + 0], Linear.x);
-	InterlockedAdd(ShellLoad[S * 8 + 1], Linear.y);
-	InterlockedAdd(ShellLoad[S * 8 + 2], Linear.z);
-	InterlockedAdd(ShellLoad[S * 8 + 3], Angular.x);
-	InterlockedAdd(ShellLoad[S * 8 + 4], Angular.y);
-	InterlockedAdd(ShellLoad[S * 8 + 5], Angular.z);
+	PushShell(S, R, Mass * (V - NewV));
 	return NewV;
 }
 
@@ -692,9 +713,12 @@ void UpdateGridCS(uint3 Group : SV_GroupID, uint3 Local : SV_GroupThreadID)
 			// Walls a little thinner than a cell reach just far enough to always have a node.
 			const bool bNarrow = ShellCounts[S].w > 0.0;
 			const float Solid = bNarrow ? saturate(1.0 - 4.0 * Distance / CellSize) : Distance < 0.0 ? 1.0 : 0.0;
-			const float Held = lerp(Solid, saturate(0.5 - Distance / CellSize), Thin);
+			float Held = lerp(Solid, saturate(0.5 - Distance / CellSize), Thin);
 			if (Held > 0.0)
 			{
+				// That much of a hold, step after step, would let soil at rest sink through the edge. Only a moving edge cuts.
+				const float Cuts = length(V - ShellVelocity[S].xyz - cross(ShellSpin[S].xyz, Position - ShellCenter[S].xyz));
+				Held = lerp(saturate(Held / StillHold), Held, smoothstep(0.03, 0.15, Cuts));
 				const float Mass = Held * float(Sum.w) / FixedScale;
 				float3 Stopped = CollideWithShell(S, Position, V, Mass, Normal);
 				if (Distance < 0.0 && (bNarrow || bOuter))
@@ -832,6 +856,42 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 	const float InvD = 4.0 / (CellSize * CellSize);
 	C *= InvD;
 
+	// How fast the steel under it moves, for soil in a shell or heaped on it.
+	float3 Carrier = 0;
+	bool bCarried = false;
+	uint Steel = 0;
+	float3 FromSteel = 0;
+	for (uint H = 0; H < NumShells && !bCarried; ++H)
+	{
+		const float3 R = P.Position - ShellCenter[H].xyz;
+		if (length(R) < ShellSize[H].x + 1.2)
+		{
+			const float3 L = ToShell(H, P.Position), Moves = ShellVelocity[H].xyz + cross(ShellSpin[H].xyz, R);
+			float3 Unused;
+			// Grains resting on the steel sit exactly on the boundary, so allow for rounding.
+			if (CavityDistance(H, L, Unused) <= 0.05 * CellSize && (MouthDistance(H, L, Unused) <= 0.0 || (length(V - Moves) < 0.5 && IsHeaped(H, L))))
+			{
+				Carrier = Moves;
+				bCarried = true;
+				Steel = H;
+				FromSteel = R;
+				// The heap is part of the load once it moves with the steel. Soil still falling isn't. Each grain counts for one
+				// shell only, since soil in the bucket is over the truck when it dumps.
+				InterlockedAdd(ShellLoad[H * 8 + 6], 1);
+			}
+		}
+	}
+	if (bCarried)
+	{
+		// Grains at rest lock together. Without this a heap creeps off the edge of the steel for as long as it is held.
+		const float3 Creep = V - Carrier;
+		const float Pace = length(Creep);
+		const float Grip = StillGrip * Gravity * DeltaTime * (1.0 - smoothstep(0.05, 0.15, Pace));
+		const float3 Kept = Carrier + max(0.0, 1.0 - Grip / max(Pace, 1e-6)) * Creep;
+		// What holds them comes from the steel in the end, so it feels their weight.
+		PushShell(Steel, FromSteel, V - Kept);
+		V = Kept;
+	}
 	P.Velocity = V;
 	const float3 Low = (Border - 0.5) * CellSize;
 	const float3 High = (float3(GridSize) - Border - 0.5) * CellSize;
@@ -839,9 +899,6 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 	float FreeSpace = 1.0;
 	// Slowest speed relative to a wall that is close enough to affect the packing estimate.
 	float Sliding = 1e6;
-	// How fast the steel under it moves, for soil in a shell.
-	float3 Carrier = 0;
-	bool bCarried = false;
 	for (uint S = 0; S < NumShells; ++S)
 	{
 		// The grid is too coarse to stop every grain at a thin wall, so finish the job per particle.
@@ -868,9 +925,6 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 				if (MouthDistance(S, L, Unused) <= 0.0)
 				{
 					FreeSpace *= CavityFreeSpace(S, L, Reach);
-					InterlockedAdd(ShellLoad[S * 8 + 6], 1);
-					Carrier = ShellVelocity[S].xyz + cross(ShellSpin[S].xyz, R);
-					bCarried = true;
 				}
 			}
 			else

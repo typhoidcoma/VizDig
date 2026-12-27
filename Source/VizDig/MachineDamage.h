@@ -23,6 +23,8 @@ public:
 	/** A cylinder bursts in one second at this many times what its relief valve holds, and sooner above it. Below WearsAt the valve copes. Estimates. */
 	static constexpr double BurstsAt = 1.5;
 	static constexpr double WearsAt = 1.1;
+	/** Wear grows no faster past this many times that range, so nothing bursts in less than about half a second. */
+	static constexpr double MostOver = 1.4;
 	/** Slower than these, setting the bucket or the tracks down does no harm, in m/s. */
 	static constexpr double SafeTouch = 1.0;
 	static constexpr double SafeDrop = 0.4;

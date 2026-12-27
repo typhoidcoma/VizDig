@@ -107,7 +107,7 @@ A real 336 can be wrecked by bad driving, so ours can too. What does harm comes 
 
 | What you do | What wears | The manual says |
 |---|---|---|
-| Force a cylinder past its relief valve | That cylinder. At 1.5 times the valve's pressure it bursts in about a second | |
+| Force a cylinder past its relief valve | That cylinder. At 1.5 times the valve's pressure it bursts in about a second, and never in less than half a second | |
 | Slam the bucket into solid ground | Frame | Don't use its dropping force as a hammer |
 | Swing the arm into a bank | Swing drive | Repeated stops against a bank damage the structure |
 | Swing with the teeth in the ground | Swing drive | Don't |
@@ -124,7 +124,7 @@ A part that reaches 100% ends the job. So does any of these:
 
 When a cylinder bursts, oil sprays from its seal and the arm sags on its own weight. Real oil at that pressure leaves as a fine jet that can cut skin. Ours is slower, so that you can see it.
 
-The manual gives no amounts. How much wear each mistake costs is our estimate, and it is far faster than real wear, which takes months. `VizDig.Machine.AbuseBreaksIt` checks it.
+The manual gives no amounts. How much wear each mistake costs is our estimate, and it is far faster than real wear, which takes months. `VizDig.Machine.AbuseBreaksIt` checks it. In the game, `VizDig.Machine.Demo` 7 to 11 ram the pit's wall, slam the bucket, swing into the pit's sides, swing a load over the cab and jack the machine up. The 35° lean is the one we have not reached by driving.
 
 ## The dirt
 

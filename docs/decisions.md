@@ -2,6 +2,14 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-26: Loads count the heap, and heaps come to rest
+
+- **The scale counts dirt heaped above the rim**, in the bucket and in the truck. It used to stop at the rim. On one full dig the pit lost 13.1 t and the scale showed 11.5 t. The truck's springs, which feel the soil's real force, gave it away. The two now agree within about 3%.
+- **Grains nearly at rest on steel lock together.** A heaped bucket used to dribble 5 kg/s for as long as it was held. Up to 0.6 g is now resisted at crawling speed, and that force is passed on to the steel, so the load still weighs what it should. The ground is untouched.
+- **The bucket's thin edge holds dirt that isn't moving.** It was held only as far as steel fills a cell, which let dirt at rest sink through at about 1 cm/s. A moving edge cuts as before.
+- **The machine moves in slices of at most 10 ms.** Leaning on hard ground lifted the tracks 21 cm at 60 fps and 8 cm at 30 fps, because big steps were refused. Wear and loads now match at both.
+- **A knock can't burst a cylinder by itself.** It takes about half a second of overload. Before, one bounce on the bucket while jacking could end the job.
+
 ## 2026-12-26: Sound follows the machine
 
 - **Every sound is driven by the simulation**, not by the buttons: oil flow, load on the joints, track speed, bucket speed in the dirt, and kilograms falling or landing. A cylinder forced past its relief valve screams before it bursts.

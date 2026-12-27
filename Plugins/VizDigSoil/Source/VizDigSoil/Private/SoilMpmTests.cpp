@@ -486,6 +486,17 @@ bool FVizDigSoilHeapSettlesTest::RunTest(const FString& Parameters)
 	}
 	AddInfo(FString::Printf(TEXT("SOIL heap bed_m3=%.1f dropped_kg=%.0f in_bed_kg:%s middle_m: %.3f %.3f %.3f tightest=%d"), Bed.Shape.VolumeM3, Drop.Num() * Settings.ParticleMassKg(), *Line,
 		Heights[1], Heights[2], Heights.Last(), Tightest.Last()));
+	// What it counts has to match what the steel feels.
+	FVector Push = FVector::ZeroVector;
+	double Counted = 0.0;
+	constexpr int32 From = 13 * 60, To = 15 * 60;
+	for (int32 Frame = From; Frame < To; ++Frame)
+	{
+		Push += Run.Totals[Frame].Force(Settings, FrameSeconds) / (To - From);
+		Counted += Run.Totals[Frame].CavityParticles(Run.StepsPerFrame) * Settings.ParticleMassKg() / (To - From);
+	}
+	AddInfo(FString::Printf(TEXT("SOIL heap counted_kg=%.0f weighed_kg=%.0f level_kg=%.0f"), Counted, -Push.Z / 9.81, Bed.Shape.VolumeM3 * Settings.DensityKgM3));
+	TestTrue(TEXT("The count matches the weight on the bed"), FMath::Abs(Counted + Push.Z / 9.81) < 0.03 * Counted);
 	TestTrue(TEXT("Most of the heap stays"), Kg(25) > 0.6 * Drop.Num() * Settings.ParticleMassKg());
 	TestTrue(TEXT("The heap stops spilling"), Kg(5) - Kg(14) < 20.0);
 	TestTrue(TEXT("The load keeps its volume"), Heights[2] > 0.98 * Heights[1] && Heights.Last() > 0.95 * Heights[1]);
@@ -626,6 +637,58 @@ bool FVizDigSoilHoldTest::RunTest(const FString& Parameters)
 		const double EndKg = Totals.CavityParticles(Steps) * Settings.ParticleMassKg();
 		AddInfo(FString::Printf(TEXT("SOIL hold pitch=%.0f start_kg=%.0f after_10s_kg=%.0f"), Pitch, StartKg, EndKg));
 		TestTrue(TEXT("A full bucket held still loses less than 0.5% in 10 s"), EndKg > 0.995 * StartKg);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilHeapedBucketTest, "VizDig.Soil.HeapedBucketStopsSpilling", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilHeapedBucketTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	// Loose dirt as in the scene, poured into the bucket until it runs over. What stays has to come to rest.
+	FSoilMpmSettings Settings;
+	Settings.CellSizeM = 0.1f;
+	Settings.GridSize = FIntVector(56, 48, 64);
+	Settings.DensityKgM3 = 1540.f;
+	Settings.CohesionPa = 8000.f;
+	Settings.SwellFactor = 1.23f;
+	Settings.CompactPa = 10000.f;
+	const FVector Middle(2.8, 2.4, 3.4);
+	const float Stretch = FMath::Pow(Settings.SwellFactor, 1.f / 3.f);
+	for (const double Pitch : { -57.0, -43.0 })
+	{
+		FSoilBucketMotion Bucket;
+		Bucket.Shape = FSoilBucketShape::Excavator();
+		Bucket.WallM = 0.125f;
+		Bucket.Start = Bucket.End = FTransform(FRotator(Pitch, 0, 0), Middle);
+		TArray<FSoilParticle> Drop;
+		for (FSoilParticle P : MakeBlock(Settings, FVector3f(1.0f, 1.0f, 1.0f), FVector3f(3.6f, 2.8f, 4.0f)))
+		{
+			P.Position = FVector3f(Middle) + (P.Position - FVector3f(Middle)) * Stretch;
+			P.Shear = FVector4f(0, 0, 0, 4096.f + float(FMath::Loge(Settings.SwellFactor)));
+			const FVector L = Bucket.End.InverseTransformPosition(FVector(P.Position));
+			bool bBetween = P.Position.Z < 4.7f;
+			for (const FVector4f& W : Bucket.Shape.Walls)
+			{
+				bBetween &= W.X * L.X + W.Y * L.Y + W.Z * L.Z - W.W < -0.02;
+			}
+			if (bBetween)
+			{
+				Drop.Add(P);
+			}
+		}
+		constexpr int32 NumFrames = 1500;
+		const FRun Run = Simulate(Settings, Drop, NumFrames, 0, [&](int32) { return Bucket; });
+		const auto Kg = [&](int32 Second) { return Run.Totals[FMath::Min(60 * Second, NumFrames - 1)].CavityParticles(Run.StepsPerFrame) * Settings.ParticleMassKg(); };
+		FString Line;
+		for (int32 S = 1; S <= NumFrames / 60; S += 2)
+		{
+			Line += FString::Printf(TEXT(" %.0f"), Kg(S));
+		}
+		AddInfo(FString::Printf(TEXT("SOIL heaped pitch=%.0f dropped_kg=%.0f level_kg=%.0f in_bucket_kg:%s"), Pitch, Drop.Num() * Settings.ParticleMassKg(), Bucket.Shape.VolumeM3 * Settings.DensityKgM3 / Settings.SwellFactor, *Line));
+		TestTrue(TEXT("The heap comes to rest"), Kg(10) - Kg(25) < 0.01 * Kg(10));
+		TestTrue(TEXT("It holds a heap"), Kg(25) > Bucket.Shape.VolumeM3 * Settings.DensityKgM3 / Settings.SwellFactor);
 	}
 	return true;
 }
@@ -781,11 +844,13 @@ void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 	}
 	// Densest 10% of cells inside the cavity, relative to undisturbed soil.
 	TMap<FIntVector, int32> CavityCells;
+	double BelowRimKg = 0.0;
 	for (const FSoilParticle& P : AtHold)
 	{
 		const FVector L = HoldPose.InverseTransformPosition(FVector(P.Position));
 		if (Dig.Shape.Contains(L))
 		{
+			BelowRimKg += Mass;
 			++CavityCells.FindOrAdd(FIntVector(FMath::FloorToInt(L.X / Settings.CellSizeM), FMath::FloorToInt(L.Y / Settings.CellSizeM), FMath::FloorToInt(L.Z / Settings.CellSizeM)));
 		}
 	}
@@ -793,7 +858,7 @@ void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 	CavityCells.GenerateValueArray(CellCounts);
 	CellCounts.Sort();
 	const double DensePacking = CellCounts.Num() ? CellCounts[CellCounts.Num() * 9 / 10] / 8.0 : 0.0;
-	const double Fill = PayloadKg(HoldLast) / FullKg;
+	const double Fill = BelowRimKg / FullKg;
 	const double Lost = 1.0 - PayloadKg(HoldLast) / FMath::Max(PayloadKg(HoldFirst), 1e-6);
 	const double WeightN = CarriedKg * Settings.GravityMS2;
 	Test.AddInfo(FString::Printf(TEXT("SOIL %s bucket_m3=%.2f particles=%d payload_kg=%.0f fill=%.2f dense_packing=%.2f hold_loss=%.4f carried_kg=%.0f falling_kg=%.2f weight_n=%.0f force_n=%.0f noise_n=%.0f peak_drag_n=%.0f left_after_dump_kg=%.1f bad=%d in_ground=%d ms_per_frame=%.2f"),
@@ -827,8 +892,9 @@ void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 	Test.AddInfo(FString::Printf(TEXT("SOIL %s payload_kg every 0.5 s to the end of the hold:%s"), Dig.Name, *History));
 	Test.TestEqual(TEXT("Invalid particles"), NumBad, 0);
 	Test.TestEqual(TEXT("Particles inside solid ground"), NumInGround, 0);
-	Test.TestTrue(TEXT("Bucket fills at least halfway"), PayloadKg(HoldLast) > 0.5 * FullKg);
+	Test.TestTrue(TEXT("Bucket fills at least halfway"), Fill > 0.5);
 	Test.TestTrue(TEXT("Soil in the bucket is not squeezed beyond 10%"), Fill < 1.1);
+	Test.TestTrue(TEXT("The payload counts the heap too"), FMath::Abs(PayloadKg(HoldLast) - CarriedKg) < 0.05 * CarriedKg);
 	Test.TestTrue(TEXT("Bucket keeps its load while held"), FMath::Abs(Lost) < 0.01);
 	Test.TestTrue(TEXT("Force on the bucket matches the weight carried within 5%"), FMath::Abs(Mean - WeightN) < 0.05 * WeightN);
 	Test.TestTrue(TEXT("Force is steady while held"), Noise < 0.05 * WeightN);
