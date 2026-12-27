@@ -521,11 +521,11 @@ FSoilMpmSettings USoilComponent::MakeSettings() const
 	Settings.CohesionPa = 1000.f * Cohesion;
 	Settings.SwellFactor = SwellFactor;
 	Settings.CompactPa = 1000.f * CompactFrom;
-	const FVector Size(Area.GetSize(), PitSize.Z + Headroom);
+	const FVector Origin = SolverOrigin();
+	const FVector Size = FVector(Area.Max, Headroom) - Origin - FVector(FSoilMpmSolver::Border * CellSize);
 	// Nodes at both ends, plus the border.
 	const auto Cells = [&](double Length) { return FMath::RoundToInt(Length / CellSize) + 2 * FSoilMpmSolver::Border + 1; };
 	Settings.GridSize = FIntVector(Cells(Size.X), Cells(Size.Y), Cells(Size.Z));
-	const FVector Origin = SolverOrigin();
 	Settings.bHasPit = true;
 	Settings.bStartAsleep = true;
 	Settings.GroundM = float(-Origin.Z / 100.0);
@@ -536,7 +536,10 @@ FSoilMpmSettings USoilComponent::MakeSettings() const
 
 FVector USoilComponent::SolverOrigin() const
 {
-	return FVector(Area.Min, -PitSize.Z) - FVector(FSoilMpmSolver::Border * CellSize);
+	// A whole number of cells from the pit's corner, so that its walls run along nodes.
+	const FVector2D Corner = -0.5 * FVector2D(PitSize);
+	const auto Cells = [&](double Length) { return FMath::CeilToDouble(Length / CellSize - 0.01); };
+	return FVector(Corner - CellSize * FVector2D(Cells(Corner.X - Area.Min.X), Cells(Corner.Y - Area.Min.Y)), -PitSize.Z) - FVector(FSoilMpmSolver::Border * CellSize);
 }
 
 void USoilComponent::OnRegister()
@@ -704,8 +707,9 @@ void ASoilPit::OnConstruction(const FTransform& Transform)
 	PlaceGround();
 }
 
-void ASoilPit::SetPitSize(const FVector& Size)
+void ASoilPit::SetPitSize(const FVector& Wanted)
 {
+	const FVector Size = Wanted.GridSnap(Soil->CellSize);
 	if (Size == Soil->PitSize)
 	{
 		return;

@@ -82,6 +82,7 @@ RWStructuredBuffer<FSoilParticle> Particles;
 StructuredBuffer<FSoilParticle> ParticlesIn;
 // How far each particle has turned, as a quaternion less the identity, so a cleared buffer is no turn. Only drawing uses it.
 RWStructuredBuffer<float4> Turns;
+StructuredBuffer<float4> TurnsIn;
 RWStructuredBuffer<int> GridFixed;
 // The grid is mostly empty, so only blocks of 4 x 4 x 4 nodes that hold soil are updated.
 RWStructuredBuffer<uint> BlockUsed;
@@ -333,11 +334,16 @@ float CavityFreeSpace(uint S, float3 P, float Reach)
 	return Open;
 }
 
-// Adds momentum given to a shell to its load. R is from its origin.
+// Adds momentum given to a shell to its load. R is from its origin. Everything in a bucket adds to the same few numbers, so threads
+// that run together add up theirs first. They all have to pass the same S.
 void PushShell(uint S, float3 R, float3 Push)
 {
-	const int3 Linear = int3(round(Push * LoadScale));
-	const int3 Angular = int3(round(cross(R, Push) * LoadScale));
+	const int3 Linear = WaveActiveSum(int3(round(Push * LoadScale)));
+	const int3 Angular = WaveActiveSum(int3(round(cross(R, Push) * LoadScale)));
+	if (!WaveIsFirstLane())
+	{
+		return;
+	}
 	InterlockedAdd(ShellLoad[S * 8 + 0], Linear.x);
 	InterlockedAdd(ShellLoad[S * 8 + 1], Linear.y);
 	InterlockedAdd(ShellLoad[S * 8 + 2], Linear.z);
@@ -374,9 +380,18 @@ uint NodeIndex(int3 N)
 	return uint(N.x + GridSize.x * (N.y + GridSize.y * N.z));
 }
 
-void Weights(float3 Position, out int3 Base, out float3 Fx, out float3 W[3])
+void AddToGrid(int3 N, int4 Add)
 {
-	const float3 G = Position / CellSize;
+	const uint Index = NodeIndex(N) * 4;
+	InterlockedAdd(GridFixed[Index + 0], Add.x);
+	InterlockedAdd(GridFixed[Index + 1], Add.y);
+	InterlockedAdd(GridFixed[Index + 2], Add.z);
+	InterlockedAdd(GridFixed[Index + 3], Add.w);
+}
+
+void Weights(float3 Position, out int3 Base, out precise float3 Fx, out precise float3 W[3])
+{
+	precise const float3 G = Position / CellSize;
 	Base = int3(floor(G - 0.5));
 	Fx = G - float3(Base);
 	W[0] = 0.5 * (1.5 - Fx) * (1.5 - Fx);
@@ -446,9 +461,8 @@ RWStructuredBuffer<uint> BlockState; // 0 asleep, 1 awake
 StructuredBuffer<uint> BlockStateIn;
 RWStructuredBuffer<uint> AwakeList;
 StructuredBuffer<uint> ListIn;
-// Dispatch size and count for the awake list.
+// Dispatch size, then how many particles are awake.
 RWBuffer<uint> StepArgs;
-Buffer<uint> StepArgsIn;
 
 uint BlockOf(float3 Position)
 {
@@ -521,22 +535,107 @@ void SortBlocksCS(int3 Id : SV_DispatchThreadID)
 	BlockState[Id.x + Blocks.x * (Id.y + Blocks.y * Id.z)] = State;
 }
 
+// For the length of a call, awake particles are copied out and sorted by where their nodes are. That way each group of up to 64
+// shares most of its nodes, and reads particles that lie side by side in memory. No group holds particles of two blocks.
+RWStructuredBuffer<uint2> Groups; // first particle and how many
+StructuredBuffer<uint2> GroupsIn;
+RWStructuredBuffer<FSoilParticle> SortedParticles;
+RWStructuredBuffer<float4> SortedTurns;
+RWStructuredBuffer<uint> CellStart; // particles in each cell, then where the next one goes
+
+// Cells of a block count in Z-order, which keeps any eight in a row close together.
+uint SortKey(float3 Position)
+{
+	const uint3 Base = uint3(max(floor(Position / CellSize - 0.5), 0.0));
+	const uint3 Blocks = NumBlocks(), B = Base / 4, L = Base & 3;
+	const uint3 Spread = (L & 1) | ((L & 2) << 2);
+	return (B.x + Blocks.x * (B.y + Blocks.y * B.z)) * 64 + (Spread.x | (Spread.y << 1) | (Spread.z << 2));
+}
+
 [numthreads(64, 1, 1)]
-void ListAwakeCS(uint Id : SV_DispatchThreadID)
+void CountAwakeCS(uint Id : SV_DispatchThreadID)
 {
 	if (Id >= NumParticles)
 	{
 		return;
 	}
-	if (BlockStateIn[BlockOf(Particles[Id].Position)] != 0)
+	const float3 Position = Particles[Id].Position;
+	if (BlockStateIn[BlockOf(Position)] != 0)
 	{
-		uint Slot;
-		InterlockedAdd(StepArgs[3], 1, Slot);
-		AwakeList[Slot] = Id;
+		InterlockedAdd(CellStart[SortKey(Position)], 1);
 	}
 	else if (any(Particles[Id].Velocity != 0.0))
 	{
 		Particles[Id].Velocity = 0.0;
+	}
+}
+
+groupshared uint BlockCounts[64];
+groupshared uint BlockFirst;
+groupshared uint BlockTotal;
+groupshared uint BlockGroup;
+
+// One group for each block.
+[numthreads(64, 1, 1)]
+void PlaceCellsCS(uint3 Group : SV_GroupID, uint Index : SV_GroupIndex)
+{
+	const uint3 Blocks = NumBlocks();
+	const uint First = (Group.x + Blocks.x * (Group.y + Blocks.y * Group.z)) * 64;
+	BlockCounts[Index] = CellStart[First + Index];
+	GroupMemoryBarrierWithGroupSync();
+	if (Index == 0)
+	{
+		uint Total = 0;
+		for (uint I = 0; I < 64; ++I)
+		{
+			const uint Count = BlockCounts[I];
+			BlockCounts[I] = Total;
+			Total += Count;
+		}
+		uint Start = 0, Group0 = 0;
+		if (Total > 0)
+		{
+			InterlockedAdd(StepArgs[3], Total, Start);
+			InterlockedAdd(StepArgs[0], (Total + 63) / 64, Group0);
+		}
+		BlockFirst = Start;
+		BlockTotal = Total;
+		BlockGroup = Group0;
+	}
+	GroupMemoryBarrierWithGroupSync();
+	if (BlockTotal > 0)
+	{
+		CellStart[First + Index] = BlockFirst + BlockCounts[Index];
+		// Particles bunch up at times, so a block can have more than 64 groups.
+		for (uint G = Index; G * 64 < BlockTotal; G += 64)
+		{
+			Groups[BlockGroup + G] = uint2(BlockFirst + G * 64, min(BlockTotal - G * 64, 64));
+		}
+	}
+}
+
+[numthreads(64, 1, 1)]
+void ListAwakeCS(uint Id : SV_DispatchThreadID)
+{
+	if (Id < NumParticles && BlockStateIn[BlockOf(ParticlesIn[Id].Position)] != 0)
+	{
+		uint Slot;
+		InterlockedAdd(CellStart[SortKey(ParticlesIn[Id].Position)], 1, Slot);
+		AwakeList[Slot] = Id;
+		SortedParticles[Slot] = ParticlesIn[Id];
+		SortedTurns[Slot] = TurnsIn[Id];
+	}
+}
+
+[numthreads(64, 1, 1)]
+void ReturnAwakeCS(uint3 Group : SV_GroupID, uint Index : SV_GroupIndex)
+{
+	const uint2 Mine = GroupsIn[Group.x];
+	if (Index < Mine.y)
+	{
+		const uint Id = ListIn[Mine.x + Index];
+		Particles[Id] = ParticlesIn[Mine.x + Index];
+		Turns[Id] = TurnsIn[Mine.x + Index];
 	}
 }
 
@@ -560,7 +659,6 @@ bool IsAsleep(int3 N)
 [numthreads(1, 1, 1)]
 void FinishListsCS()
 {
-	StepArgs[0] = (StepArgs[3] + 63) / 64;
 	StepArgs[1] = StepArgs[2] = 1;
 	ShellLoad[7] = int(StepArgs[3]);
 }
@@ -627,32 +725,79 @@ void FinishShownCS()
 	ShownArgs[1] = ShownArgs[2] = 1;
 }
 
+// A group adds up its particles here first and then writes each node once, since many threads adding to the same nodes of the big
+// grid wait for each other. Particles that have strayed too far from the rest go straight to the grid.
+#define PATCH 6
+groupshared int PatchSum[PATCH * PATCH * PATCH * 4];
+groupshared int PatchLow[3];
+
 [numthreads(64, 1, 1)]
-void ParticlesToGridCS(uint Slot : SV_DispatchThreadID)
+void ParticlesToGridCS(uint3 Group : SV_GroupID, uint Index : SV_GroupIndex)
 {
-	if (Slot >= StepArgsIn[3])
+	for (uint C = Index; C < PATCH * PATCH * PATCH * 4; C += 64)
 	{
-		return;
+		PatchSum[C] = 0;
 	}
-	const FSoilParticle P = ParticlesIn[ListIn[Slot]];
+	if (Index < 3)
+	{
+		PatchLow[Index] = 0x7FFFFFFF;
+	}
+	const uint2 Mine = GroupsIn[Group.x];
+	const bool bHere = Index < Mine.y;
+	const FSoilParticle P = ParticlesIn[Mine.x + (bHere ? Index : 0)];
 	int3 Base;
 	float3 Fx;
 	float3 W[3];
 	Weights(P.Position, Base, Fx, W);
-
-	for (int K = 0; K < 3; ++K)
-	for (int J = 0; J < 3; ++J)
-	for (int I = 0; I < 3; ++I)
+	GroupMemoryBarrierWithGroupSync();
+	if (bHere)
 	{
-		const float Weight = W[I].x * W[J].y * W[K].z;
-		const float3 D = (float3(I, J, K) - Fx) * CellSize;
-		const float3 V = P.Velocity + float3(dot(P.Affine0.xyz, D), dot(P.Affine1.xyz, D), dot(P.Affine2.xyz, D));
-		const int4 Add = int4(round(float4(V, 1.0) * Weight * FixedScale));
-		const uint Index = NodeIndex(Base + int3(I, J, K)) * 4;
-		InterlockedAdd(GridFixed[Index + 0], Add.x);
-		InterlockedAdd(GridFixed[Index + 1], Add.y);
-		InterlockedAdd(GridFixed[Index + 2], Add.z);
-		InterlockedAdd(GridFixed[Index + 3], Add.w);
+		InterlockedMin(PatchLow[0], Base.x);
+		InterlockedMin(PatchLow[1], Base.y);
+		InterlockedMin(PatchLow[2], Base.z);
+	}
+	GroupMemoryBarrierWithGroupSync();
+	const int3 Low = int3(PatchLow[0], PatchLow[1], PatchLow[2]);
+	if (bHere)
+	{
+		const bool bInPatch = all(Base - Low <= PATCH - 3);
+		for (int K = 0; K < 3; ++K)
+		for (int J = 0; J < 3; ++J)
+		for (int I = 0; I < 3; ++I)
+		{
+			precise const float Weight = W[I].x * W[J].y * W[K].z;
+			precise const float3 D = (float3(I, J, K) - Fx) * CellSize;
+			precise const float3 V = P.Velocity + D.x * float3(P.Affine0.x, P.Affine1.x, P.Affine2.x) + D.y * float3(P.Affine0.y, P.Affine1.y, P.Affine2.y) + D.z * float3(P.Affine0.z, P.Affine1.z, P.Affine2.z);
+			precise const float4 Share = float4(V, 1.0) * Weight * FixedScale;
+			const int4 Add = int4(round(Share));
+			const int3 N = Base + int3(I, J, K);
+			if (bInPatch)
+			{
+				const int3 L = N - Low;
+				const uint At = (L.x + PATCH * (L.y + PATCH * L.z)) * 4;
+				InterlockedAdd(PatchSum[At + 0], Add.x);
+				InterlockedAdd(PatchSum[At + 1], Add.y);
+				InterlockedAdd(PatchSum[At + 2], Add.z);
+				InterlockedAdd(PatchSum[At + 3], Add.w);
+			}
+			else
+			{
+				AddToGrid(N, Add);
+			}
+		}
+	}
+	GroupMemoryBarrierWithGroupSync();
+	for (uint T = Index; T < PATCH * PATCH * PATCH; T += 64)
+	{
+		const int4 Sum = int4(PatchSum[T * 4], PatchSum[T * 4 + 1], PatchSum[T * 4 + 2], PatchSum[T * 4 + 3]);
+		if (any(Sum != 0))
+		{
+			AddToGrid(Low + int3(T % PATCH, (T / PATCH) % PATCH, T / (PATCH * PATCH)), Sum);
+		}
+	}
+	if (!bHere)
+	{
+		return;
 	}
 
 	const uint3 Blocks = NumBlocks();
@@ -834,14 +979,16 @@ float3x3 FromPrincipal(float3 D, float3x3 V)
 }
 
 [numthreads(64, 1, 1)]
-void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
+void GridToParticlesCS(uint3 Group : SV_GroupID, uint Index : SV_GroupIndex)
 {
-	if (Slot >= StepArgsIn[3])
+	const uint2 Mine = GroupsIn[Group.x];
+	if (Index >= Mine.y)
 	{
 		return;
 	}
+	const uint Slot = Mine.x + Index;
 	const uint Id = ListIn[Slot];
-	FSoilParticle P = Particles[Id];
+	FSoilParticle P = Particles[Slot];
 	int3 Base;
 	float3 Fx;
 	float3 W[3];
@@ -890,7 +1037,11 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 				FromSteel = R;
 				// The heap is part of the load once it moves with the steel. Soil still falling isn't. Each grain counts for one
 				// shell only, since soil in the bucket is over the truck when it dumps.
-				InterlockedAdd(ShellLoad[H * 8 + 6], 1);
+				const uint Grains = WaveActiveCountBits(true);
+				if (WaveIsFirstLane())
+				{
+					InterlockedAdd(ShellLoad[H * 8 + 6], int(Grains));
+				}
 			}
 		}
 	}
@@ -902,7 +1053,14 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 		const float Grip = StillGrip * Gravity * DeltaTime * (1.0 - smoothstep(0.05, 0.15, Pace)) * (1.0 - Alone);
 		const float3 Kept = Carrier + max(0.0, 1.0 - Grip / max(Pace, 1e-6)) * Creep;
 		// What holds them comes from the steel in the end, so it feels their weight.
-		PushShell(Steel, FromSteel, V - Kept);
+		[loop]
+		for (uint T = 0; T < NumShells; ++T)
+		{
+			if (T == Steel)
+			{
+				PushShell(T, FromSteel, V - Kept);
+			}
+		}
 		V = Kept;
 	}
 	// In flight it falls freely. Through the grid it would brake a cell away from whatever it falls toward. Once landed it goes back
@@ -915,9 +1073,9 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 		float3 Spin = 0.5 * float3(C[2][1] - C[1][2], C[0][2] - C[2][0], C[1][0] - C[0][1]);
 		const float3 Own = frac(float3(Id * 0.7548777 + 0.31, Id * 0.5698403 + 0.67, Id * 0.4301597 + 0.13));
 		Spin += Flying * 8.0 * (Own - 0.5);
-		const float4 Q = Turns[Id] + float4(0, 0, 0, 1);
+		const float4 Q = Turns[Slot] + float4(0, 0, 0, 1);
 		const float3 Half = 0.5 * DeltaTime * Spin;
-		Turns[Id] = normalize(Q + float4(Half * Q.w + cross(Half, Q.xyz), -dot(Half, Q.xyz))) - float4(0, 0, 0, 1);
+		Turns[Slot] = normalize(Q + float4(Half * Q.w + cross(Half, Q.xyz), -dot(Half, Q.xyz))) - float4(0, 0, 0, 1);
 	}
 	P.Velocity = V;
 	const float3 Low = (Border - 0.5) * CellSize;
@@ -1088,5 +1246,5 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 	P.Affine1 = float4(A[1], NewB[1][1]);
 	P.Affine2 = float4(A[2], NewB[2][2]);
 	P.Shear = float4(NewB[0][1], NewB[0][2], NewB[1][2], round((1.0 - Bond) * 4096.0) + Loosened);
-	Particles[Id] = P;
+	Particles[Slot] = P;
 }

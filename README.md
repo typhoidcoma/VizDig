@@ -13,7 +13,7 @@ https://github.com/user-attachments/assets/e5eda4d4-0bfe-485f-946d-0610e8db507f
 ![In the game: piling dirt beside the cut, with the grade map and cycle times on screen](docs/images/digging.jpg)
 
 - The dirt is red Beaumont clay, the stiff clay under Houston, Texas. Its weight and friction come from [Texas highway lab tests](docs/machine.md#the-dirt).
-- It is about 930,000 particles, simulated live on the GPU.
+- It is about 930,000 particles, simulated live on the GPU by a solver written for this project.
 - The excavator is a 36-tonne machine driven by its cylinders and pumps. Dig too hard and the arm stalls or the tracks lift.
 - The tracks sink into loose dirt and pack it down.
 - Grade is scanned as you dig. The standard job allows 3 cm, about a tenth of a foot.
@@ -23,6 +23,25 @@ https://github.com/user-attachments/assets/e5eda4d4-0bfe-485f-946d-0610e8db507f
 - A simulated lidar on the cab maps the ground, noise and blind spots included.
 
 It's real-time and physically based. The dirt has been [compared with published lab experiments](docs/soil-test.md#against-real-experiments-and-texas-clay-2026-12-27): columns of dry sand spread about as far as measured, except short ones. It hasn't been validated against a real machine or real clay in the ground.
+
+## How it's built
+
+| | |
+|---|---|
+| Engine | Unreal Engine 5.9, C++ |
+| Dirt | Our own GPU solver plugin in HLSL compute shaders, using the material point method |
+| Machine | Cylinders and pumps in C++, checked against published specs |
+| Site | Unreal PCG, lit with Lumen |
+| Lidar | 128 simulated beams, made from Unreal scene captures |
+
+The solver recently got two to three times faster. The time is for 1/60 s of dirt moving on an RTX 3090:
+
+| Cell size | Particles | Before | Now |
+|---|---|---|---|
+| 10 cm, used in the game | 102,400 | 4.8 ms | 2.1 ms |
+| 5 cm | 819,200 | 48.4 ms | 15.8 ms |
+
+[How the dirt works, and why it runs live](docs/how-it-works.md)
 
 ## How well does it dig?
 
@@ -90,4 +109,4 @@ Use an Xbox controller if you have one. Esc or Menu pauses and shows the [contro
 
 **Machine data:** Caterpillar, Komatsu and Hitachi documents, [listed here](docs/machine.md#sources). VizDig isn't affiliated with any of them.
 
-More: [design decisions](docs/decisions.md), [soil tests](docs/soil-test.md), [full credits](docs/provenance.md)
+More: [how it works](docs/how-it-works.md), [design decisions](docs/decisions.md), [soil tests](docs/soil-test.md), [full credits](docs/provenance.md)

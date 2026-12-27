@@ -2,6 +2,19 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27: The dirt solver sorts first, and runs 2 to 3 times faster
+
+Adding particles to the grid took about 63% of the GPU's frame in a deep dig. Each particle did 108 separate additions to shared memory, and neighbors waited for each other.
+
+- **Awake particles are copied out once a frame, sorted by where their grid points are.** Groups of up to 64 add up their shares privately, then write each total once. At the end they go back to their own places, so drawing sees no change.
+- **The bucket's load is added up the same way**, because everything in the bucket adds to the same few numbers.
+- **The results match.** With rounding locked in both versions, 26 of 26 test runs were identical, bit for bit. Locking the rounding changed the last digits from the version before. The tests now log a fingerprint of every run, so the next speed-up can be checked the same way.
+- **Tried and dropped:** storing the grid block by block. It gained almost nothing.
+- **Pit sizes snap to whole cells**, so other cell sizes can be tried.
+- **The game stays at 10 cm for now.** At 7.5 cm level 1 runs at 64 to 75 fps, but a deep dig in the big pit drops to 26. The dirt tests also need to move to 7.5 cm first.
+
+Numbers are in [soil-test.md](soil-test.md#sorted-particles-2026-12-27).
+
 ## 2026-12-27: You can feel the machine strain
 
 Digging too deep broke cylinders with almost no warning. The controller never shook, and the hydraulics only whined once the arm was already giving way.

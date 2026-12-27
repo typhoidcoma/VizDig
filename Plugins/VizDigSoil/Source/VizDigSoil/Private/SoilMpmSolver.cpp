@@ -4,6 +4,7 @@
 #include "HAL/IConsoleManager.h"
 #include "RenderGraphBuilder.h"
 #include "RenderGraphUtils.h"
+#include "ShaderCompilerCore.h"
 #include "ShaderParameterStruct.h"
 
 static TAutoConsoleVariable<float> CVarWakeSpeed(TEXT("VizDig.Soil.WakeSpeed"), 0.1f, TEXT("Soil moving faster than this keeps itself and its neighbors awake. Meters per second."), ECVF_RenderThreadSafe);
@@ -63,6 +64,12 @@ public:
 	{
 		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM6);
 	}
+
+	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& Parameters, FShaderCompilerEnvironment& OutEnvironment)
+	{
+		FGlobalShader::ModifyCompilationEnvironment(Parameters, OutEnvironment);
+		OutEnvironment.CompilerFlags.Add(CFLAG_WaveOperations);
+	}
 };
 
 class FSoilMarkMovingCS : public FSoilMpmShader
@@ -101,6 +108,30 @@ class FSoilSortBlocksCS : public FSoilMpmShader
 	END_SHADER_PARAMETER_STRUCT()
 };
 
+class FSoilCountAwakeCS : public FSoilMpmShader
+{
+	DECLARE_GLOBAL_SHADER(FSoilCountAwakeCS);
+	SHADER_USE_PARAMETER_STRUCT(FSoilCountAwakeCS, FSoilMpmShader);
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT_INCLUDE(FSoilMpmParameters, Common)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, BlockStateIn)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<FSoilParticle>, Particles)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, CellStart)
+	END_SHADER_PARAMETER_STRUCT()
+};
+
+class FSoilPlaceCellsCS : public FSoilMpmShader
+{
+	DECLARE_GLOBAL_SHADER(FSoilPlaceCellsCS);
+	SHADER_USE_PARAMETER_STRUCT(FSoilPlaceCellsCS, FSoilMpmShader);
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT_INCLUDE(FSoilMpmParameters, Common)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, CellStart)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint2>, Groups)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<uint>, StepArgs)
+	END_SHADER_PARAMETER_STRUCT()
+};
+
 class FSoilListAwakeCS : public FSoilMpmShader
 {
 	DECLARE_GLOBAL_SHADER(FSoilListAwakeCS);
@@ -108,9 +139,28 @@ class FSoilListAwakeCS : public FSoilMpmShader
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER_STRUCT_INCLUDE(FSoilMpmParameters, Common)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, BlockStateIn)
-		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<FSoilParticle>, Particles)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FSoilParticle>, ParticlesIn)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, CellStart)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, AwakeList)
-		SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<uint>, StepArgs)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, TurnsIn)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<FSoilParticle>, SortedParticles)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, SortedTurns)
+	END_SHADER_PARAMETER_STRUCT()
+};
+
+class FSoilReturnAwakeCS : public FSoilMpmShader
+{
+	DECLARE_GLOBAL_SHADER(FSoilReturnAwakeCS);
+	SHADER_USE_PARAMETER_STRUCT(FSoilReturnAwakeCS, FSoilMpmShader);
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT_INCLUDE(FSoilMpmParameters, Common)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FSoilParticle>, ParticlesIn)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, TurnsIn)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, ListIn)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint2>, GroupsIn)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<FSoilParticle>, Particles)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, Turns)
+		RDG_BUFFER_ACCESS(Args, ERHIAccess::IndirectArgs)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
@@ -168,8 +218,7 @@ class FSoilParticlesToGridCS : public FSoilMpmShader
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FSoilParticle>, ParticlesIn)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<int>, GridFixed)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, BlockUsed)
-		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, ListIn)
-		SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, StepArgsIn)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint2>, GroupsIn)
 		RDG_BUFFER_ACCESS(Args, ERHIAccess::IndirectArgs)
 	END_SHADER_PARAMETER_STRUCT()
 };
@@ -220,7 +269,7 @@ class FSoilGridToParticlesCS : public FSoilMpmShader
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, Turns)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, GridVelocityIn)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, ListIn)
-		SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, StepArgsIn)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint2>, GroupsIn)
 		RDG_BUFFER_ACCESS(Args, ERHIAccess::IndirectArgs)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<int>, ShellLoad)
 	END_SHADER_PARAMETER_STRUCT()
@@ -242,7 +291,10 @@ class FSoilScanSurfaceCS : public FSoilMpmShader
 IMPLEMENT_GLOBAL_SHADER(FSoilMarkMovingCS, "/VizDigSoil/Private/SoilMpm.usf", "MarkMovingCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilWakeBlocksCS, "/VizDigSoil/Private/SoilMpm.usf", "WakeBlocksCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilSortBlocksCS, "/VizDigSoil/Private/SoilMpm.usf", "SortBlocksCS", SF_Compute);
+IMPLEMENT_GLOBAL_SHADER(FSoilCountAwakeCS, "/VizDigSoil/Private/SoilMpm.usf", "CountAwakeCS", SF_Compute);
+IMPLEMENT_GLOBAL_SHADER(FSoilPlaceCellsCS, "/VizDigSoil/Private/SoilMpm.usf", "PlaceCellsCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilListAwakeCS, "/VizDigSoil/Private/SoilMpm.usf", "ListAwakeCS", SF_Compute);
+IMPLEMENT_GLOBAL_SHADER(FSoilReturnAwakeCS, "/VizDigSoil/Private/SoilMpm.usf", "ReturnAwakeCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilFinishListsCS, "/VizDigSoil/Private/SoilMpm.usf", "FinishListsCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilCountCellsCS, "/VizDigSoil/Private/SoilMpm.usf", "CountCellsCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilListShownCS, "/VizDigSoil/Private/SoilMpm.usf", "ListShownCS", SF_Compute);
@@ -555,6 +607,12 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 	// Decide what is awake for this whole call. A block is four cells, further than soil gets in one frame.
 	const auto MakeBlocks = [&](const TCHAR* Name) { return GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), NumBlocks), Name); };
 	FRDGBufferRef AwakeBuffer = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), NumParticles), TEXT("VizDig.SoilAwake"));
+	FRDGBufferRef SortedBuffer = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FSoilParticle), NumParticles), TEXT("VizDig.SoilSorted"));
+	FRDGBufferRef SortedTurnBuffer = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), NumParticles), TEXT("VizDig.SoilSortedTurns"));
+	// Every block that holds soil can end in a group that isn't full.
+	FRDGBufferRef GroupBuffer = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FUintVector2), NumParticles / 64 + FMath::Min(NumBlocks, NumParticles)), TEXT("VizDig.SoilGroups"));
+	FRDGBufferRef CellBuffer = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), NumBlocks * 64), TEXT("VizDig.SoilCellStart"));
+	AddClearUAVPass(GraphBuilder, GraphBuilder.CreateUAV(CellBuffer), 0u);
 	FRDGBufferRef MovingBuffer = MakeBlocks(TEXT("VizDig.SoilBlockMoving")), StateBuffer = MakeBlocks(TEXT("VizDig.SoilBlockState"));
 	FRDGBufferRef WakeBuffer = GraphBuilder.RegisterExternalBuffer(BlockWake);
 	FRDGBufferRef StepArgs = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateIndirectDesc(4), TEXT("VizDig.SoilStepArgs"));
@@ -587,12 +645,31 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("SortBlocks"), TShaderMapRef<FSoilSortBlocksCS>(ShaderMap), Parameters, SortGroups);
 	}
 	{
-		auto* Parameters = GraphBuilder.AllocParameters<FSoilListAwakeCS::FParameters>();
+		auto* Parameters = GraphBuilder.AllocParameters<FSoilCountAwakeCS::FParameters>();
 		Parameters->Common = Common;
 		Parameters->BlockStateIn = GraphBuilder.CreateSRV(StateBuffer);
 		Parameters->Particles = GraphBuilder.CreateUAV(ParticleBuffer);
-		Parameters->AwakeList = GraphBuilder.CreateUAV(AwakeBuffer);
+		Parameters->CellStart = GraphBuilder.CreateUAV(CellBuffer);
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("CountAwake"), TShaderMapRef<FSoilCountAwakeCS>(ShaderMap), Parameters, ParticleGroups);
+	}
+	{
+		auto* Parameters = GraphBuilder.AllocParameters<FSoilPlaceCellsCS::FParameters>();
+		Parameters->Common = Common;
+		Parameters->CellStart = GraphBuilder.CreateUAV(CellBuffer);
+		Parameters->Groups = GraphBuilder.CreateUAV(GroupBuffer);
 		Parameters->StepArgs = GraphBuilder.CreateUAV(StepArgs, PF_R32_UINT);
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("PlaceCells"), TShaderMapRef<FSoilPlaceCellsCS>(ShaderMap), Parameters, Blocks);
+	}
+	{
+		auto* Parameters = GraphBuilder.AllocParameters<FSoilListAwakeCS::FParameters>();
+		Parameters->Common = Common;
+		Parameters->BlockStateIn = GraphBuilder.CreateSRV(StateBuffer);
+		Parameters->ParticlesIn = GraphBuilder.CreateSRV(ParticleBuffer);
+		Parameters->CellStart = GraphBuilder.CreateUAV(CellBuffer);
+		Parameters->AwakeList = GraphBuilder.CreateUAV(AwakeBuffer);
+		Parameters->TurnsIn = GraphBuilder.CreateSRV(TurnBuffer);
+		Parameters->SortedParticles = GraphBuilder.CreateUAV(SortedBuffer);
+		Parameters->SortedTurns = GraphBuilder.CreateUAV(SortedTurnBuffer);
 		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("ListAwake"), TShaderMapRef<FSoilListAwakeCS>(ShaderMap), Parameters, ParticleGroups);
 	}
 	{
@@ -608,11 +685,10 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 		{
 			auto* Parameters = GraphBuilder.AllocParameters<FSoilParticlesToGridCS::FParameters>();
 			Parameters->Common = Common;
-			Parameters->ParticlesIn = GraphBuilder.CreateSRV(ParticleBuffer);
+			Parameters->ParticlesIn = GraphBuilder.CreateSRV(SortedBuffer);
 			Parameters->GridFixed = GraphBuilder.CreateUAV(FixedBuffer);
 			Parameters->BlockUsed = GraphBuilder.CreateUAV(UsedBuffer);
-			Parameters->ListIn = GraphBuilder.CreateSRV(AwakeBuffer);
-			Parameters->StepArgsIn = GraphBuilder.CreateSRV(StepArgs, PF_R32_UINT);
+			Parameters->GroupsIn = GraphBuilder.CreateSRV(GroupBuffer);
 			Parameters->Args = StepArgs;
 			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("ParticlesToGrid"), ToGrid, Parameters, StepArgs, 0);
 		}
@@ -643,15 +719,28 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 		{
 			auto* Parameters = GraphBuilder.AllocParameters<FSoilGridToParticlesCS::FParameters>();
 			Parameters->Common = Common;
-			Parameters->Particles = GraphBuilder.CreateUAV(ParticleBuffer);
-			Parameters->Turns = GraphBuilder.CreateUAV(TurnBuffer);
+			Parameters->Particles = GraphBuilder.CreateUAV(SortedBuffer);
+			Parameters->Turns = GraphBuilder.CreateUAV(SortedTurnBuffer);
 			Parameters->GridVelocityIn = GraphBuilder.CreateSRV(VelocityBuffer);
 			Parameters->ShellLoad = GraphBuilder.CreateUAV(TotalsBuffer);
 			Parameters->ListIn = GraphBuilder.CreateSRV(AwakeBuffer);
-			Parameters->StepArgsIn = GraphBuilder.CreateSRV(StepArgs, PF_R32_UINT);
+			Parameters->GroupsIn = GraphBuilder.CreateSRV(GroupBuffer);
 			Parameters->Args = StepArgs;
 			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("GridToParticles"), ToParticles, Parameters, StepArgs, 0);
 		}
+	}
+
+	{
+		auto* Parameters = GraphBuilder.AllocParameters<FSoilReturnAwakeCS::FParameters>();
+		Parameters->Common = Common;
+		Parameters->ParticlesIn = GraphBuilder.CreateSRV(SortedBuffer);
+		Parameters->TurnsIn = GraphBuilder.CreateSRV(SortedTurnBuffer);
+		Parameters->ListIn = GraphBuilder.CreateSRV(AwakeBuffer);
+		Parameters->GroupsIn = GraphBuilder.CreateSRV(GroupBuffer);
+		Parameters->Particles = GraphBuilder.CreateUAV(ParticleBuffer);
+		Parameters->Turns = GraphBuilder.CreateUAV(TurnBuffer);
+		Parameters->Args = StepArgs;
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("ReturnAwake"), TShaderMapRef<FSoilReturnAwakeCS>(ShaderMap), Parameters, StepArgs, 0);
 	}
 
 	if (bScanSurface && Settings.bHasPit)

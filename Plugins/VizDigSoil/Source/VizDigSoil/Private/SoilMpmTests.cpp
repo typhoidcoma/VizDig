@@ -120,6 +120,9 @@ namespace VizDigSoilTests
 			Readback.Unlock();
 		});
 		FlushRenderingCommands();
+		// Every sum on the grid is in whole numbers, so a run repeats bit for bit. A change meant only to be faster must leave these alone.
+		UE_LOG(LogTemp, Display, TEXT("SOIL hash particles=%d frames=%d grains=%08x loads=%08x"), Run.Particles.Num(), NumFrames,
+			FCrc::MemCrc32(Run.Particles.GetData(), Run.Particles.Num() * sizeof(FSoilParticle)), FCrc::MemCrc32(Run.Totals.GetData(), Run.Totals.Num() * sizeof(FSoilBucketTotals)));
 		return Run;
 	}
 

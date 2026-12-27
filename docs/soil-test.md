@@ -372,6 +372,38 @@ Pieces that seemed to float had three causes, all fixed:
 
 Sources: aluminium rods from [Nguyen, Bui and Fukagawa](https://arxiv.org/abs/1512.05180), 48 collapses. Sand from Lube and others (2005), as quoted by [Dunatunga and Kamrin](https://arxiv.org/abs/1411.5447). The idea to run these came from [DigitalTwin Technology's tests of Newton](https://github.com/dtt-github/construction-site-simulation/blob/main/phase2/RESULTS.md).
 
+## Sorted particles (2026-12-27)
+
+The speed test from the top of this page, before and after sorting particles and adding them up in groups:
+
+| Cell | Particles | Before | Now |
+|---|---|---|---|
+| 10 cm | 102,400 | 4.8 ms | 2.1 ms |
+| 8 cm | 198,400 | 9.7 ms | 3.1 ms |
+| 5 cm | 819,200 | 48.4 ms | 15.8 ms |
+
+In the game, playing in the editor on an RTX 3090:
+
+| Check | Before | Now |
+|---|---|---|
+| Big pit, deep dig, GPU time per frame | 36 to 39 ms | 11 to 13 ms |
+| Of that, particles to grid and back | 26 to 29 ms | 2 to 3 ms |
+| 499,200 particles at rest, all simulated | 16.0 ms | 5.3 ms |
+
+The game rows gain twice: a shorter frame also needs fewer solver steps, and fewer particles were awake.
+
+All 17 soil tests and 19 game tests pass. Measurements match the earlier ones to within rounding. For example, the excavator bucket still carries 2,344 kg.
+
+A trial at 7.5 cm cells, not used in the game:
+
+| | 10 cm | 7.5 cm |
+|---|---|---|
+| Level 1, scripted dig | 69 to 73 fps | 64 to 75 fps |
+| Big pit, deep dig | 64 to 74 fps | 26 to 48 fps |
+| Level 1, load in the bucket | 1,887 kg | 1,827 kg |
+
+A normal dig in the big pit, and the soil tests, haven't been run at 7.5 cm.
+
 ## Still to test
 
 - c. Heightfield and hand-off, with exact volume accounting
