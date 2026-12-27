@@ -30,6 +30,8 @@ struct FSoilHeightfield
 	double CellSizeM = 0.0;
 	FVector2D OriginM = FVector2D::ZeroVector;
 	TArray<float> HeightsM;
+	/** How much lower each column would be if its loose soil were packed as tight as undisturbed ground. */
+	TArray<float> LooseM;
 	/** Goes up with every new scan. 0 means there hasn't been one. */
 	uint32 Version = 0;
 };

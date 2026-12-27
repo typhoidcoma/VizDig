@@ -24,7 +24,9 @@ The pause menu also has restart, finish and score, the level of the next pit, wa
 
 Both triggers drive straight ahead. One trigger alone pivots the machine around its other track. Both triggers with one bumper held turn it on the spot. The arm keeps working while you drive.
 
-You can drive with the bucket in the ground, to push or drag dirt. Push too much and the tracks spin.
+You can drive with the bucket in the ground, to push or drag dirt. Push too much and the tracks spin, or the arm gives way.
+
+The tracks follow the ground, so you can drive over loose dirt and shallow holes. They stop where the machine would lean too far.
 
 Sticks do nothing in the first 15% of their travel. After that the speed builds slowly, for fine work near the center.
 

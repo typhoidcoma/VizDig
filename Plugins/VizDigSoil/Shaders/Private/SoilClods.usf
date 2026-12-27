@@ -39,6 +39,7 @@ uint NumShells;
 float4 ShellPlanes[MAX_SHELLS * MAX_SHELL_PLANES];
 uint4 ShellCounts[MAX_SHELLS]; // number of walls, number of planes
 
+// lowbias32 by Chris Wellons (public domain): https://github.com/skeeto/hash-prospector
 uint Hash(uint X)
 {
 	X ^= X >> 16; X *= 0x7feb352du;

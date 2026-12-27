@@ -29,6 +29,7 @@ Every move costs oil: cylinder area times speed. The pumps have a fixed amount t
 - **Working several levers at once slows them.** Boom, stick and bucket all at full lever get 38% of their full speeds.
 - **Heavy work slows the arm.** The engine can't supply full flow at full pressure, so flow drops as pressure climbs.
 - **Near 35 MPa the relief valve opens** and the joint stalls.
+- **Above 38 MPa a cylinder gives way.** With the lever at rest its oil is shut in, and a relief valve on that line is all that protects it. Drive the bucket into the pit's wall and the stick slips. The swing slips too, when dirt pushes the bucket sideways.
 - **The swing is served first**, as the boom, stick and bucket share what is left.
 - **The arm's own weight counts.** Reaching out at ground level, holding it up takes 27% of the boom's strength.
 - **Swing starts and stops depend on what is turning**: motor torque over the inertia of the house, counterweight, arm and load. Tucked in and empty it gains 51°/s each second. Reaching out with 2.5 t it gains 15°/s, so letting go of the lever at full speed coasts much further.
@@ -80,11 +81,25 @@ The sheet rates lifting at 75% of the load that would tip the machine. We hang a
 
 | Rated lift | Ours | Caterpillar 336, 3.9 m stick |
 |---|---|---|
-| Over the side, 6 m out | 8,820 kg | 9,150 to 9,850 kg |
-| Over the side, 7.5 m out | 6,710 kg | 6,750 to 7,850 kg |
-| Over the front, 7.5 m out | 11,070 kg | 10,750 to 10,950 kg |
+| Over the side, 6 m out | 8,880 kg | 9,150 to 9,850 kg |
+| Over the side, 7.5 m out | 6,740 kg | 6,750 to 7,850 kg |
+| Over the front, 7.5 m out | 10,750 kg | 10,750 to 10,950 kg |
 
 One number was set to fit these: how far behind the swing center the house balances (1.2 m). `VizDig.Machine.TipsAndSlides` checks them on every test run.
+
+## Standing on real ground
+
+The tracks stand on the ground as it is now, scanned about eight times a second, not on a flat floor.
+
+- **Each track has seven rollers.** Each one feels the ground under it, so the machine leans on a slope, tips into a hole and climbs a pile. The tracks bridge a narrow trench, as real ones do.
+- **Loose dirt gives way.** The depth follows Bekker's pressure-sinkage law, the standard one in off-road vehicle engineering. On 30 cm of loose dirt the machine sinks 2.7 cm. The dirt remembers how far it was pressed, so a second pass sinks less.
+- **The tracks press the simulated dirt too.** They are solid shapes in the soil solver, with a moving belt, so they roll over dirt and don't plow it. The dirt under them packs tighter for good: in the test, from 1.23 to 1.17 times its volume in the ground.
+- **Firm ground** gives about 1 mm and keeps no mark.
+- **They stop** where the machine would lean more than 14°, where dirt would catch its belly, at banks over 45 cm, and at the edge of the site.
+
+The 3D model's tracks are wider apart and longer than Caterpillar's. The ground is read under the tracks you see, and the forces act where the real ones would be, so the balance stays right.
+
+`VizDig.Machine.TracksStayOffHoles` and `VizDig.Soil.TracksPackLooseDirt` check all this. `VizDig.Machine.Demo 6` drives over a hole and a pile, and `7` drives the bucket into the pit's wall.
 
 ## The dirt
 
@@ -105,15 +120,19 @@ One number was set to fit these: how far behind the swing center the house balan
 - Where each part's weight sits
 - When the travel motors change gear
 - How well the tracks grip: 0.7 times the weight on them. The sheet's strongest pull, 295 kN, is 0.82 times the weight, so real grip on good ground is at least that
-- How far the ground gives under the tracks (about 4 mm at rest)
+- How far firm ground gives under the tracks (about 1 mm at rest)
+- Bekker's numbers for loose sandy loam. They are the usual textbook ones, entered from memory and not checked against the book
+- The pressure where a cylinder gives way (38 MPa), and how fast it slips. It can't be less than heavy lift, which is 38 MPa on Caterpillar's sheet. A search extract gives 38 MPa for the bucket's valve on the smaller 320 GC. We found no figure for the 336
+- When loose dirt starts to pack (10 kPa) and how much
+- The steepest ground and tallest bank the tracks take
 - How fast levers take effect (0.4 s to full cylinder speed, 0.25 s to stop)
 
 ## What it still can't do
 
 - The machine can't tip over. Past 15° the arm stops pushing it further.
-- The tracks don't sink into or follow the ground they stand on.
-- The arm holds still however hard the tracks push. On a real machine a valve would let a cylinder give way.
-- Loose dirt doesn't pack down again when pressed.
+- Only dirt inside the pit gives way under the tracks. Dirt spilled around it is simulated, but the tracks don't feel it.
+- Packed dirt springs back more than it should, because our soil is so soft. In the test, a track that sinks 4 cm leaves a rut of 1.3 cm.
+- The marks on hard ground are painted on, not pressed in.
 - Soil is much softer than real ground when squeezed, so that it can run live.
 
 ## Sources

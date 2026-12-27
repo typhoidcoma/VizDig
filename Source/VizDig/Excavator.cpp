@@ -1,5 +1,6 @@
 #include "Excavator.h"
 
+#include "Algo/Sort.h"
 #include "CabLidar.h"
 
 #include "Camera/CameraTypes.h"
@@ -28,7 +29,7 @@ static TAutoConsoleVariable<int32> CVarStart(TEXT("VizDig.Machine.Start"), -1, T
 static TAutoConsoleVariable<int32> CVarView(TEXT("VizDig.Machine.View"), 0, TEXT("The view to start in. 0: around the machine. 1: the operator's. 2: the bucket."));
 static TAutoConsoleVariable<int32> CVarLevel(TEXT("VizDig.Level"), 1, TEXT("How hard the next job is, from 1 to 5. Sets how far off the machine starts, and how big, deep, sloped and exact the dig is."));
 static TAutoConsoleVariable<int32> CVarMachineLog(TEXT("VizDig.Machine.Log"), 0, TEXT("Write the arm's motion and loads for every frame to Saved/MachineLog.csv when play ends."));
-static TAutoConsoleVariable<int32> CVarMachineDemo(TEXT("VizDig.Machine.Demo"), 0, TEXT("Work the levers from a script. 1 digs, swings and dumps in a loop. 2 digs too deep, to stall the arm. 3 digs the job's target grade. 4 leans on hard ground, to lift the tracks. 5 pushes dirt by driving."));
+static TAutoConsoleVariable<int32> CVarMachineDemo(TEXT("VizDig.Machine.Demo"), 0, TEXT("Work the levers from a script. 1 digs, swings and dumps in a loop. 2 digs too deep, to stall the arm. 3 digs the job's target grade. 4 leans on hard ground, to lift the tracks. 5 pushes dirt by driving. 6 drives over what it dug. 7 drives the bucket into the end of the pit."));
 
 namespace
 {
@@ -94,6 +95,35 @@ namespace
 		}();
 		return Keys;
 	}
+	/** Digs a hole, drops the dirt beside it, then drives over both and back. */
+	const FDemoKey RoughDemo[] = {
+		{ 2.0, 300, 367, 243, 0 },
+		{ 4.0, 274, 361, 233, 0 }, // teeth deep
+		{ 7.0, 269, 385, 230, 0 }, // drag
+		{ 9.0, 280, 385, 303, 0 }, // curl
+		{ 11.0, 325, 385, 322, 20 }, // lift
+		{ 13.5, 325, 372, 250, 20 }, // dump beside the hole
+		{ 15.5, 350, 385, 322, 0 },
+		{ 22.5, 350, 385, 322, 0, 0.5 }, // over it
+		{ 29.5, 350, 385, 322, 0, -0.5 },
+		{ 30.5, 350, 385, 322, 0 },
+	};
+	/** Lowers the bucket into the ground and drives against it, on into the end of the pit. */
+	const TArray<FDemoKey>& WallDemo()
+	{
+		static const TArray<FDemoKey> Keys = []
+		{
+			FVector Over(300, 366, 251), In(285, 364, 242);
+			AExcavator::SolveTeeth(600.0, 40.0, 0.0, Over);
+			AExcavator::SolveTeeth(600.0, -70.0, 20.0, In);
+			return TArray<FDemoKey>{
+				{ 3.0, Over.X, Over.Y, Over.Z, 0 },
+				{ 7.0, In.X, In.Y, In.Z, 0 },
+				{ 17.0, -1.0, 0.0, 0.0, 0, 1.0 }, // the arm's levers at rest
+				{ 20.0, -1.0, 0.0, 0.0, 0 } };
+		}();
+		return Keys;
+	}
 	const FDemoKey PressDemo[] = {
 		{ 4.0, 320, 350, 260, 90 }, // over hard ground beside the pit
 		{ 9.0, 240, 350, 260, 90 }, // lean on it until the tracks lift
@@ -125,7 +155,12 @@ namespace
 {
 	constexpr double TrackBottom = -261.3;
 	/** From the middle of the machine to the middle of each track, on the 3D model. */
-	constexpr double TrackAcross = 163.7;
+	constexpr double TrackAcross = 100.0 * MachineSpec::ModelTrackM;
+	/** The tracks stop where the machine would lean further than this, in degrees. Real ones are kept off much steeper ground than they can climb. */
+	constexpr double MaxTrackSlope = 14.0;
+	/** Room under the belly, and the tallest bank the tracks run up. Estimates. */
+	constexpr double ClearanceM = 0.48;
+	constexpr double TallestStepM = 0.45;
 	/** The counterweight's back edge behind the swing center, and its bottom above the ground. */
 	constexpr double TailBack = 414.0;
 	constexpr double TailBottom = 99.0;
@@ -389,12 +424,10 @@ double AExcavator::Overrun(const FTransform& Machine) const
 	return Worst;
 }
 
-int32 AExcavator::CountBlockedTrack(const FTransform& Machine, const FSoilHeightfield& Ground, const FTransform& GroundFrame, const FSiteLayout* Site, const FTransform* From)
+int32 AExcavator::CountBlockedTrack(const FTransform& Machine, const FSiteLayout* Site)
 {
 	// The tracks on the ground, in centimeters from the swing center: X forward, Y right.
-	// The far ends are whole steps from the near ones, so a small move always brings new ground under a sample.
-	constexpr double Back = -340.0, Front = 260.0, Inside = 112.0, Outside = 212.0, Step = 20.0, Same = 1.0e-3;
-	constexpr double DeepestM = -0.12, HighestM = 0.35;
+	constexpr double Back = -340.0, Front = 260.0, Inside = 112.0, Outside = 212.0, Step = 20.0;
 	int32 Blocked = 0;
 	for (double X = Back; X <= Front; X += Step)
 	{
@@ -402,28 +435,146 @@ int32 AExcavator::CountBlockedTrack(const FTransform& Machine, const FSoilHeight
 		{
 			for (const double Y : { -Out, Out })
 			{
-				const FVector World = Machine.TransformPosition(FVector(X, Y, 0.0));
-				if (From)
-				{
-					const FVector Was = From->InverseTransformPosition(World);
-					if (Was.X >= Back - Same && Was.X <= Front + Same && FMath::Abs(Was.Y) >= Inside - Same && FMath::Abs(Was.Y) <= Outside + Same)
-					{
-						continue;
-					}
-				}
-				const FVector2D P = FVector2D(GroundFrame.InverseTransformPosition(World)) / 100.0 - Ground.OriginM;
-				const FIntPoint Cell(FMath::FloorToInt32(P.X / Ground.CellSizeM), FMath::FloorToInt32(P.Y / Ground.CellSizeM));
-				bool bBad = Site ? !Site->IsOnPad(FVector2D(World)) || Site->SpoilHeight(FVector2D(World)) > 10.0 : !FSiteLayout::WorkArea.IsInside(FVector2D(World));
-				if (Cell.X >= 0 && Cell.Y >= 0 && Cell.X < Ground.Size.X && Cell.Y < Ground.Size.Y)
-				{
-					const double Height = Ground.HeightsM[Cell.Y * Ground.Size.X + Cell.X];
-					bBad |= Height < DeepestM || Height > HighestM;
-				}
-				Blocked += bBad;
+				const FVector2D World(Machine.TransformPosition(FVector(X, Y, 0.0)));
+				Blocked += Site ? !Site->IsOnPad(World) || Site->SpoilHeight(World) > 10.0 : !FSiteLayout::WorkArea.IsInside(World);
 			}
 		}
 	}
 	return Blocked;
+}
+
+double AExcavator::TrackTrouble(const FTrackGround& Ground, const FVector2D& Location, double Yaw, const FVector2D& Weight)
+{
+	FVector Points[FMachineBalance::NumTrackPoints];
+	FMachineBalance::GetGroundPoints(Ground, Location, Yaw, Points);
+	const FVector2D Ahead(FMath::Cos(Yaw), FMath::Sin(Yaw)), Right(-Ahead.Y, Ahead.X);
+	const auto Place = [&](double X, double Y) { return Location + X * Ahead + Y * Right; };
+	const FVector Middle = FMachineBalance::OnModel(FVector(Weight, 0.0));
+	const FVector2D Center = Place(Middle.X, Middle.Y);
+	FVector2D Slope;
+	const double Height = FMachineBalance::Rest(Points, Center, Slope);
+	double Worst = FMath::Atan(Slope.Size()) / FMath::DegreesToRadians(MaxTrackSlope);
+	const auto Above = [&](double X, double Y)
+	{
+		const FVector2D At = Place(X, Y);
+		const FTrackSpot Spot = Ground.At(At);
+		return Spot.Height - Spot.Sunk - Height - (Slope | (At - Center));
+	};
+	// Dirt under its belly, and banks its tracks would run into.
+	for (double X = -2.4; X <= 1.7; X += 0.4)
+	{
+		for (double Y = -0.8; Y <= 0.81; Y += 0.4)
+		{
+			Worst = FMath::Max(Worst, Above(X, Y) / ClearanceM);
+		}
+	}
+	for (const double X : { -3.0, 2.3 })
+	{
+		for (const double Off : { -0.35, 0.0, 0.35 })
+		{
+			for (const double Side : { -1.0, 1.0 })
+			{
+				Worst = FMath::Max(Worst, Above(X, Side * MachineSpec::ModelTrackM + Off) / TallestStepM);
+			}
+		}
+	}
+	return Worst;
+}
+
+void AExcavator::ReadGround()
+{
+	if (Pit.IsValid() && Pit->Soil->GetSurface(Scan))
+	{
+		TrackSoil.SetScan(Scan, Pit->Soil->GetComponentTransform(), Home.GetLocation().Z, GetWorld()->GetTimeSeconds());
+	}
+}
+
+double AExcavator::LoadShare(int32 Joint, double Load)
+{
+	// Oil shut in at one end of the cylinder carries it. A load that pushes the cylinder longer squeezes the rod's end.
+	const double Holds = Joint < 3 ? MachineSpec::Cylinders[Joint].Force(MachineSpec::LinePressureMPa * 1.0e6, Load < 0.0) : MachineSpec::SwingTorqueKNm * 1000.0 * MachineSpec::LinePressureMPa / MachineSpec::PressureMPa;
+	return FMath::Abs(Load) / Holds;
+}
+
+void AExcavator::GiveWay(double Dt)
+{
+	const FCylinderSpeeds Speeds = GetSpeeds();
+	const FHydraulicLinkage* Linkages[3] = { &BoomLinkage, &StickLinkage, &BucketLinkage };
+	double* Positions[4] = { &BoomLength, &StickLength, &BucketLength, &Swing };
+	FMachineAxis* Axes[4] = { &BoomAxis, &StickAxis, &BucketAxis, &SwingAxis };
+	for (int32 Joint = 0; Joint < 4; ++Joint)
+	{
+		// One bad reading from the soil shouldn't open a valve.
+		const double Share = LoadShare(Joint, Loads[Joint]);
+		HeldShare[Joint] += (1.0 - FMath::Exp(-Dt / 0.06)) * (Share - HeldShare[Joint]);
+		const double Give = MachineSpec::GivesWay(FMath::Min(Share, HeldShare[Joint]));
+		if (Give <= 0.0)
+		{
+			continue;
+		}
+		const double Way = FMath::Sign(Loads[Joint]);
+		double& Position = *Positions[Joint];
+		const double Start = Position, Allowed = Overrun() + 0.01;
+		Position += Way * Give * Dt * (Joint < 3 ? MachineSpec::SlipSpeed * Speeds.At(Joint, Way) : MachineSpec::SwingSlipSpeed * SwingSpeed);
+		if (Joint < 3)
+		{
+			Position = FMath::Clamp(Position, Linkages[Joint]->MinLength, Linkages[Joint]->MaxLength);
+		}
+		if (Overrun() > Allowed)
+		{
+			Position = Start;
+			continue;
+		}
+		// It can't push on against the load.
+		if (Axes[Joint]->Speed * Way < 0.0)
+		{
+			Axes[Joint]->Speed = 0.0;
+		}
+		GiveTime = 0.4;
+	}
+}
+
+bool AExcavator::GiveToTracks(const FTransform& To, double Newtons, double Allowed, double Dt)
+{
+	// The bucket is up against something that won't move, and the tracks push it that way.
+	const FVector Bucket = BucketFrame().GetLocation();
+	const FVector Going = (To.TransformPosition(GetActorTransform().InverseTransformPosition(Bucket)) - Bucket).GetSafeNormal();
+	const FVector Force = -Newtons * Going;
+	const USceneComponent* House = FindPart(TEXT("House"));
+	const FVector Up = House->GetComponentQuat().GetUpVector(), Forward = House->GetComponentQuat().RotateVector(FVector::YAxisVector);
+	const FVector Cylinder = WeightLoads(BoomLength, StickLength, BucketLength) + CylinderLoads(BoomLength, StickLength, BucketLength, FVector2D(Force | Forward, Force | Up), 0.0);
+	const double Now[4] = { Cylinder.X, Cylinder.Y, Cylinder.Z, ((Bucket - House->GetComponentLocation()) / 100.0 ^ Force) | Up };
+	const FCylinderSpeeds Speeds = GetSpeeds();
+	const FHydraulicLinkage* Linkages[3] = { &BoomLinkage, &StickLinkage, &BucketLinkage };
+	double* Positions[4] = { &BoomLength, &StickLength, &BucketLength, &Swing };
+	// The one that is furthest past its limit goes first.
+	int32 Order[4] = { 0, 1, 2, 3 };
+	Algo::SortBy(Order, [&](int32 Joint) { return -LoadShare(Joint, Now[Joint]); });
+	for (const int32 Joint : Order)
+	{
+		const double Give = MachineSpec::GivesWay(LoadShare(Joint, Now[Joint]));
+		if (Give <= 0.0)
+		{
+			break;
+		}
+		const double Start = *Positions[Joint], Way = FMath::Sign(Now[Joint]), Most = Give * Dt * (Joint < 3 ? MachineSpec::SlipSpeed * Speeds.At(Joint, Way) : MachineSpec::SwingSlipSpeed * SwingSpeed);
+		constexpr int32 Tries = 8;
+		for (int32 Try = 1; Try <= Tries; ++Try)
+		{
+			*Positions[Joint] = Start + Way * Most * Try / Tries;
+			if (Joint < 3 && (*Positions[Joint] < Linkages[Joint]->MinLength || *Positions[Joint] > Linkages[Joint]->MaxLength))
+			{
+				break;
+			}
+			if (Overrun(To) <= Allowed)
+			{
+				GiveTime = 0.4;
+				return true;
+			}
+		}
+		*Positions[Joint] = Start;
+	}
+	return false;
 }
 
 void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers, double Oil)
@@ -447,21 +598,27 @@ void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers, double O
 		}
 		return;
 	}
-	FSoilHeightfield Ground;
-	if (Pit.IsValid())
-	{
-		Pit->Soil->GetSurface(Ground);
-	}
-	const FTransform GroundFrame = Pit.IsValid() ? Pit->Soil->GetComponentTransform() : FTransform::Identity;
 	const FTransform Now = GetActorTransform();
 	const double ArmAllowed = Overrun(Now) + 0.01;
-	const int32 TrackAllowed = CountBlockedTrack(Now, Ground, GroundFrame, Site.Get());
+	const int32 TrackAllowed = CountBlockedTrack(Now, Site.Get());
+	FMachineWeight Weights[6];
+	PlaceWeights(BoomLength, StickLength, BucketLength, Swing, Weights);
+	FVector2D Weight = FVector2D::ZeroVector;
+	for (const FMachineWeight& W : Weights)
+	{
+		Weight += W.Kg / MachineSpec::OperatingKg * FVector2D(W.At);
+	}
+	const auto Trouble = [&](const FTransform& To) { return TrackTrouble(TrackSoil, FVector2D(To.GetLocation()) / 100.0, FMath::DegreesToRadians(To.Rotator().Yaw), Weight); };
+	// Where it stands may already be too steep, and then it can still go wherever that gets better.
+	const double TroubleAllowed = FMath::Max(1.0, Trouble(Now) + 1.0e-3);
+	const FVector2D Slope = Body.GetGroundSlope();
 	const auto Moved = [&](double Ahead, double Right)
 	{
-		return FTransform(FRotator(0.0, Right, 0.0) + Now.Rotator(), Now.GetLocation() + Ahead * FRotator(0.0, Now.Rotator().Yaw, 0.0).Vector(), Now.GetScale3D());
+		FVector Move = Ahead * FRotator(0.0, Now.Rotator().Yaw, 0.0).Vector();
+		Move.Z = Slope | FVector2D(Move);
+		return FTransform(FRotator(0.0, Right, 0.0) + Now.Rotator(), Now.GetLocation() + Move, Now.GetScale3D());
 	};
-	// Only new ground can stop it. A crumb at the toe of a track must not keep it from backing away.
-	const auto TracksClear = [&](const FTransform& To) { return CountBlockedTrack(To, Ground, GroundFrame, Site.Get()) <= TrackAllowed || CountBlockedTrack(To, Ground, GroundFrame, Site.Get(), &Now) == 0; };
+	const auto TracksClear = [&](const FTransform& To) { return CountBlockedTrack(To, Site.Get()) <= TrackAllowed && Trouble(To) <= TroubleAllowed; };
 	const auto IsClear = [&](const FTransform& To) { return TracksClear(To) && Overrun(To) <= ArmAllowed; };
 	const double Decel = DriveSpeed / 0.6;
 	const FMachineAxis Start[2] = { Tracks[0], Tracks[1] };
@@ -481,12 +638,37 @@ void AExcavator::DriveTracks(double Dt, const FExcavatorLevers& Levers, double O
 		const FVector2D Rolled(Tracks[0].Step(0.0, Give * Levers.LeftTrack, TopSpeed, DriveSpeed, Decel, -1.0e9, 1.0e9, Dt), Tracks[1].Step(0.0, Give * Levers.RightTrack, TopSpeed, DriveSpeed, Decel, -1.0e9, 1.0e9, Dt));
 		// Look at where it would come to rest if the levers were let go now.
 		const FTransform Rest = After(Rolled + FVector2D(Stop(Tracks[0].Speed), Stop(Tracks[1].Speed)));
+		const auto Go = [&](const FVector2D& Rolls)
+		{
+			const FTransform To = After(Rolls);
+			Body.Drive((To.GetLocation() - Now.GetLocation()) / 100.0, FMath::DegreesToRadians(Turned(Rolls)), Dt);
+			SetActorTransform(To);
+			RollTracks(Ahead(Rolls), Turned(Rolls));
+		};
 		if (IsClear(Rest) || (Give == 0.0 && IsClear(After(Rolled))))
 		{
-			Body.Drive(FVector2D(Ahead(Rolled) / 100.0 * FRotator(0.0, Now.Rotator().Yaw, 0.0).Vector()), FMath::DegreesToRadians(Turned(Rolled)), Dt);
-			SetActorTransform(After(Rolled));
-			RollTracks(Ahead(Rolled), Turned(Rolled));
+			Go(Rolled);
 			return;
+		}
+		if (Give > 0.0 && TracksClear(Rest))
+		{
+			// The arm is in the way. The tracks push it aside if they can push harder than its cylinders hold.
+			const double Radius = FMath::Max(1.0, FVector::Dist2D(BucketFrame().GetLocation(), Now.GetLocation()) / 100.0);
+			const double Pull = FMath::Min(MachineSpec::DrawbarN, MachineSpec::TrackGrip * MachineSpec::OperatingKg * 9.81);
+			const bool bTurning = FMath::Abs(Ahead(Rolled)) < 0.25 * FMath::Abs(Rolled.X - Rolled.Y);
+			const double Newtons = Pull * FMath::Max(FMath::Abs(Levers.LeftTrack), FMath::Abs(Levers.RightTrack)) * (bTurning ? 0.5 * MachineSpec::GaugeM / Radius : 1.0);
+			for (const double Part : { 1.0, 0.5, 0.25 })
+			{
+				if (GiveToTracks(After(Part * Rolled), Newtons, ArmAllowed, Dt))
+				{
+					Tracks[0].Speed *= Part;
+					Tracks[1].Speed *= Part;
+					ApplyPose();
+					Go(Part * Rolled);
+					TrackShare = FMath::Max(TrackShare, 0.8);
+					return;
+				}
+			}
 		}
 		LimitTime = 0.5;
 		// Or it may be the bucket that is up against something.
@@ -499,7 +681,10 @@ void AExcavator::ResetBalance()
 {
 	FMachineWeight Weights[6];
 	PlaceWeights(BoomLength, StickLength, BucketLength, Swing, Weights);
-	Body.Reset(FVector2D(GetActorLocation()) / 100.0, FMath::DegreesToRadians(GetActorRotation().Yaw), Weights);
+	// Whatever it stood on before may have been put back since. The next scan tells.
+	TrackSoil = FTrackGround();
+	Scan = FSoilHeightfield();
+	Body.Reset(FVector2D(GetActorLocation()) / 100.0, FMath::DegreesToRadians(GetActorRotation().Yaw), Weights, &TrackSoil);
 	LastDriveSpeed = LiftTime = SlideTime = 0.0;
 }
 
@@ -540,25 +725,33 @@ void AExcavator::Balance(double Dt)
 	const double DriveNow = 0.5 * (Tracks[0].Speed + Tracks[1].Speed) / 100.0;
 	const FVector2D DriveAccel = FVector2D(FRotator(0.0, Start.Rotator().Yaw, 0.0).Vector()) * FMath::Clamp((DriveNow - LastDriveSpeed) / FMath::Max(Dt, 1.0e-4), -4.0, 4.0);
 	LastDriveSpeed = DriveNow;
-	Body.Step(Dt, Weights, Soil, Press, DriveAccel);
+	Body.Step(Dt, Weights, Soil, Press, DriveAccel, &TrackSoil);
+	{
+		// Loose dirt stays pressed where the tracks have been.
+		const FVector Up = Body.GetRotation().GetUpVector();
+		const FVector2D Ahead = FVector2D(Body.GetRotation().GetAxisX()).GetSafeNormal(), Slope = FVector2D(Up) / -Up.Z;
+		for (const double Side : { -0.5, 0.5 })
+		{
+			const FVector At = Body.GetLocation() + Body.GetRotation().RotateVector(FMachineBalance::OnModel(FVector(0.0, Side * MachineSpec::GaugeM, 0.0)));
+			TrackSoil.Press(At, Ahead, 0.5 * MachineSpec::RollerLengthM + 0.2, 0.5 * MachineSpec::TrackWidthM, Slope, GetWorld()->GetTimeSeconds());
+		}
+	}
 
 	const auto Pose = [&] { return FTransform(Body.GetRotation(), Body.GetLocation() * 100.0 + FVector(0.0, 0.0, GroundZ), Start.GetScale3D()); };
 	if (Body.GetSlideSpeed() > 0.02)
 	{
-		if (Pit.IsValid())
+		if (CountBlockedTrack(Pose(), Site.Get()) > CountBlockedTrack(Start, Site.Get()))
 		{
-			Pit->Soil->GetSurface(SlideGround);
-			const FTransform GroundFrame = Pit->Soil->GetComponentTransform();
-			if (CountBlockedTrack(Pose(), SlideGround, GroundFrame, Site.Get()) > CountBlockedTrack(Start, SlideGround, GroundFrame, Site.Get()))
-			{
-				Body.StopSliding();
-				LimitTime = 0.5;
-				bTrackLimit = true;
-			}
+			Body.StopSliding();
+			LimitTime = 0.5;
+			bTrackLimit = true;
 		}
 	}
 	// Small slips happen all the time.
-	LiftTime = Body.GetLift() > 0.03 ? 0.4 : FMath::Max(0.0, LiftTime - Dt);
+	// Rough ground leaves part of a track in the air too, so it only counts while the arm pushes down.
+	const double PushedUp = Body.GetPressForce().Z + Soil.Force.Z + 9.81 * Soil.PayloadKg;
+	LiftTime = Body.GetLift() > 0.03 && PushedUp > 15000.0 ? 0.4 : FMath::Max(0.0, LiftTime - Dt);
+	GiveTime = FMath::Max(0.0, GiveTime - Dt);
 	SlideTime = Body.GetSlideSpeed() > 0.05 ? 0.4 : FMath::Max(0.0, SlideTime - Dt);
 	const FTransform To = Pose();
 	if (!To.Equals(Start, 1.0e-5) && (FVector::Dist(To.GetLocation(), Start.GetLocation()) > 0.01 || To.GetRotation().AngularDistance(Start.GetRotation()) > 1.0e-5))
@@ -583,7 +776,7 @@ void AExcavator::Balance(double Dt)
 void AExcavator::RollTracks(double Ahead, double Right)
 {
 	// Middle of each track across the machine, and where it lies on the ground, in centimeters from the swing center.
-	constexpr double Across = TrackAcross, Width = 103.7, Middle = -37.0, Length = 484.0;
+	constexpr double Across = TrackAcross, Width = 100.0 * MachineSpec::TrackWidthM, Middle = -100.0 * MachineSpec::ModelTrackBackM, Length = 484.0;
 	constexpr double ShoePitch = 22.06;
 	static const TCHAR* Meshes[2] = { TEXT("SM_tire1_pCylinder25"), TEXT("SM_tire1_pCylinder26") };
 	bRolling = Ahead != 0.0 || Right != 0.0;
@@ -825,7 +1018,7 @@ void AExcavator::WriteLog()
 {
 	if (!Log.IsEmpty())
 	{
-		FFileHelper::SaveStringToFile(TEXT("time,boom_cm,stick_cm,bucket_cm,swing_deg,boom_v,stick_v,bucket_v,swing_v,soil_n,boom_n,stick_n,bucket_n,swing_nm,effort,payload_kg,truck_kg,pitch_deg,roll_deg,lift_cm,slide_mps,moved_x_cm,bucket_cm_up,drive_cms,track_n,truck_mm,truck_nose_deg,truck_lean_deg,camera_cm\n") + Log, *(FPaths::ProjectSavedDir() / TEXT("MachineLog.csv")));
+		FFileHelper::SaveStringToFile(TEXT("time,boom_cm,stick_cm,bucket_cm,swing_deg,boom_v,stick_v,bucket_v,swing_v,soil_n,boom_n,stick_n,bucket_n,swing_nm,effort,payload_kg,truck_kg,pitch_deg,roll_deg,lift_cm,slide_mps,moved_x_cm,bucket_cm_up,drive_cms,track_n,truck_mm,truck_nose_deg,truck_lean_deg,camera_cm,up_cm,ground_deg,boom_held,stick_held,bucket_held,swing_held,gives\n") + Log, *(FPaths::ProjectSavedDir() / TEXT("MachineLog.csv")));
 	}
 }
 
@@ -1171,7 +1364,7 @@ void AExcavator::Tick(float DeltaSeconds)
 	else if (DemoKind != 0)
 	{
 		DemoTime += Dt;
-		const TConstArrayView<FDemoKey> Script = DemoKind == 2 ? TConstArrayView<FDemoKey>(DeepDemo) : DemoKind == 4 ? TConstArrayView<FDemoKey>(PressDemo) : DemoKind == 5 ? TConstArrayView<FDemoKey>(PushDemo()) : TConstArrayView<FDemoKey>(Demo);
+		const TConstArrayView<FDemoKey> Script = DemoKind == 2 ? TConstArrayView<FDemoKey>(DeepDemo) : DemoKind == 4 ? TConstArrayView<FDemoKey>(PressDemo) : DemoKind == 5 ? TConstArrayView<FDemoKey>(PushDemo()) : DemoKind == 6 ? TConstArrayView<FDemoKey>(RoughDemo) : DemoKind == 7 ? TConstArrayView<FDemoKey>(WallDemo()) : TConstArrayView<FDemoKey>(Demo);
 		if (DemoTime >= Script.Last().Until)
 		{
 			DemoTime = 0.0;
@@ -1199,6 +1392,10 @@ void AExcavator::Tick(float DeltaSeconds)
 		Levers.BucketCurl = Toward(Key->Bucket, BucketLength, 12.0);
 		Levers.SwingRight = Toward(Key->Swing, Swing, 25.0);
 		Levers.LeftTrack = Levers.RightTrack = Key->Drive;
+		if (Key->Boom < 0.0)
+		{
+			Levers.BoomUp = Levers.StickOut = Levers.BucketCurl = Levers.SwingRight = 0.0;
+		}
 	}
 
 	if (Job.IsValid() && Job->HasFailed())
@@ -1294,7 +1491,9 @@ void AExcavator::Tick(float DeltaSeconds)
 	const double SwingAccel = FMath::RadiansToDegrees(MachineSpec::SwingTorqueKNm * 1000.0 / SwingInertia(BoomLength, StickLength, BucketLength, GetPayloadKg()));
 	const double SwingShare = Resistance(3, Levers.SwingRight);
 	MoveWithin(SwingAxis, Swing, Levers.SwingRight * MachineSpec::Relief(SwingShare), SwingSpeed, SwingAccel * (1.0 - 0.8 * SwingShare), SwingAccel * (1.0 + 4.0 * SwingShare), -1.0e9, 1.0e9);
+	GiveWay(Dt);
 	ApplyPose();
+	ReadGround();
 	DriveTracks(Dt, Levers, Oil);
 	Balance(Dt);
 	if (Job.IsValid() && Job->GetStage() != EJobStage::Done && !ULoadingScreen::IsUp(GetWorld()))
@@ -1308,16 +1507,30 @@ void AExcavator::Tick(float DeltaSeconds)
 	DustFromBucket();
 	if (Pit.IsValid())
 	{
+		// The model's tracks, all the way round. Firm ground gives a little under them, and the soil there must not feel that.
+		constexpr double Length = 484.0, ClearCm = 1.0;
+		const UPrimitiveComponent* Track = Cast<UPrimitiveComponent>(FindPart(TEXT("SM_tire1_pCylinder25")));
+		if (Track && TrackRadius <= 0.0)
+		{
+			TrackRadius = Track->CalcBounds(Track->GetComponentTransform().GetRelativeTransform(GetActorTransform())).BoxExtent.Z;
+			UE_LOG(LogTemp, Display, TEXT("TRACK radius_cm=%.1f"), TrackRadius);
+		}
+		if (TrackRadius > 0.0)
+		{
+			const auto Frame = [&](double Side) { return FTransform(FVector(-100.0 * MachineSpec::ModelTrackBackM, Side * TrackAcross, TrackRadius + ClearCm)) * FTransform(GetActorQuat(), GetActorLocation()); };
+			Pit->Soil->SetTracks(FVector(0.5 * Length - TrackRadius, TrackRadius, 50.0 * MachineSpec::TrackWidthM), { Frame(-1.0), Frame(1.0) }, { Tracks[0].Speed, Tracks[1].Speed });
+		}
 		Pit->MoveBucket(Dt, BucketStart, BucketFrame());
 	}
 	if (CVarMachineLog.GetValueOnGameThread() != 0)
 	{
 		LogTime += Dt;
-		Log += FString::Printf(TEXT("%.4f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.0f,%.0f,%.3f,%.3f,%.2f,%.3f,%.2f,%.2f,%.1f,%.0f,%.2f,%.3f,%.3f,%.2f\n"), LogTime, BoomLength, StickLength, BucketLength, Swing,
+		Log += FString::Printf(TEXT("%.4f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.0f,%.0f,%.3f,%.3f,%.2f,%.3f,%.2f,%.2f,%.1f,%.0f,%.2f,%.3f,%.3f,%.2f,%.1f,%.1f,%.2f,%.2f,%.2f,%.2f,%d\n"), LogTime, BoomLength, StickLength, BucketLength, Swing,
 			BoomAxis.Speed, StickAxis.Speed, BucketAxis.Speed, SwingAxis.Speed, SoilForce, Loads[0], Loads[1], Loads[2], Loads[3], Effort, FMath::Max(0.0, GetPayloadKg()), Truck.IsValid() ? Truck->GetLoadKg() : 0.0,
 			GetActorRotation().Pitch, GetActorRotation().Roll, 100.0 * Body.GetLift(), Body.GetSlideSpeed(), GetActorLocation().X - Home.GetLocation().X, GetBucketHeight(), 0.5 * (Tracks[0].Speed + Tracks[1].Speed), Body.GetTrackForce() | FVector2D(GetActorForwardVector()),
 			Truck.IsValid() ? 1000.0 * Truck->GetSuspension().GetHeave() : 0.0, Truck.IsValid() ? FMath::RadiansToDegrees(Truck->GetSuspension().GetTilt().X) : 0.0,
-			Truck.IsValid() ? FMath::RadiansToDegrees(Truck->GetSuspension().GetTilt().Y) : 0.0, bSpringSet ? FVector::Dist(SpringAt, SpringMount) : 0.0);
+			Truck.IsValid() ? FMath::RadiansToDegrees(Truck->GetSuspension().GetTilt().Y) : 0.0, bSpringSet ? FVector::Dist(SpringAt, SpringMount) : 0.0,
+			GetActorLocation().Z - Home.GetLocation().Z, FMath::RadiansToDegrees(FMath::Atan(Body.GetGroundSlope().Size())), HeldShare[0], HeldShare[1], HeldShare[2], HeldShare[3], IsGivingWay() ? 1 : 0);
 	}
 }
 

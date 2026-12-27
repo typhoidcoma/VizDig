@@ -2,6 +2,17 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-26: The tracks stand on the real ground, and the arm can give way
+
+The machine used to stand on a flat floor and was kept away from anything dug. Now each roller stands on the scanned ground, sinks into loose dirt and presses it down.
+
+- What holds the machine up is worked out on the CPU from the ground scan, not read back from the soil solver. The solver's soil is softer than real ground and its answers arrive a few frames late, so a 36-tonne machine would bounce on it. Bekker's law with a memory for each cell (the Soil Contact Model, as in Project Chrono) avoids both.
+- The solver gets the tracks as moving shapes and pushes its dirt aside or packs it. Nothing comes back from that, so no support is counted twice.
+- A cylinder now slips when its load passes 38 MPa. Before, the arm was rigid however hard the tracks pushed.
+- Loose dirt packs down when squeezed, up to its volume in the ground.
+- Tracks still stop before the machine would lean past 14 degrees. Tipping over is not simulated.
+- The scripted standard job still finishes in 9 trips, in 488 s. It scored 72.9 with 58% in tolerance, against 77.5 and 66% before. That is one run each, so we do not know how much is this change and how much is chance.
+
 ## 2026-12-26: One layout for the controller, and a pause menu
 
 Playing it showed the controller was all over the place. This replaces the earlier gamepad choices below.

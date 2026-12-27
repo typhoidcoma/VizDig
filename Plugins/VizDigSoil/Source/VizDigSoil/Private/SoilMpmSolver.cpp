@@ -20,6 +20,8 @@ BEGIN_SHADER_PARAMETER_STRUCT(FSoilMpmParameters, )
 	SHADER_PARAMETER(float, FrictionAlpha)
 	SHADER_PARAMETER(float, CohesionStrain)
 	SHADER_PARAMETER(float, MaxSwell)
+	SHADER_PARAMETER(float, CompactStrain)
+	SHADER_PARAMETER(float, CompactIndex)
 	SHADER_PARAMETER(float, FloorFriction)
 	SHADER_PARAMETER(float, Gravity)
 	SHADER_PARAMETER(uint32, HasPit)
@@ -35,6 +37,14 @@ BEGIN_SHADER_PARAMETER_STRUCT(FSoilMpmParameters, )
 	SHADER_PARAMETER_ARRAY(FVector4f, ShellAxisZ, [FSoilMpmSolver::MaxShells])
 	SHADER_PARAMETER_ARRAY(FVector4f, ShellVelocity, [FSoilMpmSolver::MaxShells])
 	SHADER_PARAMETER_ARRAY(FVector4f, ShellSpin, [FSoilMpmSolver::MaxShells])
+	SHADER_PARAMETER(uint32, NumSolids)
+	SHADER_PARAMETER_ARRAY(FVector4f, SolidSize, [FSoilMpmSolver::MaxSolids])
+	SHADER_PARAMETER_ARRAY(FVector4f, SolidCenter, [FSoilMpmSolver::MaxSolids])
+	SHADER_PARAMETER_ARRAY(FVector4f, SolidAxisX, [FSoilMpmSolver::MaxSolids])
+	SHADER_PARAMETER_ARRAY(FVector4f, SolidAxisY, [FSoilMpmSolver::MaxSolids])
+	SHADER_PARAMETER_ARRAY(FVector4f, SolidAxisZ, [FSoilMpmSolver::MaxSolids])
+	SHADER_PARAMETER_ARRAY(FVector4f, SolidVelocity, [FSoilMpmSolver::MaxSolids])
+	SHADER_PARAMETER_ARRAY(FVector4f, SolidSpin, [FSoilMpmSolver::MaxSolids])
 	SHADER_PARAMETER(uint32, NumTeeth)
 	SHADER_PARAMETER(FVector4f, ToothLine)
 	SHADER_PARAMETER(FVector4f, ToothHalf)
@@ -262,12 +272,13 @@ FIntVector FSoilMpmSettings::SurfaceSize() const
 void FSoilMpmSolver::ReadSurface(const FSoilMpmSettings& Settings, TConstArrayView<uint32> Cells, FSoilHeightfield& Out)
 {
 	const FIntVector Size = Settings.SurfaceSize();
-	check(Cells.Num() == Size.X * Size.Y * Size.Z);
+	check(Cells.Num() == Settings.SurfaceCount());
 	const double H = Settings.CellSizeM;
 	Out.Size = FIntPoint(Size.X, Size.Y);
 	Out.CellSizeM = H;
 	Out.OriginM = FVector2D(Size.X, Size.Y) * -0.5 * H;
 	Out.HeightsM.SetNumUninitialized(Size.X * Size.Y);
+	Out.LooseM.SetNumUninitialized(Size.X * Size.Y);
 	const float Floor = float(Settings.SurfaceMin().Z * H - Settings.GroundM);
 	// Nearly empty is a gap. Sharing grains leaves thin slivers beside steep faces, and those count.
 	constexpr uint32 Gap = 8 * 1024 / 100;
@@ -285,6 +296,7 @@ void FSoilMpmSolver::ReadSurface(const FSoilMpmSettings& Settings, TConstArrayVi
 			}
 		}
 		Out.HeightsM[Column] = Floor + float(Grains / (8.0 * 1024.0) * H);
+		Out.LooseM[Column] = float(Cells[Column + Size.X * Size.Y * Size.Z] / (8.0 * 1024.0) * H);
 	}
 }
 
@@ -369,9 +381,9 @@ FRDGBufferRef FSoilMpmSolver::ListShown(FRDGBuilder& GraphBuilder, int32 MaxShow
 	return List;
 }
 
-void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells, bool bScanSurface)
+void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells, bool bScanSurface, TConstArrayView<FSoilSolidMotion> Solids)
 {
-	check(IsInRenderingThread() && Particles.IsValid() && Shells.Num() <= MaxShells);
+	check(IsInRenderingThread() && Particles.IsValid() && Shells.Num() <= MaxShells && Solids.Num() <= MaxSolids);
 	RDG_EVENT_SCOPE(GraphBuilder, "VizDigSoil");
 
 	const float SinPhi = FMath::Sin(FMath::DegreesToRadians(Settings.FrictionAngleDeg));
@@ -389,6 +401,8 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 	// Where the friction cone, moved over by the cohesion, comes to a point.
 	Common.CohesionStrain = Settings.CohesionPa / (FMath::Tan(FMath::DegreesToRadians(Settings.FrictionAngleDeg)) * (Common.Lambda + 2.f / 3.f * Common.Mu));
 	Common.MaxSwell = FMath::Loge(Settings.SwellFactor);
+	Common.CompactStrain = Settings.CompactPa / (Common.Lambda + 2.f / 3.f * Common.Mu);
+	Common.CompactIndex = Settings.CompactIndex;
 	Common.FloorFriction = Settings.FloorFriction;
 	Common.Gravity = Settings.GravityMS2;
 	Common.HasPit = Settings.bHasPit ? 1 : 0;
@@ -414,6 +428,20 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 		check(NumPlanes <= FSoilBucketShape::MaxPlanes);
 		Common.ShellCounts[S] = FVector4f(float(Shell.Shape.Walls.Num()), float(NumPlanes), Shell.Shape.EdgeTaperM, Shell.Shape.SteelM > 0.f && Shell.Shape.SteelM < Settings.CellSizeM ? 1.f : 0.f);
 		Common.ShellSize[S] = FVector4f(Shell.Shape.Radius, Shell.Shape.SteelM > 0.f ? Shell.Shape.SteelM : Shell.WallM, Shell.Friction, Shell.Shape.EdgeM);
+	}
+	Common.NumSolids = Solids.Num();
+	for (int32 S = 0; S < Solids.Num(); ++S)
+	{
+		const FSoilSolidMotion& Solid = Solids[S];
+		const double Seconds = double(NumSteps) * StepSeconds;
+		FQuat Turn = Solid.End.GetRotation() * Solid.Start.GetRotation().Inverse();
+		Turn.EnforceShortestArcWith(FQuat::Identity);
+		const FVector Speed = (Solid.End.GetLocation() - Solid.Start.GetLocation()) / Seconds, Spin = Turn.ToRotationVector() / Seconds;
+		// The rocking of a machine that stands and digs doesn't count.
+		const bool bMoves = Speed.Size() + Spin.Size() * Solid.Size.X + FMath::Abs(Solid.BeltSpeed) > 0.05;
+		Common.SolidSize[S] = FVector4f(Solid.Size, Solid.Friction);
+		Common.SolidVelocity[S] = FVector4f(FVector3f(Speed), bMoves ? 1.f : 0.f);
+		Common.SolidSpin[S] = FVector4f(FVector3f(Spin), 0.f);
 	}
 	if (Shells.Num() > 0)
 	{
@@ -462,6 +490,15 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 			Common.ShellAxisX[S] = FVector4f(FVector3f(Rotation.GetAxisX()), 0.f);
 			Common.ShellAxisY[S] = FVector4f(FVector3f(Rotation.GetAxisY()), 0.f);
 			Common.ShellAxisZ[S] = FVector4f(FVector3f(Rotation.GetAxisZ()), 0.f);
+		}
+		for (int32 S = 0; S < Solids.Num(); ++S)
+		{
+			const FSoilSolidMotion& Solid = Solids[S];
+			const FQuat Rotation = FQuat::Slerp(Solid.Start.GetRotation(), Solid.End.GetRotation(), Alpha);
+			Common.SolidCenter[S] = FVector4f(FVector3f(FMath::Lerp(Solid.Start.GetLocation(), Solid.End.GetLocation(), Alpha)), Solid.BeltSpeed);
+			Common.SolidAxisX[S] = FVector4f(FVector3f(Rotation.GetAxisX()), 0.f);
+			Common.SolidAxisY[S] = FVector4f(FVector3f(Rotation.GetAxisY()), 0.f);
+			Common.SolidAxisZ[S] = FVector4f(FVector3f(Rotation.GetAxisZ()), 0.f);
 		}
 	};
 
@@ -570,7 +607,7 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 	{
 		// Common still holds the shells where the last step left them.
 		const FIntVector Size = Settings.SurfaceSize();
-		FRDGBufferRef SurfaceBuffer = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), Size.X * Size.Y * Size.Z), TEXT("VizDig.SoilSurface"));
+		FRDGBufferRef SurfaceBuffer = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), Settings.SurfaceCount()), TEXT("VizDig.SoilSurface"));
 		AddClearUAVPass(GraphBuilder, GraphBuilder.CreateUAV(SurfaceBuffer), 0u);
 		auto* Parameters = GraphBuilder.AllocParameters<FSoilScanSurfaceCS::FParameters>();
 		Parameters->Common = Common;

@@ -29,7 +29,7 @@ namespace VizDigSoilTests
 
 	/** PoseShell gives the bucket for each frame, if there is one. */
 	FRun Simulate(const FSoilMpmSettings& Settings, const TArray<FSoilParticle>& Initial, int32 NumFrames, int32 WarmupFrames, TFunction<FSoilBucketMotion(int32)> PoseShell = nullptr,
-		TFunction<void(int32, const FSoilParticle*)> Watch = nullptr, int32 WatchEvery = 1)
+		TFunction<void(int32, const FSoilParticle*)> Watch = nullptr, int32 WatchEvery = 1, TFunction<FSoilSolidMotion(int32)> PoseTrack = nullptr)
 	{
 		FRun Run;
 		Run.StepsPerFrame = FMath::CeilToInt(FrameSeconds / Settings.MaxTimeStep());
@@ -56,7 +56,12 @@ namespace VizDigSoilTests
 				{
 					Shells.Add(PoseShell(Frame));
 				}
-				Solver.AddSteps(GraphBuilder, Run.StepsPerFrame, FrameSeconds / Run.StepsPerFrame, Shells);
+				TArray<FSoilSolidMotion> Tracks;
+				if (PoseTrack)
+				{
+					Tracks.Add(PoseTrack(Frame));
+				}
+				Solver.AddSteps(GraphBuilder, Run.StepsPerFrame, FrameSeconds / Run.StepsPerFrame, Shells, false, Tracks);
 				if (PoseShell)
 				{
 					TotalsBack.Add(MakeUnique<FRHIGPUBufferReadback>(TEXT("VizDig.SoilTotals")));
@@ -667,8 +672,7 @@ void VizDigSoilTests::RunDig(FAutomationTestBase& Test, const FDig& Dig)
 		};
 		const auto ReadSurface = [&](FSoilHeightfield& Out)
 		{
-			const FIntVector Size = Settings.SurfaceSize();
-			const int32 Num = Size.X * Size.Y * Size.Z;
+			const int32 Num = Settings.SurfaceCount();
 			FRHIGPUBufferReadback Readback(TEXT("VizDig.SoilSurface"));
 			FRDGBuilder GraphBuilder(RHICmdList);
 			AddEnqueueCopyPass(GraphBuilder, &Readback, GraphBuilder.RegisterExternalBuffer(Solver.GetSurface()), Num * sizeof(uint32));
@@ -918,6 +922,115 @@ bool FVizDigSoilWobbleTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Still a quarter second after the bucket stops, under 3 mm/s"), Damped.Value < 0.003);
 	TestTrue(TEXT("The bucket moves ground half a meter away less than a millimeter"), Damped.Key < 0.001);
 	TestTrue(TEXT("Damping is what stops it"), Free.Value > 5.0 * Damped.Value);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilTrackTest, "VizDig.Soil.TracksPackLooseDirt", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilTrackTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	// One track drives across the pit, once over undisturbed ground and once over 30 cm of loose dirt.
+	FSoilMpmSettings Settings;
+	Settings.CellSizeM = 0.1f;
+	Settings.GridSize = FIntVector(66, 51, 44);
+	Settings.DensityKgM3 = 1540.f;
+	Settings.CohesionPa = 8000.f;
+	Settings.SwellFactor = 1.23f;
+	Settings.CompactPa = 10000.f;
+	Settings.bHasPit = true;
+	Settings.GroundM = 2.2f;
+	Settings.PitMinM = FVector2f(0.8f, 0.4f);
+	Settings.PitMaxM = FVector2f(5.8f, 4.6f);
+	Settings.bStartAsleep = true;
+	struct FRut { double DepthCm = 0, SwellBefore = 0, SwellAfter = 0, DraggedCm = 0, BesideCm = 0; };
+	const auto Pass = [&](double LooseM, double SinkM)
+	{
+		const float Top = Settings.GroundM - float(LooseM / Settings.SwellFactor);
+		TArray<FSoilParticle> Bench = MakeBlock(Settings, FVector3f(0.8f, 0.4f, 0.4f), FVector3f(5.0f, 4.2f, 1.8f));
+		SettleUnderWeight(Settings, Settings.GroundM, Bench);
+		if (LooseM > 0.0)
+		{
+			// What fills the layer once it has swelled. The rest of the block makes way.
+			const float Bottom = Settings.GroundM - float(LooseM);
+			Bench.RemoveAllSwap([&](const FSoilParticle& P) { return P.Position.Z > Bottom && P.Position.Z < Top; });
+			for (FSoilParticle& P : Bench)
+			{
+				if (P.Position.Z > Bottom)
+				{
+					P.Position.Z = Settings.GroundM - (Settings.GroundM - P.Position.Z) * float(Settings.SwellFactor);
+					P.Affine0 = P.Affine1 = P.Affine2 = FVector4f(0, 0, 0, 1);
+					P.Shear = FVector4f(0, 0, 0, 4096.f + float(FMath::Loge(Settings.SwellFactor)));
+				}
+			}
+		}
+		constexpr double Speed = 1.3, From = -2.0, To = 8.6;
+		const int32 NumFrames = FMath::RoundToInt((To - From) / Speed / FrameSeconds);
+		const FRun Run = Simulate(Settings, Bench, NumFrames, 0, nullptr, nullptr, 1, [&](int32 Frame)
+		{
+			FSoilSolidMotion Track;
+			Track.Size = FVector3f(1.9f, 0.5f, 0.52f);
+			Track.BeltSpeed = float(Speed);
+			Track.Start = FTransform(FVector(From + Speed * Frame * FrameSeconds, 2.5, Settings.GroundM + 0.5 - SinkM));
+			Track.End = FTransform(FVector(From + Speed * (Frame + 1) * FrameSeconds, 2.5, Settings.GroundM + 0.5 - SinkM));
+			return Track;
+		});
+		FRut Out;
+		double Before[2] = {}, After[2] = {};
+		int32 Num = 0;
+		for (int32 I = 0; I < Bench.Num(); ++I)
+		{
+			const auto Add = [&](const FSoilParticle& P, double (&Sum)[2])
+			{
+				const double Side = FMath::Abs(P.Position.Y - 2.5);
+				if (P.Position.X > 2.5f && P.Position.X < 4.5f && (Side < 0.3 || (Side > 1.2 && Side < 1.5)))
+				{
+					// Height in centimeters, by volume.
+					Sum[Side < 0.3 ? 0 : 1] += 100.0 * FMath::Cube(double(Settings.CellSizeM)) / 8.0 * FMath::Exp(FMath::Frac(double(P.Shear.W))) / (2.0 * 0.6);
+				}
+			};
+			Add(Bench[I], Before);
+			Add(Run.Particles[I], After);
+			const FVector3f& P = Bench[I].Position;
+			if (P.X > 2.5f && P.X < 4.5f && FMath::Abs(P.Y - 2.5f) < 0.3f && P.Z > Settings.GroundM - 0.25f)
+			{
+				++Num;
+				Out.SwellBefore += FMath::Exp(FMath::Frac(double(Bench[I].Shear.W)));
+				Out.SwellAfter += FMath::Exp(FMath::Frac(double(Run.Particles[I].Shear.W)));
+				Out.DraggedCm += 100.0 * (Run.Particles[I].Position.X - P.X);
+			}
+		}
+		const auto Surface = [&](const TArray<FSoilParticle>& Grains)
+		{
+			TArray<float> Tops;
+			Tops.Init(0.f, 20 * 6);
+			for (const FSoilParticle& P : Grains)
+			{
+				const int32 X = FMath::FloorToInt32((P.Position.X - 2.5f) * 10.f), Y = FMath::FloorToInt32((P.Position.Y - 2.2f) * 10.f);
+				if (X >= 0 && X < 20 && Y >= 0 && Y < 6)
+				{
+					Tops[Y * 20 + X] = FMath::Max(Tops[Y * 20 + X], P.Position.Z);
+				}
+			}
+			double Mean = 0.0;
+			for (const float Top : Tops) { Mean += 100.0 * Top / Tops.Num(); }
+			return Mean;
+		};
+		Out.DepthCm = Surface(Bench) - Surface(Run.Particles);
+		Out.BesideCm = Before[1] - After[1];
+		Out.SwellBefore /= Num;
+		Out.SwellAfter /= Num;
+		Out.DraggedCm /= Num;
+		AddInfo(FString::Printf(TEXT("SOIL track loose_cm=%.0f sunk_cm=%.1f rut_cm=%.1f beside_cm=%.1f swell=%.3f to %.3f dragged_cm=%.1f bad=%d"),
+			100.0 * LooseM, 100.0 * SinkM, Out.DepthCm, Out.BesideCm, Out.SwellBefore, Out.SwellAfter, Out.DraggedCm, Measure(Settings, Run.Particles).NumBad));
+		return Out;
+	};
+	// The machine keeps its tracks 1 cm clear here, so that the few millimeters firm ground gives don't count.
+	const FRut Firm = Pass(0.0, -0.006), Loose = Pass(0.3, 0.04);
+	TestTrue(TEXT("Firm ground hardly marks"), FMath::Abs(Firm.DepthCm) < 1.5);
+	TestTrue(TEXT("Loose dirt keeps part of the rut"), Loose.DepthCm > 1.0 && Loose.DepthCm < 4.5);
+	TestTrue(TEXT("Loose dirt is packed tighter"), Loose.SwellAfter < Loose.SwellBefore - 0.03);
+	TestTrue(TEXT("The belt rolls over the dirt and doesn't plow it"), FMath::Abs(Loose.DraggedCm) < 5.0);
 	return true;
 }
 

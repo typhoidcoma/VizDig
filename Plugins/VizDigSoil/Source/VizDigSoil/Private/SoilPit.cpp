@@ -188,7 +188,7 @@ public:
 		DrawArgs.SafeRelease();
 	}
 
-	void Update(FRHICommandListImmediate& RHICmdList, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells)
+	void Update(FRHICommandListImmediate& RHICmdList, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells, TConstArrayView<FSoilSolidMotion> Solids = {})
 	{
 		constexpr ERHIAccess Drawn = ERHIAccess::VertexOrIndexBuffer | ERHIAccess::SRVMask;
 		const auto Move = [&](ERHIAccess From, ERHIAccess To)
@@ -210,7 +210,7 @@ public:
 				// One scan at a time. Its result arrives a few frames later.
 				SinceScan += double(NumSteps) * StepSeconds;
 				const bool bScan = !bScanPending && SinceScan >= ScanSeconds;
-				Solver.AddSteps(GraphBuilder, NumSteps, StepSeconds, Shells, bScan);
+				Solver.AddSteps(GraphBuilder, NumSteps, StepSeconds, Shells, bScan, Solids);
 				if (bScan)
 				{
 					RequestSurface(GraphBuilder);
@@ -323,8 +323,7 @@ private:
 
 	int32 NumSurfaceCells() const
 	{
-		const FIntVector Size = Settings.SurfaceSize();
-		return Size.X * Size.Y * Size.Z;
+		return Settings.SurfaceCount();
 	}
 
 	void RequestSurface(FRDGBuilder& GraphBuilder)
@@ -514,6 +513,7 @@ FSoilMpmSettings USoilComponent::MakeSettings() const
 	Settings.DensityKgM3 = BankDensity;
 	Settings.CohesionPa = 1000.f * Cohesion;
 	Settings.SwellFactor = SwellFactor;
+	Settings.CompactPa = 1000.f * CompactFrom;
 	const FVector Size(Area.GetSize(), PitSize.Z + Headroom);
 	// Nodes at both ends, plus the border.
 	const auto Cells = [&](double Length) { return FMath::RoundToInt(Length / CellSize) + 2 * FSoilMpmSolver::Border + 1; };
@@ -589,10 +589,20 @@ void USoilComponent::Advance(double Seconds, const FTransform& BucketStart, cons
 		AddShell(ContainerStart, ContainerEnd, ContainerShape);
 		ContainerStart = ContainerEnd;
 	}
-	const int32 Steps = FMath::CeilToInt(Seconds / State->Settings.MaxTimeStep());
-	ENQUEUE_RENDER_COMMAND(VizDigSoilUpdate)([State = State, Shells, Steps, Seconds](FRHICommandListImmediate& RHICmdList)
+	TArray<FSoilSolidMotion, TInlineAllocator<FSoilMpmSolver::MaxSolids>> Solids;
+	for (int32 I = 0; bHasTracks && I < 2; ++I)
 	{
-		State->Update(RHICmdList, Steps, float(Seconds / Steps), Shells);
+		FSoilSolidMotion& Motion = Solids.AddDefaulted_GetRef();
+		Motion.Start = ToSolver(TrackStart[I]);
+		Motion.End = ToSolver(TrackEnd[I]);
+		Motion.Size = FVector3f(TrackSize / 100.0);
+		Motion.BeltSpeed = float(TrackBelt[I] / 100.0);
+		TrackStart[I] = TrackEnd[I];
+	}
+	const int32 Steps = FMath::CeilToInt(Seconds / State->Settings.MaxTimeStep());
+	ENQUEUE_RENDER_COMMAND(VizDigSoilUpdate)([State = State, Shells, Solids, Steps, Seconds](FRHICommandListImmediate& RHICmdList)
+	{
+		State->Update(RHICmdList, Steps, float(Seconds / Steps), Shells, Solids);
 	});
 }
 
@@ -602,6 +612,20 @@ void USoilComponent::SetContainer(const FSoilBucketShape& InShape, const FTransf
 	ContainerStart = bHasContainer ? ContainerEnd : Frame;
 	ContainerEnd = Frame;
 	bHasContainer = true;
+}
+
+void USoilComponent::SetTracks(const FVector& Size, const FTransform (&Frames)[2], const double (&BeltSpeeds)[2])
+{
+	TrackSize = Size;
+	for (int32 I = 0; I < 2; ++I)
+	{
+		// A machine that was put somewhere else must not plow its way there.
+		const bool bPlaced = !bHasTracks || FVector::Dist(TrackEnd[I].GetLocation(), Frames[I].GetLocation()) > 50.0;
+		TrackStart[I] = bPlaced ? Frames[I] : TrackEnd[I];
+		TrackEnd[I] = Frames[I];
+		TrackBelt[I] = BeltSpeeds[I];
+	}
+	bHasTracks = true;
 }
 
 void USoilComponent::ResetSoil()

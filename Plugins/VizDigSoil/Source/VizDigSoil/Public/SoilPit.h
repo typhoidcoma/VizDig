@@ -59,6 +59,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "0", ClampMax = "30", ForceUnits = "kPa"))
 	float Cohesion = 8.f;
 
+	/** Pressure at which freshly dug soil starts to pack down again. About what a heap 80 cm tall puts on its bottom. Estimate. */
+	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "0", ClampMax = "200", ForceUnits = "kPa"))
+	float CompactFrom = 10.f;
+
 	/** Grid cell size. Halving it costs about sixteen times as much. */
 	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "5", ClampMax = "20", Units = "cm"))
 	float CellSize = 10.f;
@@ -82,6 +86,11 @@ public:
 	void SetContainer(const FSoilBucketShape& InShape, const FTransform& Frame);
 	/** Forgets the container, so the next SetContainer places it without sweeping it through the soil. */
 	void ClearContainer() { bHasContainer = false; }
+	/**
+	 * Where the machine's tracks are now, in world space: X along each track and Z up, from its middle. They push the soil as they
+	 * move. Size is half the distance between end wheels, wheel radius and half width, in centimeters. Belt speeds are in cm/s.
+	 */
+	void SetTracks(const FVector& Size, const FTransform (&Frames)[2], const double (&BeltSpeeds)[2]);
 	/** Moves soil forward while the bucket moves. Bucket frames are in world space. */
 	void Advance(double Seconds, const FTransform& BucketStart, const FTransform& BucketEnd);
 	/** Puts all soil back. */
@@ -117,6 +126,11 @@ private:
 	FTransform ContainerStart;
 	FTransform ContainerEnd;
 	bool bHasContainer = false;
+	FVector TrackSize = FVector::ZeroVector;
+	FTransform TrackStart[2];
+	FTransform TrackEnd[2];
+	double TrackBelt[2] = {};
+	bool bHasTracks = false;
 	int32 NumParticles = 0;
 };
 

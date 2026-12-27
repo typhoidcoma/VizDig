@@ -162,12 +162,17 @@ public:
 	bool IsSliding() const { return SlideTime > 0.0; }
 	/** The tracks are moving or being asked to. */
 	bool IsDriving() const { return Tracks[0].Speed != 0.0 || Tracks[1].Speed != 0.0 || LastLevers.LeftTrack != 0.0 || LastLevers.RightTrack != 0.0; }
+	/** How much of the tracks would stand off the site's pad or on one of its spoil piles, in 20 cm squares. */
+	static int32 CountBlockedTrack(const FTransform& Machine, const class FSiteLayout* Site = nullptr);
 	/**
-	 * How much of the tracks would stand where they can't: over a dug edge, on a pile of dirt or off the site's pad.
-	 * Counted in 20 cm squares. Ground is the scanned pit, in the space of GroundFrame.
-	 * Given where it stands now (From), only ground it would newly move onto counts.
+	 * How badly the ground suits the machine at a place, in meters and radians. Over 1 it would lean too far, or dirt would catch its
+	 * belly or stop its tracks. Weight is where the machine balances, in machine space.
 	 */
-	static int32 CountBlockedTrack(const FTransform& Machine, const struct FSoilHeightfield& Ground, const FTransform& GroundFrame, const class FSiteLayout* Site = nullptr, const FTransform* From = nullptr);
+	static double TrackTrouble(const FTrackGround& Ground, const FVector2D& Location, double Yaw, const FVector2D& Weight);
+	/** Load on a joint as a share of what its line relief valve holds. Cylinders in newtons, positive for longer. The swing in newton-meters. */
+	static double LoadShare(int32 Joint, double Load);
+	/** A load on the arm is pushing oil out over a relief valve. */
+	bool IsGivingWay() const { return GiveTime > 0.0; }
 	/** Where the job is dug from. The machine may start somewhere else. */
 	const FTransform& GetWorkSpot() const { return HasActorBegunPlay() || IsActorBeginningPlay() ? Home : GetActorTransform(); }
 	/** Which random start this is, or 0 if the machine started at the dig. */
@@ -216,6 +221,12 @@ private:
 	/** Lets the machine tip, rock and slide on its tracks. */
 	void Balance(double Dt);
 	void ResetBalance();
+	/** Takes in the latest scan of the pit. */
+	void ReadGround();
+	/** Lets joints slip that carry more than their relief valves hold. */
+	void GiveWay(double Dt);
+	/** Lets the arm slip so the machine can get to To with this much push behind it. False if the arm holds. */
+	bool GiveToTracks(const FTransform& To, double Newtons, double Allowed, double Dt);
 	/** What the soil and hard ground do to the bucket. World directions, newtons and newton-meters about the bucket frame. */
 	void GetBucketLoad(FVector& OutForce, FVector& OutTorque) const;
 	/** Oil is the share of what the levers ask for that the pumps have left. */
@@ -256,12 +267,17 @@ private:
 	double LastPayloadKg = 0.0;
 	double SpilledKg = 0.0;
 	FMachineBalance Body;
-	FSoilHeightfield SlideGround;
+	FSoilHeightfield Scan;
+	FTrackGround TrackSoil;
+	/** Half the height of the model's tracks, in centimeters. Measured from the mesh. */
+	double TrackRadius = 0.0;
+	double HeldShare[4] = {};
 	/** Speed of the drive last frame, in m/s. */
 	double LastDriveSpeed = 0.0;
 	/** Keep the lifting and sliding messages up briefly. */
 	double LiftTime = 0.0;
 	double SlideTime = 0.0;
+	double GiveTime = 0.0;
 	/** Where the level puts the machine: in place to dig. */
 	FTransform Home;
 	int32 StartNumber = 0;

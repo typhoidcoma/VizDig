@@ -581,6 +581,11 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 		Status = TEXT("Pushing too hard: the tracks are off the ground");
 		Dot = SignalYellow;
 	}
+	else if (Machine->IsGivingWay())
+	{
+		Status = TEXT("Relief valve open: the arm is giving way");
+		Dot = SignalYellow;
+	}
 	else if (Machine->IsSliding())
 	{
 		Status = Machine->IsDriving() ? TEXT("The tracks are slipping") : TEXT("Pushing too hard: the machine is sliding");
@@ -588,7 +593,7 @@ void UJobHud::PaintStatus(FHudPainter& P) const
 	}
 	else if (Machine->IsAtLimit())
 	{
-		Status = Machine->IsTrackLimit() ? TEXT("Can't drive there: a dug edge, a dirt pile or the edge of the site") : TEXT("Arm limit: ground, pit wall or a dirt pile");
+		Status = Machine->IsTrackLimit() ? TEXT("Can't drive there: too steep, a dirt pile or the edge of the site") : TEXT("Arm limit: ground, pit wall or a dirt pile");
 		Dot = SignalYellow;
 	}
 	else if (Machine->GetTruck() && Machine->GetTruck()->IsHeldUp())

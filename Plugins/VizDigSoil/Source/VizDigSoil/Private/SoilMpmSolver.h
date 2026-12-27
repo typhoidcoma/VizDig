@@ -38,6 +38,10 @@ struct FSoilMpmSettings
 	float CohesionPa = 0.f;
 	/** Volume of dug soil over its volume in the ground. */
 	float SwellFactor = 1.f;
+	/** Pressure at which the loosest soil starts to pack down again. 0 means it never does. */
+	float CompactPa = 0.f;
+	/** How much it packs, in log volume, each time the pressure grows by a factor of e. */
+	float CompactIndex = 0.06f;
 	float FloorFriction = 0.7f;
 	float GravityMS2 = 9.81f;
 	/** Solid ground below GroundM, except inside the pit from PitMinM to PitMaxM (X, Y). */
@@ -56,6 +60,8 @@ struct FSoilMpmSettings
 	/** The cells a surface scan covers: the whole pit, and heaps up to a meter above it. */
 	FIntVector SurfaceMin() const;
 	FIntVector SurfaceSize() const;
+	/** Numbers in a surface scan: every cell, then one more for each column. */
+	int32 SurfaceCount() const { const FIntVector Size = SurfaceSize(); return Size.X * Size.Y * (Size.Z + 1); }
 	/** At 8 particles per cell. */
 	double ParticleMassKg() const { return DensityKgM3 * FMath::Cube(double(CellSizeM)) / 8.0; }
 };
@@ -69,6 +75,18 @@ struct FSoilBucketMotion
 	/** Thicker than one cell, so soil on one side can't feel the other side through the grid. */
 	float WallM = 0.1f;
 	float Friction = 0.4f;
+};
+
+/** A track moving from Start to End over one AddSteps call: a belt around two wheels. X is along it and Z up, from its middle. Meters. */
+struct FSoilSolidMotion
+{
+	FTransform Start = FTransform::Identity;
+	FTransform End = FTransform::Identity;
+	/** Half the distance between the wheels, wheel radius and half width. */
+	FVector3f Size = FVector3f::ZeroVector;
+	/** How fast the belt runs over the wheels, in m/s. Positive drives forward. */
+	float BeltSpeed = 0.f;
+	float Friction = 0.6f;
 };
 
 /** Raw GPU totals for one shell over one AddSteps call. */
@@ -93,9 +111,11 @@ public:
 	static constexpr int32 Border = 3;
 	/** The digging bucket and one more container. Matches MAX_SHELLS in SoilMpm.usf. */
 	static constexpr int32 MaxShells = 2;
+	/** Matches MAX_SOLIDS in SoilMpm.usf. */
+	static constexpr int32 MaxSolids = 2;
 
 	void Initialize(FRDGBuilder& GraphBuilder, const FSoilMpmSettings& InSettings, TConstArrayView<FSoilParticle> InitialParticles);
-	void AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells = {}, bool bScanSurface = false);
+	void AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells = {}, bool bScanSurface = false, TConstArrayView<FSoilSolidMotion> Solids = {});
 
 	/** Lists the particles next to open space, which are the only ones that can be seen. OutArgs holds a dispatch size and their count. */
 	FRDGBufferRef ListShown(FRDGBuilder& GraphBuilder, int32 MaxShown, FRDGBufferRef& OutArgs) const;

@@ -1,15 +1,9 @@
 #include "MachineBalance.h"
 
-#include "MachineSpec.h"
-
 namespace
 {
 	constexpr double Gravity = 9.81;
 	constexpr double SubStep = 0.001;
-	/** The tracks are held at the middle of their end rollers. */
-	const FVector TrackCorners[4] = {
-		{ MachineSpec::RollerLengthM / 2, -MachineSpec::GaugeM / 2, 0 }, { MachineSpec::RollerLengthM / 2, MachineSpec::GaugeM / 2, 0 },
-		{ -MachineSpec::RollerLengthM / 2, -MachineSpec::GaugeM / 2, 0 }, { -MachineSpec::RollerLengthM / 2, MachineSpec::GaugeM / 2, 0 } };
 
 	/** A symmetric 3x3 matrix by rows. */
 	struct FInertia
@@ -40,27 +34,115 @@ namespace
 	};
 }
 
-void FMachineBalance::Reset(const FVector2D& InLocation, double Yaw, TConstArrayView<FMachineWeight> Weights)
+const FVector& FMachineBalance::GetTrackPoint(int32 Index)
+{
+	static const TArray<FVector> Points = []
+	{
+		using namespace MachineSpec;
+		TArray<FVector> Out;
+		for (int32 I = 0; I < RollersPerTrack; ++I)
+		{
+			for (const double Side : { -0.5, 0.5 })
+			{
+				Out.Add(FVector(RollerLengthM * (double(I) / (RollersPerTrack - 1) - 0.5), Side * GaugeM, 0.0));
+			}
+		}
+		// Where the tracks curve up around the idler and the sprocket. They only touch a bank or a pile. Estimates.
+		for (const double X : { 2.35, -2.35 })
+		{
+			for (const double Side : { -0.5, 0.5 })
+			{
+				Out.Add(FVector(X, Side * GaugeM, 0.3));
+			}
+		}
+		return Out;
+	}();
+	return Points[Index];
+}
+
+void FMachineBalance::GetGroundPoints(const FTrackGround& Ground, const FVector2D& Location, double Yaw, FVector (&Out)[NumTrackPoints])
+{
+	const FVector2D Ahead(FMath::Cos(Yaw), FMath::Sin(Yaw));
+	for (int32 I = 0; I < NumTrackPoints; ++I)
+	{
+		const FVector P = OnModel(GetTrackPoint(I));
+		const FVector2D World = Location + P.X * Ahead + P.Y * FVector2D(-Ahead.Y, Ahead.X);
+		Out[I] = FVector(World, Ground.Under(World, Ahead).MeanHeight() - P.Z);
+	}
+}
+
+double FMachineBalance::Rest(TConstArrayView<FVector> Points, const FVector2D& Center, FVector2D& OutSlope)
+{
+	// It rests on three of them, with the weight between them and none of the others higher.
+	constexpr double Close = 1.0e-4;
+	for (int32 A = 0; A < Points.Num(); ++A)
+	{
+		for (int32 B = A + 1; B < Points.Num(); ++B)
+		{
+			for (int32 C = B + 1; C < Points.Num(); ++C)
+			{
+				const FVector2D U(Points[B] - Points[A]), V(Points[C] - Points[A]), W = Center - FVector2D(Points[A]);
+				const double Area = U ^ V;
+				if (FMath::Abs(Area) < 0.05)
+				{
+					continue;
+				}
+				const double ShareB = (W ^ V) / Area, ShareC = (U ^ W) / Area;
+				if (ShareB < -Close || ShareC < -Close || ShareB + ShareC > 1.0 + Close)
+				{
+					continue;
+				}
+				const double Bz = Points[B].Z - Points[A].Z, Cz = Points[C].Z - Points[A].Z;
+				const FVector2D Slope((Bz * V.Y - Cz * U.Y) / Area, (Cz * U.X - Bz * V.X) / Area);
+				bool bAbove = true;
+				for (int32 I = 0; I < Points.Num() && bAbove; ++I)
+				{
+					bAbove = Points[I].Z <= Points[A].Z + (Slope | FVector2D(Points[I] - Points[A])) + Close;
+				}
+				if (bAbove)
+				{
+					OutSlope = Slope;
+					return Points[A].Z + (Slope | W);
+				}
+			}
+		}
+	}
+	OutSlope = FVector2D::ZeroVector;
+	return 0.0;
+}
+
+void FMachineBalance::Reset(const FVector2D& InLocation, double Yaw, TConstArrayView<FMachineWeight> Weights, const FTrackGround* Ground)
 {
 	*this = FMachineBalance();
 	Location = FVector(InLocation, 0.0);
 	Rotation = FQuat(FVector::ZAxisVector, Yaw);
+	if (Ground)
+	{
+		// Lay it on the ground. Dropped on level, it would be buried on one side of a slope and get thrown.
+		FVector Points[NumTrackPoints];
+		GetGroundPoints(*Ground, InLocation, Yaw, Points);
+		FVector2D Slope;
+		const FVector2D Middle = InLocation + FVector2D(Rotation.RotateVector(OnModel(FVector::ZeroVector)));
+		const double Height = Rest(Points, Middle, Slope);
+		Location.Z = Height + (Slope | (InLocation - Middle));
+		Rotation = FQuat::FindBetweenNormals(FVector::ZAxisVector, FVector(-Slope, 1.0).GetSafeNormal()) * Rotation;
+	}
 	for (int32 I = 0; I < 60; ++I)
 	{
-		Step(1.0 / 30.0, Weights, FSoilPush(), {});
+		Step(1.0 / 30.0, Weights, FSoilPush(), {}, FVector2D::ZeroVector, Ground);
 	}
 }
 
-void FMachineBalance::Drive(const FVector2D& Move, double Yaw, double Dt)
+void FMachineBalance::Drive(const FVector& Move, double Yaw, double Dt)
 {
-	DriveVelocity = FVector(Move, 0.0) / FMath::Max(Dt, 1.0e-4);
+	DriveVelocity = Move / FMath::Max(Dt, 1.0e-4);
 	DriveSpin = Yaw / FMath::Max(Dt, 1.0e-4);
 	const FVector2D Center(Location);
 	for (FContact& Contact : Tracks)
 	{
-		Contact.Grip = Center + Move + (Contact.Grip - Center).GetRotated(FMath::RadiansToDegrees(Yaw));
+		Contact.Grip = Center + FVector2D(Move) + (Contact.Grip - Center).GetRotated(FMath::RadiansToDegrees(Yaw));
 	}
-	Location += FVector(Move, 0.0);
+	Location += Move;
 	Rotation = FQuat(FVector::ZAxisVector, Yaw) * Rotation;
 }
 
@@ -72,27 +154,31 @@ FVector FMachineBalance::Push(FContact& Contact, const FVector& At, const FVecto
 		Contact.bGripping = false;
 		return FVector::ZeroVector;
 	}
+	return Hold(Contact, At, Moving, FMath::Max(0.0, Stiffness * Depth - Damping * Moving.Z), FVector::ZAxisVector, Stiffness, Damping, Friction, OutSlip);
+}
+
+FVector FMachineBalance::Hold(FContact& Contact, const FVector& At, const FVector& Moving, double Up, const FVector& Normal, double Stiffness, double Damping, double Friction, double& OutSlip)
+{
 	const FVector2D Flat(At);
 	if (!Contact.bGripping)
 	{
 		Contact.bGripping = true;
 		Contact.Grip = Flat;
 	}
-	const double Up = FMath::Max(0.0, Stiffness * Depth - Damping * Moving.Z);
 	const double Side = 0.7 * Stiffness;
-	FVector2D Hold = Side * (Contact.Grip - Flat) - Damping * FVector2D(Moving);
+	FVector2D Along = Side * (Contact.Grip - Flat) - Damping * FVector2D(Moving);
 	const double Most = Friction * Up;
-	if (Hold.SizeSquared() > Most * Most)
+	if (Along.SizeSquared() > Most * Most)
 	{
-		Hold = Hold.GetSafeNormal() * Most;
+		Along = Along.GetSafeNormal() * Most;
 		// The grip gives way and trails behind.
-		Contact.Grip = Flat + Hold / Side;
+		Contact.Grip = Flat + Along / Side;
 		OutSlip = FMath::Max(OutSlip, FVector2D(Moving).Size());
 	}
-	return FVector(Hold, Up);
+	return Up * Normal + FVector(Along, 0.0);
 }
 
-void FMachineBalance::Step(double Dt, TConstArrayView<FMachineWeight> Weights, const FSoilPush& Soil, TConstArrayView<FPressPoint> Press, const FVector2D& DriveAccel)
+void FMachineBalance::Step(double Dt, TConstArrayView<FMachineWeight> Weights, const FSoilPush& Soil, TConstArrayView<FPressPoint> Press, const FVector2D& DriveAccel, const FTrackGround* Ground)
 {
 	using namespace MachineSpec;
 	StepStart = FVector2D(Location);
@@ -151,6 +237,23 @@ void FMachineBalance::Step(double Dt, TConstArrayView<FMachineWeight> Weights, c
 	}
 	bHasLast = true;
 
+	// The ground hardly changes over one frame, so look at it once.
+	FTrackPatch Patches[NumTrackPoints];
+	GroundMiddle = FVector2D(Location + Rotation.RotateVector(OnModel(Center)));
+	GroundHeight = 0.0;
+	GroundSlope = FVector2D::ZeroVector;
+	if (Ground)
+	{
+		const FVector2D Ahead = FVector2D(Rotation.GetAxisX()).GetSafeNormal();
+		for (int32 I = 0; I < NumTrackPoints; ++I)
+		{
+			Patches[I] = Ground->Under(FVector2D(Location + Rotation.RotateVector(OnModel(GetTrackPoint(I)))), Ahead);
+		}
+		FVector Points[NumTrackPoints];
+		GetGroundPoints(*Ground, FVector2D(Location), FMath::Atan2(Ahead.Y, Ahead.X), Points);
+		GroundHeight = Rest(Points, GroundMiddle, GroundSlope);
+	}
+
 	const FVector Carried(0.0, 0.0, -Soil.PayloadKg * Gravity);
 	const FVector Resisting = Soil.Force - Carried;
 	const FVector Along = Resisting.GetSafeNormal();
@@ -174,10 +277,26 @@ void FMachineBalance::Step(double Dt, TConstArrayView<FMachineWeight> Weights, c
 		Force += SoilForce;
 		Torque += (SoilArm ^ SoilForce) + Left * Soil.Torque;
 
-		for (int32 I = 0; I < 4; ++I)
+		for (int32 I = 0; I < NumTrackPoints; ++I)
 		{
-			const FVector Arm = Rotation.RotateVector(TrackCorners[I] - Center);
-			const FVector F = Push(Tracks[I], Middle + Arm, Moving + (Spin ^ Arm), 0.0, GroundStiffness / 4.0, 3.0e5, TrackGrip, SlideSpeed);
+			const FVector Arm = Rotation.RotateVector(GetTrackPoint(I) - Center);
+			const FVector At = Middle + Arm, Speed = Moving + (Spin ^ Arm);
+			const double Underside = Middle.Z + Rotation.RotateVector(OnModel(GetTrackPoint(I)) - Center).Z;
+			double Up = 0.0;
+			for (const FTrackSpot& Spot : Patches[I].Spots)
+			{
+				Up += FTrackGround::Support(Spot, Spot.Height - Underside);
+			}
+			if (Up <= 0.0)
+			{
+				Tracks[I].bGripping = false;
+				continue;
+			}
+			// Climbing out of deep contact is slowed down, so a step in the ground lifts the machine and doesn't throw it.
+			constexpr double Damping = 2.4e6 / NumRollers, Climb = 0.3;
+			const FVector Normal = FVector(-Patches[I].Slope, 1.0).GetSafeNormal();
+			Up = FMath::Max(0.0, Up - FMath::Max(Damping, Up / Climb) * (Speed | Normal));
+			const FVector F = Hold(Tracks[I], At, Speed, Up, Normal, GroundStiffness / NumRollers, Damping, TrackGrip, SlideSpeed);
 			Force += F;
 			Torque += Arm ^ F;
 			TrackForce += FVector2D(F) / Steps;
@@ -232,9 +351,10 @@ void FMachineBalance::StopSliding()
 double FMachineBalance::GetLift() const
 {
 	double Highest = 0.0;
-	for (const FVector& Corner : TrackCorners)
+	for (const int32 Corner : { 0, 1, NumRollers - 2, NumRollers - 1 })
 	{
-		Highest = FMath::Max(Highest, Location.Z + Rotation.RotateVector(Corner).Z);
+		const FVector At = Location + Rotation.RotateVector(OnModel(GetTrackPoint(Corner)));
+		Highest = FMath::Max(Highest, At.Z - GroundHeight - (GroundSlope | (FVector2D(At) - GroundMiddle)));
 	}
 	return Highest;
 }

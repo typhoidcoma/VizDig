@@ -310,7 +310,7 @@ bool FVizDigBalanceTest::RunTest(const FString& Parameters)
 		Soil.Force = FVector(-KN, 0.0, 0.0) * 1000.0;
 		for (double T = 0.0; T < 2.0; T += Dt)
 		{
-			Body.Drive(FVector2D(0.5 * Dt, 0.0), 0.0, Dt);
+			Body.Drive(FVector(0.5 * Dt, 0.0, 0.0), 0.0, Dt);
 			Body.Step(Dt, Weights(0.0), Soil, {});
 		}
 		AddInfo(FString::Printf(TEXT("MACHINE stop push kN=%.0f moved_m=%.2f track_kN=%.0f"), KN, Body.GetLocation().X, Body.GetTrackForce().X / 1000.0));
@@ -450,34 +450,129 @@ bool FVizDigTracksTest::RunTest(const FString& Parameters)
 	Ground.CellSizeM = 0.1;
 	Ground.OriginM = FVector2D(2.0, -3.5);
 	Ground.HeightsM.Init(0.f, 90 * 70);
-	const auto Count = [&](double X, double Yaw = 0.0) { return AExcavator::CountBlockedTrack(FTransform(FRotator(0, Yaw, 0), FVector(X, 0, 0)), Ground, FTransform::Identity); };
-	TestEqual(TEXT("Ground that hasn't been dug holds the machine"), Count(300.0), 0);
-	const auto Fill = [&](int32 FromX, float Height)
+	Ground.LooseM.Init(0.f, 90 * 70);
+	double Now = 0.0;
+	FTrackGround Soil;
+	const auto Scan = [&]
+	{
+		// Long enough after the tracks were anywhere.
+		Now += 10.0;
+		Soil.SetScan(Ground, FTransform::Identity, 0.0, Now);
+	};
+	const auto Fill = [&](int32 FromX, float Height, float Loose = 0.f)
 	{
 		for (int32 Y = 0; Y < 70; ++Y)
 		{
-			for (int32 X = FromX; X < 90; ++X) { Ground.HeightsM[Y * 90 + X] = Height; }
+			for (int32 X = FromX; X < 90; ++X)
+			{
+				Ground.HeightsM[Y * 90 + X] = Height;
+				Ground.LooseM[Y * 90 + X] = Loose;
+			}
 		}
+		Scan();
 	};
-	// Dug 30 cm deep from 6 m out. The tracks reach 2.65 m in front of the swing center.
-	Fill(40, -0.3f);
-	TestEqual(TEXT("Clear short of the edge"), Count(330.0), 0);
-	TestTrue(TEXT("Blocked over the edge"), Count(360.0) > 0);
-	TestTrue(TEXT("Worse further in, so backing out is always allowed"), Count(420.0) > Count(360.0));
-	TestTrue(TEXT("Turning can't put a track over the edge either"), Count(330.0, 180.0) > 0);
-	Fill(40, 0.2f);
-	TestEqual(TEXT("Drives over loose dirt"), Count(420.0), 0);
-	Fill(40, 0.6f);
-	TestTrue(TEXT("Not over a tall pile"), Count(420.0) > 0);
-	// One crumb of spilled dirt just behind the toe of a track.
+	FMachineWeight Weights[6];
+	FVector Arm;
+	TestTrue(TEXT("Arm reaches 7.4 m at ground level"), AExcavator::SolveTeeth(740.0, 0.0, 8.0, Arm));
+	AExcavator::PlaceWeights(Arm.X, Arm.Y, Arm.Z, 0.0, Weights);
+	FVector2D Weight = FVector2D::ZeroVector;
+	for (const FMachineWeight& W : Weights) { Weight += W.Kg / MachineSpec::OperatingKg * FVector2D(W.At); }
+	const auto Trouble = [&](double X, double Yaw = 0.0) { return AExcavator::TrackTrouble(Soil, FVector2D(X, 0.0), FMath::DegreesToRadians(Yaw), Weight); };
+
+	// Where the tracks may go.
+	Fill(0, 0.f);
+	TestTrue(TEXT("Ground that hasn't been dug holds the machine"), Trouble(4.0) < 0.01);
+	Fill(40, -0.4f);
+	TestTrue(TEXT("It can lean over the edge of a shallow cut"), Trouble(5.5) < 1.0);
+	Fill(40, -1.2f);
+	TestTrue(TEXT("Clear short of a deep hole"), Trouble(3.3) < 0.01);
+	TestTrue(TEXT("Not into it"), Trouble(6.5) > 1.0);
+	TestTrue(TEXT("Turning can't put it in either"), Trouble(6.5, 180.0) > 1.0);
+	Fill(40, 0.3f);
+	TestTrue(TEXT("Drives up onto spread dirt"), Trouble(5.0) < 1.0);
+	Fill(40, 0.8f);
+	TestTrue(TEXT("Not into a tall pile"), Trouble(4.0) > 1.0);
+	// One crumb of spilled dirt.
 	Fill(0, 0.f);
 	Ground.HeightsM[50 * 90 + 34] = 0.38f;
-	const auto New = [&](double From, double To) { const FTransform Was(FVector(From, 0, 0)); return AExcavator::CountBlockedTrack(FTransform(FVector(To, 0, 0)), Ground, FTransform::Identity, nullptr, &Was); };
-	TestEqual(TEXT("Backs away from a crumb it stands on"), New(300.0, 285.0), 0);
-	TestTrue(TEXT("The crumb alone would have stopped it"), Count(285.0) > 0);
-	Fill(40, -0.3f);
-	TestTrue(TEXT("Can't creep over an edge in small steps"), New(339.99, 340.01) > 0);
-	TestTrue(TEXT("Stays on the site"), Count(-500.0) > 0);
+	Scan();
+	TestTrue(TEXT("A crumb doesn't stop it"), Trouble(4.5) < 1.0);
+	// A trench narrower than its tracks are long.
+	Fill(0, 0.f);
+	for (int32 I = 0; I < 90 * 70; ++I) { Ground.HeightsM[I] = I % 90 >= 20 && I % 90 < 28 ? -1.5f : 0.f; }
+	Scan();
+	TestTrue(TEXT("The tracks bridge a narrow trench"), Trouble(4.75) < 0.05);
+	TestTrue(TEXT("Stays on the site"), AExcavator::CountBlockedTrack(FTransform(FVector(-5000.0, 0, 0))) > 0);
+
+	// How it stands. Settles at a place, then reports.
+	constexpr double Dt = 1.0 / 60.0;
+	const auto Stand = [&](double X, double Seconds)
+	{
+		FMachineBalance Body;
+		Body.Reset(FVector2D(X, 0.0), 0.0, Weights, &Soil);
+		for (double T = 0.0; T < Seconds; T += Dt)
+		{
+			Now += Dt;
+			Body.Step(Dt, Weights, FSoilPush(), {}, FVector2D::ZeroVector, &Soil);
+			const FVector Up = Body.GetRotation().GetUpVector();
+			for (const double Side : { -0.5, 0.5 })
+			{
+				const FVector At = Body.GetLocation() + Body.GetRotation().RotateVector(FMachineBalance::OnModel(FVector(0.0, Side * MachineSpec::GaugeM, 0.0)));
+				Soil.Press(At, FVector2D(1.0, 0.0), 2.2, 0.52, FVector2D(Up) / -Up.Z, Now);
+			}
+		}
+		return Body;
+	};
+	Fill(0, 0.f);
+	const FMachineBalance Firm = Stand(6.0, 2.0);
+	Fill(0, 0.3f, 0.056f);
+	const FMachineBalance Soft = Stand(6.0, 3.0);
+	const double Sunk = 0.3 - Soft.GetLocation().Z;
+	// The scan sees the packed dirt, but the machine must not sink again for that.
+	for (float& Height : Ground.HeightsM) { Height = float(0.3 - Sunk); }
+	Soil.SetScan(Ground, FTransform::Identity, 0.0, Now);
+	const FMachineBalance Again = Stand(6.0, 2.0);
+	// A side slope of 8 degrees.
+	for (int32 I = 0; I < 90 * 70; ++I)
+	{
+		Ground.HeightsM[I] = float(0.14 * ((I / 90 + 0.5) * 0.1 - 3.5));
+		Ground.LooseM[I] = 0.f;
+	}
+	Scan();
+	const FMachineBalance Side = Stand(6.0, 3.0);
+	AddInfo(FString::Printf(TEXT("MACHINE stop ground firm_mm=%.1f loose_sink_cm=%.1f again_cm=%.1f slope_deg=%.1f slid_cm=%.1f"), -1000.0 * Firm.GetLocation().Z, 100.0 * Sunk, 100.0 * (0.3 - Again.GetLocation().Z), FMath::RadiansToDegrees(Side.GetTilt()), 100.0 * FMath::Abs(Side.GetLocation().Y)));
+	TestTrue(TEXT("Firm ground gives only millimeters"), FMath::Abs(Firm.GetLocation().Z) < 0.01);
+	TestTrue(TEXT("Loose dirt gives a few centimeters"), Sunk > 0.015 && Sunk < 0.06);
+	TestTrue(TEXT("Its own rut doesn't pull it deeper"), FMath::Abs(Again.GetLocation().Z - Soft.GetLocation().Z) < 0.01);
+	TestNearlyEqual(TEXT("It leans with the ground"), FMath::RadiansToDegrees(Side.GetTilt()), 8.0, 1.0);
+	TestTrue(TEXT("It doesn't slide down that"), FMath::Abs(Side.GetLocation().Y) < 0.05);
+
+	// Drive down into a 40 cm hole and out the far side, without being thrown.
+	Fill(0, 0.f);
+	for (int32 I = 0; I < 90 * 70; ++I) { Ground.HeightsM[I] = I % 90 >= 25 && I % 90 < 55 ? -0.4f : 0.f; }
+	Scan();
+	FMachineBalance Drives;
+	Drives.Reset(FVector2D(1.0, 0.0), 0.0, Weights, &Soil);
+	double Lowest = 0.0, Highest = 0.0, Steepest = 0.0;
+	for (double T = 0.0; T < 14.0; T += Dt)
+	{
+		Drives.Drive(FVector(0.8 * Dt, 0.0, 0.8 * Dt * Drives.GetGroundSlope().X), 0.0, Dt);
+		Drives.Step(Dt, Weights, FSoilPush(), {}, FVector2D::ZeroVector, &Soil);
+		Lowest = FMath::Min(Lowest, Drives.GetLocation().Z);
+		Highest = FMath::Max(Highest, Drives.GetLocation().Z);
+		Steepest = FMath::Max(Steepest, FMath::RadiansToDegrees(Drives.GetTilt()));
+	}
+	AddInfo(FString::Printf(TEXT("MACHINE stop hole x=%.2f lowest_cm=%.0f highest_cm=%.0f steepest_deg=%.1f end_cm=%.1f end_deg=%.2f"), Drives.GetLocation().X, 100.0 * Lowest, 100.0 * Highest, Steepest, 100.0 * Drives.GetLocation().Z, FMath::RadiansToDegrees(Drives.GetTilt())));
+	TestTrue(TEXT("Dips into the hole"), Lowest < -0.1);
+	TestTrue(TEXT("Isn't thrown out of it"), Highest < 0.35 && Steepest < 16.0);
+	TestTrue(TEXT("Ends level on the far side"), FMath::Abs(Drives.GetLocation().Z) < 0.02 && Drives.GetTilt() < 0.01);
+
+	// The arm holds up to its relief pressure, then gives way.
+	const double Hold = MachineSpec::Cylinders[1].Force(MachineSpec::LinePressureMPa * 1.0e6, true);
+	TestEqual(TEXT("A cylinder holds what it can push"), MachineSpec::GivesWay(AExcavator::LoadShare(1, -MachineSpec::Cylinders[1].Force(MachineSpec::PressureMPa * 1.0e6, true))), 0.0);
+	TestTrue(TEXT("It slips past its relief valve"), MachineSpec::GivesWay(AExcavator::LoadShare(1, -1.1 * Hold)) > 0.3);
+	FVector Loads = AExcavator::WeightLoads(Arm.X, Arm.Y, Arm.Z) + AExcavator::CylinderLoads(Arm.X, Arm.Y, Arm.Z, FVector2D(-MachineSpec::TrackGrip * MachineSpec::OperatingKg * 9.81, 0.0), 0.0);
+	AddInfo(FString::Printf(TEXT("MACHINE stop wall push boom=%.2f stick=%.2f bucket=%.2f of relief"), AExcavator::LoadShare(0, Loads.X), AExcavator::LoadShare(1, Loads.Y), AExcavator::LoadShare(2, Loads.Z)));
 	return true;
 }
 

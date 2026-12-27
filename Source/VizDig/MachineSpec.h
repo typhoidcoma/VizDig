@@ -14,6 +14,11 @@ namespace MachineSpec
 	constexpr double HydraulicWatts = 232000.0 * 0.85;
 	constexpr double PressureMPa = 35.0;
 	constexpr double SwingPressureMPa = 29.4;
+	/**
+	 * A cylinder that holds still is shut off from the pumps, and a relief valve on its own line lets it give way above this.
+	 * It can't be under the 38 MPa of heavy lift. A smaller Cat, the 320 GC, has its bucket's valve at 38.
+	 */
+	constexpr double LinePressureMPa = 38.0;
 	constexpr double SwingTorqueKNm = 144.0;
 
 	/**
@@ -44,11 +49,25 @@ namespace MachineSpec
 	/** Track length between end rollers, and between the middles of the tracks. The 3D model's tracks are a little bigger. */
 	constexpr double RollerLengthM = 4.04;
 	constexpr double GaugeM = 2.59;
+	/** The model's tracks: from the machine's middle to the middle of each, and how far back they sit from the swing center. */
+	constexpr double ModelTrackM = 1.637;
+	constexpr double ModelTrackBackM = 0.37;
 	/** How far behind the swing center the house balances. Set to match the sheet's lift ratings, which are 75% of the tipping load. */
 	constexpr double HouseBackM = 1.2;
 	/** Tracks on firm soil: sideways hold over weight, and newtons for each meter they sink. Estimates. */
 	constexpr double TrackGrip = 0.7;
-	constexpr double GroundStiffness = 1.0e8;
+	constexpr double GroundStiffness = 3.5e8;
+	/** Rollers that carry each track. */
+	constexpr int32 RollersPerTrack = 7;
+	/** The 3D model's shoes. Caterpillar's are 0.6 to 0.85 m, so ours press on the ground a little less. */
+	constexpr double TrackWidthM = 1.037;
+	/**
+	 * Bekker's numbers for how far loose sandy loam gives: pressure in kPa = (cohesion / track width + friction) x depth ^ power.
+	 * Usual textbook figures (Wong, upland sandy loam), entered from memory and not checked against the book.
+	 */
+	constexpr double SinkCohesion = 74.6;
+	constexpr double SinkFriction = 2080.0;
+	constexpr double SinkPower = 1.1;
 
 	/**
 	 * How much of what the cylinders are asked for the pumps can give. Asked is in cm/s, positive for longer. Shares are how much of
@@ -77,4 +96,13 @@ namespace MachineSpec
 		constexpr double Opens = 0.7;
 		return FMath::Clamp((1.0 - Share) / (1.0 - Opens), 0.0, 1.0);
 	}
+
+	/** How fast a joint gives way, from 0 to 1, for a load given as a share of what its line relief valve holds. Fully open at 20% over. Estimate. */
+	inline double GivesWay(double Share)
+	{
+		return FMath::Clamp((Share - 1.0) / 0.2, 0.0, 1.0);
+	}
+	/** Joint speed with that valve fully open, as a share of full speed: cylinders, then the swing. It only bleeds oil. Estimates. */
+	constexpr double SlipSpeed = 0.3;
+	constexpr double SwingSlipSpeed = 0.08;
 }
