@@ -256,7 +256,7 @@ void UPauseMenu::PaintRows(FHudPainter& P, const FVector2f& Corner) const
 	const FString Notes[] = {
 		TEXT("Back to the dig"),
 		FString::Printf(TEXT("A fresh pit at level %d"), Next),
-		CanUse(Finish) ? TEXT("End the job and see the report") : TEXT("Dig first"),
+		!CanUse(Finish) ? FString(TEXT("Dig first")) : Job->HasPassed() ? FString(TEXT("You passed. See the report")) : FString::Printf(TEXT("Not passed yet: %.0f%% green, you need %.0f%%"), FMath::FloorToDouble(100.0 * Job->GetResult().InTolerance), Job->PassMark),
 		TEXT("For the next pit, 1 to 5"),
 		AExcavator::IsScripted() ? TEXT("Starts a fresh pit for you") : TEXT("It digs a fresh pit to grade"),
 		TEXT("Close the game") };

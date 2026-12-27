@@ -64,9 +64,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", Units = "s"))
 	double ParTime = 550.0;
 
-	/** The grade is reached once this much of the area is within tolerance. A script stops there. A person decides when to stop. */
+	/** This much of the area has to be within tolerance to pass. The same on every level, because the tolerance gets tighter. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", ClampMax = "100", Units = "percent"))
-	double Goal = 80.0;
+	double PassMark = 60.0;
+
+	/** The script keeps improving until this much is within tolerance, or it has nothing left to dig. A person decides when to stop. */
+	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", ClampMax = "100", Units = "percent"))
+	double ScriptGoal = 80.0;
 
 	/** The job fails after this many times the par time. 0 never does. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "0"))
@@ -108,7 +112,15 @@ public:
 	/** Grade assist worked the boom for some of this run. */
 	bool WasAssisted() const { return bAssisted; }
 	const TOptional<FJobRun>& GetAssistBest() const { return AssistBest; }
-	bool HasReachedGoal() const { return !HasFailed() && 100.0 * Result.InTolerance >= Goal; }
+	/** Would finishing now pass, or did it. */
+	bool HasPassed() const { return !HasFailed() && FPassRule{ PassMark }.Passes(StartResult, Result); }
+	bool IsTooWide() const { return FPassRule::IsTooWide(StartResult, Result); }
+	/** How much may be dug outside the area. */
+	double GetOutsideLimitM3() const { return FPassRule::OutsideLimitM3(StartResult); }
+	/** A or Enter ends a job that has passed. The truck needs A. */
+	bool HasQuickFinish() const { return Stage == EJobStage::Working && !bScripted && HasPassed(); }
+	/** So a double press doesn't skip the report. */
+	bool CanRestart() const { return Stage == EJobStage::Done && SinceDone > 0.7; }
 	/** How far the bucket's cut is above the target, in centimeters. False if the bucket isn't over the target area. */
 	bool GetBucketAboveTarget(double& OutCm) const;
 	/** Payload as a share of what the bucket holds level full. */

@@ -94,6 +94,26 @@ bool FJobScoreTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPassTest, "VizDig.Grade.PassingIsClear", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPassTest::RunTest(const FString&)
+{
+	FGradeResult Start, End;
+	Start.CutM3 = 2.0;
+	const FPassRule Rule;
+	const auto Passes = [&](double Green, double OutsideM3)
+	{
+		End.InTolerance = Green;
+		End.OutsideM3 = OutsideM3;
+		return Rule.Passes(Start, End);
+	};
+	TestTrue(TEXT("60% green passes"), Passes(0.6, 0.0));
+	TestFalse(TEXT("59% green doesn't"), Passes(0.59, 0.0));
+	TestTrue(TEXT("A quarter of the box dug outside it still passes"), Passes(0.7, 0.5));
+	TestFalse(TEXT("More than that doesn't, however green the box is"), Passes(1.0, 0.51));
+	TestFalse(TEXT("Nothing scanned yet is no pass"), Rule.Passes(FGradeResult(), FGradeResult()));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDigPlanTest, "VizDig.Grade.PitsGetHarderAndFit", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FDigPlanTest::RunTest(const FString&)
 {

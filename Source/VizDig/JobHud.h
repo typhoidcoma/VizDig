@@ -85,6 +85,8 @@ private:
 	void PaintCompare(FHudPainter& P, const FVector2f& At, float Width) const;
 	void PaintCycle(FHudPainter& P) const;
 	void PaintStatus(FHudPainter& P) const;
+	/** What to do and what it takes, until the clock starts. */
+	void PaintBrief(FHudPainter& P) const;
 	void PaintDepths(FHudPainter& P) const;
 	void PaintReport(FHudPainter& P) const;
 	/** Live is the phase to draw in the accent color, or -1. Returns the bar's end. */

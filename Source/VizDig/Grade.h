@@ -40,6 +40,20 @@ struct FGradeResult
 	static constexpr double ScuffCm = 5.0;
 };
 
+/** What it takes to pass a job. Time only matters for the score, and for the time limit. */
+struct FPassRule
+{
+	/** This much of the area has to be within tolerance. */
+	double GreenPercent = 60.0;
+	/** Digging outside the area can add up to this share of the job's volume. Past it, the score has no points left for care either. */
+	static constexpr double OutsideShare = 0.25;
+
+	bool IsGreenEnough(const FGradeResult& End) const { return 100.0 * End.InTolerance >= GreenPercent; }
+	static double OutsideLimitM3(const FGradeResult& Start) { return OutsideShare * Start.CutM3; }
+	static bool IsTooWide(const FGradeResult& Start, const FGradeResult& End) { return Start.CutM3 > 0.0 && End.OutsideM3 > OutsideLimitM3(Start); }
+	bool Passes(const FGradeResult& Start, const FGradeResult& End) const { return IsGreenEnough(End) && !IsTooWide(Start, End); }
+};
+
 /** Points for a job, out of 100. */
 struct FJobScore
 {

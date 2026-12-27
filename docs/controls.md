@@ -20,6 +20,8 @@ The levers follow the ISO layout, as in most excavator cabs. The same list is in
 | Gentler levers | Push the stick less | Hold Shift |
 | Pause | Menu | Esc |
 
+Once enough of the box is green to pass, A or Enter finishes the job (only Enter when there is a truck).
+
 The pause menu also has restart, finish and score, the level of the next pit, watching the script dig, and quit. On the job report, A or Enter digs again, and left and right change the level.
 
 Both triggers drive straight ahead. One trigger alone pivots the machine around its other track. Both triggers with one bumper held turn it on the spot. The arm keeps working while you drive.

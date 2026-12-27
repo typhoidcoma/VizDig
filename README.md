@@ -25,7 +25,7 @@ A script runs the standard job through the same levers you use. The pit is 5.6 x
 | | |
 |---|---|
 | Score | 69.7 out of 100 |
-| Area within 3 cm | 55%. The goal is 80%, so it misses |
+| Area within 3 cm | 55%. Passing takes 60%, so it just misses |
 | RMS grade error | 5.4 cm |
 | Dug more than 15 cm past the lines | 0.11 m³, out of a 6.7 m³ pit |
 | Dirt moved | 12.8 t in 28 buckets |

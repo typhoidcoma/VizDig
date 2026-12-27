@@ -128,8 +128,8 @@ void AGradeJob::Finish()
 		Stage = EJobStage::Done;
 		Timer.Finish();
 		WriteReport();
-		// Meeting the goal earns a harder job.
-		if (!bScripted && PitNumber > 0 && PitLevel == AExcavator::GetLevel() && HasReachedGoal())
+		// Passing earns a harder job.
+		if (!bScripted && PitNumber > 0 && PitLevel == AExcavator::GetLevel() && HasPassed())
 		{
 			AExcavator::SetLevel(PitLevel + 1);
 		}
@@ -326,6 +326,10 @@ void AGradeJob::Tick(float DeltaSeconds)
 			}
 		}
 		if (AExcavator::IsAsked(*Player, EOperatorCommand::Overlay)) { SetOverlayShown(!bShowOverlay); }
+		if (HasQuickFinish() && AExcavator::IsAsked(*Player, EOperatorCommand::Restart) && (!Truck.IsValid() || Player->WasInputKeyJustPressed(EKeys::Enter)))
+		{
+			Finish();
+		}
 	}
 	SinceDone += Stage == EJobStage::Done ? DeltaSeconds : 0.0;
 	if (Stage != EJobStage::Done && !ULoadingScreen::IsUp(GetWorld()))
@@ -365,7 +369,7 @@ void AGradeJob::Tick(float DeltaSeconds)
 				StartResult = Result;
 			}
 			// Only between loads, once the last dirt has landed.
-			if (Stage == EJobStage::Working && bScripted && Timer.GetCurrent().Seconds[int32(ECyclePhase::Return)] > 1.5 && HasReachedGoal())
+			if (Stage == EJobStage::Working && bScripted && Timer.GetCurrent().Seconds[int32(ECyclePhase::Return)] > 1.5 && 100.0 * Result.InTolerance >= ScriptGoal)
 			{
 				Finish();
 			}
@@ -505,10 +509,11 @@ void AGradeJob::WriteReport()
 	Json->WriteValue(TEXT("par_s"), ParTime);
 	Json->WriteValue(TEXT("slope_percent"), Slope);
 	Json->WriteValue(TEXT("tolerance_cm"), Tolerance);
-	Json->WriteValue(TEXT("goal_percent"), Goal);
+	Json->WriteValue(TEXT("pass_percent"), PassMark);
+	Json->WriteValue(TEXT("outside_limit_m3"), Round(GetOutsideLimitM3(), 0.001));
 	Json->WriteObjectEnd();
 	Json->WriteObjectStart(TEXT("grade"));
-	Json->WriteValue(TEXT("met_goal"), HasReachedGoal());
+	Json->WriteValue(TEXT("passed"), HasPassed());
 	Json->WriteValue(TEXT("rms_start_cm"), Round(StartResult.RmsCm, 0.01));
 	Json->WriteValue(TEXT("rms_cm"), Round(Result.RmsCm, 0.01));
 	Json->WriteValue(TEXT("in_tolerance_percent"), Round(Result.InTolerance * 100.0, 0.1));

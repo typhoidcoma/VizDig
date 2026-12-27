@@ -2,6 +2,17 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27: One rule to pass
+
+The goal was 80% within tolerance on every level. Nobody had reached it since the script stopped digging outside the box, and the screen never said what it took to win.
+
+- **Turn 60% of the box green.** The mark is the same on all five levels. They get harder because green gets tighter, from 5 cm on level 1 to 2.5 cm on level 5. At 5 cm the script gets about 80%, and at 3 cm it gets 55 to 63%. Levels 4 and 5 haven't been run with today's script, so the mark may change there.
+- **Digging outside the box can lose the pass.** The limit is a quarter of the box's volume, which is also where the Care points run out. Dirt pushed back in counts.
+- **A run ends as PASSED, NOT PASSED or FAILED.** Not passing says what was missing. Failing is for breaking something, hitting something, leaning too far or running out of time, and gives no score.
+- **Time doesn't decide a pass**, short of the time limit. It is 20 of the 100 points.
+- The task and its rules show until the clock starts. Once the box is green enough, A or Enter finishes.
+- The script still works toward 80%, so its runs compare with older ones.
+
 ## 2026-12-27: Stay inside the lines
 
 The script reached its grade partly by digging outside the box. It went in half a meter past the far line, dragged out past the near one, and cut slanted sides because a swung arm digs on an arc. On the standard job it dug 1.8 m³ more than 15 cm past the lines, next to a 6.7 m³ pit. On a real trench that dirt has to be put back and compacted, often at the contractor's cost. The game didn't notice, for the script or for a person.

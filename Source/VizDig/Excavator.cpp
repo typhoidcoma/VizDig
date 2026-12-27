@@ -1983,7 +1983,7 @@ void AExcavator::Tick(float DeltaSeconds)
 	{
 		if (Job.IsValid() && Job->GetStage() == EJobStage::Done)
 		{
-			if (IsAsked(*Player, EOperatorCommand::Restart))
+			if (Job->CanRestart() && IsAsked(*Player, EOperatorCommand::Restart))
 			{
 				Do(EOperatorCommand::Restart);
 			}
