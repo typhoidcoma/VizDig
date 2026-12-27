@@ -217,6 +217,7 @@ class FSoilGridToParticlesCS : public FSoilMpmShader
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER_STRUCT_INCLUDE(FSoilMpmParameters, Common)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<FSoilParticle>, Particles)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, Turns)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, GridVelocityIn)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, ListIn)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, StepArgsIn)
@@ -364,6 +365,10 @@ void FSoilMpmSolver::Initialize(FRDGBuilder& GraphBuilder, const FSoilMpmSetting
 	GraphBuilder.QueueBufferUpload(ParticleBuffer, InitialParticles.GetData(), InitialParticles.Num() * sizeof(FSoilParticle));
 	Particles = GraphBuilder.ConvertToExternalBuffer(ParticleBuffer);
 
+	FRDGBufferRef TurnBuffer = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), NumParticles), TEXT("VizDig.SoilTurns"));
+	AddClearUAVPass(GraphBuilder, GraphBuilder.CreateUAV(TurnBuffer), 0u);
+	Turns = GraphBuilder.ConvertToExternalBuffer(TurnBuffer);
+
 	const int32 NumNodes = Settings.GridSize.X * Settings.GridSize.Y * Settings.GridSize.Z;
 	FRDGBufferRef Grid = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(int32), NumNodes * 4), TEXT("VizDig.SoilGridFixed"));
 	AddClearUAVPass(GraphBuilder, GraphBuilder.CreateUAV(Grid), 0u);
@@ -502,6 +507,7 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 	}
 
 	FRDGBufferRef ParticleBuffer = GraphBuilder.RegisterExternalBuffer(Particles);
+	FRDGBufferRef TurnBuffer = GraphBuilder.RegisterExternalBuffer(Turns);
 	FRDGBufferRef FixedBuffer = GraphBuilder.RegisterExternalBuffer(GridFixed);
 	const int32 NumNodes = Settings.GridSize.X * Settings.GridSize.Y * Settings.GridSize.Z;
 	FRDGBufferRef VelocityBuffer = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), NumNodes), TEXT("VizDig.SoilGridVelocity"));
@@ -638,6 +644,7 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 			auto* Parameters = GraphBuilder.AllocParameters<FSoilGridToParticlesCS::FParameters>();
 			Parameters->Common = Common;
 			Parameters->Particles = GraphBuilder.CreateUAV(ParticleBuffer);
+			Parameters->Turns = GraphBuilder.CreateUAV(TurnBuffer);
 			Parameters->GridVelocityIn = GraphBuilder.CreateSRV(VelocityBuffer);
 			Parameters->ShellLoad = GraphBuilder.CreateUAV(TotalsBuffer);
 			Parameters->ListIn = GraphBuilder.CreateSRV(AwakeBuffer);

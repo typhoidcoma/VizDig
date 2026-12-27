@@ -2,6 +2,13 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27: Lumps that turn, and one ring instead of solid paint
+
+- **Lumps turn as the dirt moves.** Each lump was drawn at one fixed angle, so moving dirt slid and stretched like jelly. The solver now keeps how far each particle has turned, from the spin of the dirt around it, and the lump is drawn at that angle. Pieces in the air also tumble a little on their own, which is only for looks. None of this changes forces or loads.
+- **The ground is still softer than real clay**, 1 MPa, so some give is left up close. Twice as stiff would take about 1.3 times as many solver steps.
+- **The grade shows as one ring** sweeping out from the middle of the job in the grade colors, over a faint tint. Solid paint hid the dirt.
+- **The paint shows on ground that hasn't been dug.** The topsoil decal covered it. Its sort order was -10, which the renderer reads as unsigned, so it drew last. It is now 1, and the paint is 10.
+
 ## 2026-12-27: Level 1 is a trench
 
 Level 1 was a shallow box about 3.6 x 2.7 m. It took two lanes side by side, which is a lot to ask of someone who has never driven one.

@@ -80,6 +80,8 @@ float4 ToothY[2];
 
 RWStructuredBuffer<FSoilParticle> Particles;
 StructuredBuffer<FSoilParticle> ParticlesIn;
+// How far each particle has turned, as a quaternion less the identity, so a cleared buffer is no turn. Only drawing uses it.
+RWStructuredBuffer<float4> Turns;
 RWStructuredBuffer<int> GridFixed;
 // The grid is mostly empty, so only blocks of 4 x 4 x 4 nodes that hold soil are updated.
 RWStructuredBuffer<uint> BlockUsed;
@@ -908,6 +910,15 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 	const float Flying = Alone * smoothstep(0.3, 0.8, length(P.Velocity - Carrier));
 	V = lerp(V, P.Velocity - float3(0, 0, Gravity * DeltaTime), Flying);
 	C *= 1.0 - Flying;
+	{
+		// Grains turn as the soil around them does. In flight nothing holds them, so each keeps a tumble of its own.
+		float3 Spin = 0.5 * float3(C[2][1] - C[1][2], C[0][2] - C[2][0], C[1][0] - C[0][1]);
+		const float3 Own = frac(float3(Id * 0.7548777 + 0.31, Id * 0.5698403 + 0.67, Id * 0.4301597 + 0.13));
+		Spin += Flying * 8.0 * (Own - 0.5);
+		const float4 Q = Turns[Id] + float4(0, 0, 0, 1);
+		const float3 Half = 0.5 * DeltaTime * Spin;
+		Turns[Id] = normalize(Q + float4(Half * Q.w + cross(Half, Q.xyz), -dot(Half, Q.xyz))) - float4(0, 0, 0, 1);
+	}
 	P.Velocity = V;
 	const float3 Low = (Border - 0.5) * CellSize;
 	const float3 High = (float3(GridSize) - Border - 0.5) * CellSize;

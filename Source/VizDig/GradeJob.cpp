@@ -46,6 +46,7 @@ AGradeJob::AGradeJob()
 	Overlay = CreateDefaultSubobject<UDecalComponent>(TEXT("Overlay"));
 	Overlay->SetupAttachment(RootComponent);
 	Overlay->SetVisibility(false);
+	Overlay->SortOrder = 10;
 }
 
 FGradeTarget AGradeJob::GetTarget() const

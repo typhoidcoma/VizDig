@@ -42,6 +42,7 @@ class FSoilBuildClodsCS : public FGlobalShader
 		SHADER_PARAMETER_ARRAY(FVector4f, ShellPlanes, [FSoilMpmSolver::MaxShells * FSoilBucketShape::MaxPlanes])
 		SHADER_PARAMETER_ARRAY(FUintVector4, ShellCounts, [FSoilMpmSolver::MaxShells])
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FSoilParticle>, ParticlesIn)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, TurnsIn)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, ShownList)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, ShownArgsIn)
 		RDG_BUFFER_ACCESS(Args, ERHIAccess::IndirectArgs)
@@ -254,6 +255,7 @@ public:
 				Parameters->ShellCounts[S] = FUintVector4(Shells[S].Shape.Walls.Num(), NumPlanes, 0, 0);
 			}
 			Parameters->ParticlesIn = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(Solver.GetParticles()));
+			Parameters->TurnsIn = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(Solver.GetTurns()));
 			Parameters->OutPositions = Positions.WriteView;
 			Parameters->OutTangents = Tangents.WriteView;
 			Parameters->OutColors = Colors.WriteView;
@@ -683,8 +685,8 @@ ASoilPit::ASoilPit()
 	Soil->SetupAttachment(RootComponent);
 	Topsoil = CreateDefaultSubobject<UDecalComponent>(TEXT("Topsoil"));
 	Topsoil->SetupAttachment(RootComponent);
-	// Under the grade colors.
-	Topsoil->SortOrder = -10;
+	// Over the decals of the site and under the grade paint. Never negative: the renderer reads this as unsigned.
+	Topsoil->SortOrder = 1;
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube"));
 	for (const TCHAR* Name : { TEXT("GroundFront"), TEXT("GroundBack"), TEXT("GroundLeft"), TEXT("GroundRight"), TEXT("PitFloor") })

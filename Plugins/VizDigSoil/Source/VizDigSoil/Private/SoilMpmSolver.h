@@ -123,6 +123,8 @@ public:
 	FRDGBufferRef ListShown(FRDGBuilder& GraphBuilder, int32 MaxShown, FRDGBufferRef& OutArgs) const;
 
 	const TRefCountPtr<FRDGPooledBuffer>& GetParticles() const { return Particles; }
+	/** How far each particle has turned since it was undisturbed, as a quaternion less the identity. Only for drawing. */
+	const TRefCountPtr<FRDGPooledBuffer>& GetTurns() const { return Turns; }
 	/** Holds MaxShells FSoilBucketTotals for the latest AddSteps call, in the order the shells were given. */
 	const TRefCountPtr<FRDGPooledBuffer>& GetBucketTotals() const { return BucketTotals; }
 	/** Result of the latest AddSteps call that asked for a surface scan. Turn it into heights with ReadSurface. */
@@ -139,6 +141,7 @@ private:
 	FSoilMpmSettings Settings;
 	int32 NumParticles = 0;
 	TRefCountPtr<FRDGPooledBuffer> Particles;
+	TRefCountPtr<FRDGPooledBuffer> Turns;
 	TRefCountPtr<FRDGPooledBuffer> GridFixed;
 	/** Marks blocks of 4 x 4 x 4 nodes that hold soil. All zero between steps. */
 	TRefCountPtr<FRDGPooledBuffer> BlockUsed;
