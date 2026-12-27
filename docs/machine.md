@@ -93,7 +93,7 @@ The tracks stand on the ground as it is now, scanned about eight times a second,
 
 - **Each track has seven rollers.** Each one feels the ground under it, so the machine leans on a slope, tips into a hole and climbs a pile. The tracks bridge a narrow trench, as real ones do.
 - **Loose dirt gives way.** The depth follows Bekker's pressure-sinkage law, the standard one in off-road vehicle engineering. On 30 cm of loose dirt the machine sinks 2.7 cm. The dirt remembers how far it was pressed, so a second pass sinks less.
-- **The tracks press the simulated dirt too.** They are solid shapes in the soil solver, with a moving belt, so they roll over dirt and don't plow it. The dirt under them packs tighter for good: in the test, from 1.23 to 1.17 times its volume in the ground.
+- **The tracks press the simulated dirt too.** They are solid shapes in the soil solver, with a moving belt, so they roll over dirt and don't plow it. The dirt under them packs tighter for good: in the test, from 1.22 to 1.16 times its volume in the ground.
 - **Firm ground** gives about 1 mm and keeps no mark.
 - **They stop** where the machine would lean more than 14°, where dirt would catch its belly, at banks over 45 cm, and at the edge of the site.
 
@@ -128,14 +128,19 @@ The manual gives no amounts. How much wear each mistake costs is our estimate, a
 
 ## The dirt
 
+Red Beaumont clay, the stiff, sticky clay under much of Houston. Texas builds highway embankments from it, so it has been tested in the lab many times.
+
 | Figure | Value | Source |
 |---|---|---|
-| Weight in the ground | 1,540 kg/m³ | Caterpillar, loam |
-| Weight once dug | 1,250 kg/m³ | Caterpillar, loam |
-| Swell | 1.23 times the volume | Follows from the two above |
-| Cohesion in the ground | 8 kPa | Friable moist sandy loam is 5 to 15 kPa |
-| Cohesion once broken up | None | Simplified |
-| Friction angle | 35° | Compact sandy loam is about 40°, loose sand 25 to 30° |
+| Weight in the ground | 1,910 kg/m³ | Clay compacted for the state's tests: 96.3 lb/ft³ dry, plus 24% water |
+| Swell | 1.22 times the volume | Caterpillar, clay in its natural bed (load factor 0.82) |
+| Weight once dug | 1,570 kg/m³ | Follows from the two above |
+| Friction angle in the ground | 20° | Measured, freshly compacted red clay |
+| Friction angle of dug clods | 35° | Lumps of dry clay pile at 25 to 40° |
+| Cohesion in the ground | 25 kPa | In between, see below |
+| Cohesion once broken up | None | Simplified. Wet clay sticks to itself and to the bucket |
+
+Clay is much stronger when it is loaded fast than when it is loaded slowly. The same clay measures about 13 kPa over days and about 96 kPa in a quick test on fresh samples. Real ground near the surface is cracked and weathered, so we use 25 kPa. Squeezed on its own, that holds 71 kPa, in the lower half of what OSHA calls Type B soil (48 to 144 kPa). Our clay is at the easy end of what this ground can be.
 
 ## Still estimates
 
@@ -146,7 +151,8 @@ The manual gives no amounts. How much wear each mistake costs is our estimate, a
 - When the travel motors change gear
 - How well the tracks grip: 0.7 times the weight on them. The sheet's strongest pull, 295 kN, is 0.82 times the weight, so real grip on good ground is at least that
 - How far firm ground gives under the tracks (about 1 mm at rest)
-- Bekker's numbers for loose sandy loam. They are the usual textbook ones, entered from memory and not checked against the book
+- How strong the clay is in the ground, between two measured values
+- Bekker's numbers for how the tracks sink, which are for loose sandy loam and not clay. They are the usual textbook ones, entered from memory and not checked against the book
 - The pressure where a cylinder gives way (38 MPa), and how fast it slips. It can't be less than heavy lift, which is 38 MPa on Caterpillar's sheet. A search extract gives 38 MPa for the bucket's valve on the smaller 320 GC. We found no figure for the 336
 - When loose dirt starts to pack (10 kPa) and how much
 - The steepest ground and tallest bank the tracks take
@@ -163,6 +169,9 @@ The manual gives no amounts. How much wear each mistake costs is our estimate, a
 
 ## Sources
 
+- [Evaluation of shear strengths for Texas clays, report 5-1874-01-1](https://library.ctr.utexas.edu/ctr-publications/5-1874-01-1.pdf), tables 3.1 and 3.2, for the red Beaumont clay
+- [OSHA soil classes](https://www.osha.gov/laws-regs/regulations/standardnumber/1926/1926SubpartPAppA)
+- [Angles of repose](https://en.wikipedia.org/wiki/Angle_of_repose), for lumps of dry clay
 - [Caterpillar 336 specifications](https://www.hawthornecat.com/wp-content/uploads/2021/03/336-Specs.pdf)
 - [Caterpillar 336E operation and maintenance manual, SEBU8559](https://www.gawest.com/assets/uploads/CAT-336E.pdf)
 - [Caterpillar earthwork reference tables](https://www.cat.com/en_US/articles/ci-articles/earthwork-volumes-reference-tables.html)

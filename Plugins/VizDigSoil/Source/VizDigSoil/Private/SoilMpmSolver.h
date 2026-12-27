@@ -34,6 +34,8 @@ struct FSoilMpmSettings
 	/** How fast shaking dies out in soil that is nearly at rest, per second. Real ground carries it off. Here it would bounce between the sides of the pit. */
 	float GroundDamping = 30.f;
 	float FrictionAngleDeg = 35.f;
+	/** Friction once digging has broken the soil into clods. 0 means the same as before. */
+	float LooseFrictionAngleDeg = 0.f;
 	/** How well undisturbed soil sticks together. Digging breaks the bond. */
 	float CohesionPa = 0.f;
 	/** Volume of dug soil over its volume in the ground. */

@@ -2,6 +2,20 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27: Newton's tests, not its solver
+
+NVIDIA's Newton has an implicit soil solver in the same family as ours. It takes bigger steps. We looked again at switching and stayed with our own.
+
+- Another team ran Newton's solver against lab experiments at several step sizes. At the big steps it needs to run live, fast-moving soil stopped short, and digging forces needed about ten times the work to settle.
+- It runs in Python, outside Unreal.
+- Our small steps already land close to the same experiments, at about 10 ms a frame or less.
+
+What we took is the experiments. They run as an automation test, and they showed that our friction was too strong wherever soil can't move sideways. That is fixed. Results are in [soil-test.md](soil-test.md).
+
+## 2026-12-27: The dirt is red Beaumont clay
+
+The site is a red clay site in Texas, but the dirt was loam. It now follows the clay under Houston, which the state has tested in the lab. It is a quarter heavier and three times as sticky, so it takes more force to dig.
+
 ## 2026-12-27: Grade first, trucks later
 
 - **Jobs pile the dirt beside the cut, with no truck.** That is how trenches are often dug, and it leaves one thing to learn: grade. Loading a truck will come back as a harder kind of job. Until then `VizDig.Truck 1` turns it on, and nothing about it was removed.
@@ -251,11 +265,11 @@ Off for the whole project. The dirt also tells the renderer how it moved, or ant
 
 ## 2026-12-25: Realism comes before easy play
 
-The machine and dirt follow published figures for a 36 t excavator and loam, even where that makes the game slower. Every number and its source is in [machine.md](machine.md).
+The machine and dirt follow published figures for a 36 t excavator and Texas clay, even where that makes the game slower. Every number and its source is in [machine.md](machine.md).
 
 - **Speed comes from a pump budget.** The old boom speed needed 763 L/min, and the real pumps give 558. Now levers share the oil, heavy work slows the arm, and the relief valve stalls it. This replaces "speed times the strength it has left" below.
 - **The arm has weight, and the swing has inertia.** The machine coasts well past where the lever is let go, so the operator has to plan the stop.
-- **Ground sticks together until it is dug.** Undisturbed, a 1 m block stands. Broken up, it slumps to a slope of about 26 degrees and can take up 1.23 times the space.
+- **Ground sticks together until it is dug.** Undisturbed, a 1 m block stands. Broken up, it slumps to a slope of about 21 degrees and can take up 1.22 times the space.
 - **Bucket fill is measured against loose dirt**, as bucket ratings are. It used to be against dirt as dense as the ground.
 - **On a gamepad, each stick drives one track**, like the travel levers in a cab. That is harder than one stick for both, on purpose.
 - Restart, finish and watch-script need a one-second hold on the gamepad, so a slip can't throw away a job.

@@ -30,7 +30,8 @@ float Mu;
 float Lambda;
 float GroundDamping;
 float Density;
-float FrictionAlpha;
+float SinFriction;
+float SinLooseFriction;
 float CohesionStrain; // volume strain at which undisturbed soil tears
 float MaxSwell;
 float CompactStrain; // volume strain, as a positive number, where the loosest soil starts to pack down
@@ -96,8 +97,8 @@ static const int Border = 3;
 static const float LoadScale = 4096.0;
 // Share of its cell that steel has to fill to hold soil at rest.
 static const float StillHold = 0.2;
-// Share of gravity that soil resting on steel withstands before it starts to move.
-static const float StillGrip = 0.6;
+// Share of gravity that soil resting on steel withstands before it starts to move. The tangent of the 35 degrees that clods rest at.
+static const float StillGrip = 0.7;
 
 // Distance to the solid ground, negative inside it.
 float GroundDistance(float3 P, out float3 Normal)
@@ -600,11 +601,18 @@ void ListShownCS(uint Id : SV_DispatchThreadID)
 	}
 	if (bShown)
 	{
+		// How much soil is around it, at 216 grains when full. A flat surface has about 100, a grain in the air a few.
+		uint Near = 0;
+		for (int J = 0; J < 27; ++J)
+		{
+			Near += CellCountIn[NodeIndex(Cell + int3(J % 3, (J / 3) % 3, J / 9) - 1)];
+		}
 		uint Slot;
 		InterlockedAdd(ShownArgs[3], 1, Slot);
 		if (Slot < MaxShown)
 		{
-			ShownList[Slot] = Id;
+			// The top byte says how alone it is.
+			ShownList[Slot] = Id | (uint(255.0 * (1.0 - smoothstep(15.0, 70.0, float(Near)))) << 24);
 		}
 	}
 }
@@ -856,6 +864,9 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 	const float InvD = 4.0 / (CellSize * CellSize);
 	C *= InvD;
 
+	// A grain on its own, or in a thin spray, has nothing to lock onto. Alone it reads about 0.02 here, and at the top of a pile about 0.4.
+	const float Alone = 1.0 - smoothstep(0.06, 0.2, Packing);
+
 	// How fast the steel under it moves, for soil in a shell or heaped on it.
 	float3 Carrier = 0;
 	bool bCarried = false;
@@ -886,12 +897,17 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 		// Grains at rest lock together. Without this a heap creeps off the edge of the steel for as long as it is held.
 		const float3 Creep = V - Carrier;
 		const float Pace = length(Creep);
-		const float Grip = StillGrip * Gravity * DeltaTime * (1.0 - smoothstep(0.05, 0.15, Pace));
+		const float Grip = StillGrip * Gravity * DeltaTime * (1.0 - smoothstep(0.05, 0.15, Pace)) * (1.0 - Alone);
 		const float3 Kept = Carrier + max(0.0, 1.0 - Grip / max(Pace, 1e-6)) * Creep;
 		// What holds them comes from the steel in the end, so it feels their weight.
 		PushShell(Steel, FromSteel, V - Kept);
 		V = Kept;
 	}
+	// In flight it falls freely. Through the grid it would brake a cell away from whatever it falls toward. Once landed it goes back
+	// to the grid, or its weight would count again every step.
+	const float Flying = Alone * smoothstep(0.3, 0.8, length(P.Velocity - Carrier));
+	V = lerp(V, P.Velocity - float3(0, 0, Gravity * DeltaTime), Flying);
+	C *= 1.0 - Flying;
 	P.Velocity = V;
 	const float3 Low = (Border - 0.5) * CellSize;
 	const float3 High = (float3(GridSize) - Border - 0.5) * CellSize;
@@ -1021,6 +1037,12 @@ void GridToParticlesCS(uint Slot : SV_DispatchThreadID)
 		P.VolumeCorrection = 0;
 		const float3 Deviator = Strain - Trace / 3.0;
 		const float Size = length(Deviator);
+		// Mohr-Coulomb: soil that can't move sideways, as under a wide blade or in a long bank, holds less than soil squeezed evenly
+		// from all sides. The middle strain says which it is, from 0.5 (even squeeze) through 0 (no way sideways) to -0.5.
+		const float Middle = -(max(max(Deviator.x, Deviator.y), Deviator.z) + min(min(Deviator.x, Deviator.y), Deviator.z));
+		const float SinLode = clamp(1.2247449 * Middle / max(Size, 1e-12), -0.5, 0.5);
+		const float SinPhi = lerp(SinLooseFriction, SinFriction, Bond);
+		const float FrictionAlpha = 0.4714045 * SinPhi / (sqrt(1.0 - SinLode * SinLode) - SinLode * SinPhi / 1.7320508);
 		const float Excess = Size + (3.0 * Lambda + 2.0 * Mu) / (2.0 * Mu) * (Trace - Tears) * FrictionAlpha;
 		if (Excess > 0.0)
 		{

@@ -514,6 +514,7 @@ FSoilMpmSettings USoilComponent::MakeSettings() const
 	FSoilMpmSettings Settings;
 	Settings.CellSizeM = CellSize / 100.f;
 	Settings.FrictionAngleDeg = FrictionAngle;
+	Settings.LooseFrictionAngleDeg = LooseFrictionAngle;
 	Settings.DensityKgM3 = BankDensity;
 	Settings.CohesionPa = 1000.f * Cohesion;
 	Settings.SwellFactor = SwellFactor;

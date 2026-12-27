@@ -394,7 +394,7 @@ void AGradeJob::UpdateOverlay()
 	const FBox2D Area(Center - Size / 2, Center + Size / 2);
 	if (!OverlayTexture)
 	{
-		// One texel per cell: height above the target in centimeters, and steepness (1 is 45 degrees).
+		// One texel per cell: height above the target in centimeters, steepness (1 is 45 degrees) and height in the world.
 		OverlayTexture = UTexture2D::CreateTransient(Ground.Size.X, Ground.Size.Y, PF_FloatRGBA);
 		OverlayTexture->SRGB = false;
 		OverlayTexture->Filter = TF_Bilinear;
@@ -418,6 +418,7 @@ void AGradeJob::UpdateOverlay()
 
 	const FGradeTarget Target = GetTarget();
 	const int32 Num = Ground.HeightsM.Num();
+	const double Level = Pit->Soil->GetComponentLocation().Z;
 	FFloat16Color* Texels = new FFloat16Color[Num];
 	for (int32 I = 0; I < Num; ++I)
 	{
@@ -426,7 +427,7 @@ void AGradeJob::UpdateOverlay()
 		const int32 X = I % Ground.Size.X, Y = I / Ground.Size.X;
 		const auto Height = [&](int32 AtX, int32 AtY) { return double(Ground.HeightsM[FMath::Clamp(AtX, 0, Ground.Size.X - 1) + Ground.Size.X * FMath::Clamp(AtY, 0, Ground.Size.Y - 1)]); };
 		const double Steep = FVector2D(Height(X + 1, Y) - Height(X - 1, Y), Height(X, Y + 1) - Height(X, Y - 1)).Size() / (2.0 * Ground.CellSizeM);
-		Texels[I] = FFloat16Color(FLinearColor(100.f * float(Ground.HeightsM[I] - Target.HeightAt(P)), float(Steep), 0.f, 1.f));
+		Texels[I] = FFloat16Color(FLinearColor(100.f * float(Ground.HeightsM[I] - Target.HeightAt(P)), float(Steep), float(Level + 100.0 * Ground.HeightsM[I]), 1.f));
 	}
 	auto* Region = new FUpdateTextureRegion2D(0, 0, 0, 0, Ground.Size.X, Ground.Size.Y);
 	OverlayTexture->UpdateTextureRegions(0, 1, Region, Ground.Size.X * sizeof(FFloat16Color), sizeof(FFloat16Color), reinterpret_cast<uint8*>(Texels),
@@ -487,6 +488,8 @@ void AGradeJob::WriteReport()
 	Json->WriteObjectEnd();
 	Json->WriteObjectStart(TEXT("soil"));
 	Json->WriteValue(TEXT("friction_deg"), double(Pit->Soil->FrictionAngle));
+	Json->WriteValue(TEXT("loose_friction_deg"), double(Pit->Soil->LooseFrictionAngle));
+	Json->WriteValue(TEXT("cohesion_kpa"), double(Pit->Soil->Cohesion));
 	Json->WriteValue(TEXT("density_kg_m3"), Pit->Soil->GetDensity());
 	Json->WriteValue(TEXT("loose_density_kg_m3"), Pit->Soil->GetLooseDensity());
 	Json->WriteValue(TEXT("cell_cm"), double(Pit->Soil->CellSize));

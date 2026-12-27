@@ -46,21 +46,34 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Soil")
 	TObjectPtr<UMaterialInterface> SoilMaterial;
 
-	/** Internal friction angle in degrees. */
+	/**
+	 * The defaults are red Beaumont clay, from the Houston area. Highway embankments there are built from it, so Texas has had it tested a lot.
+	 * Sources are in docs/machine.md.
+	 */
+
+	/** Internal friction angle of undisturbed ground, in degrees. Measured. */
 	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "5", ClampMax = "50", Units = "deg"))
-	float FrictionAngle = 35.f;
+	float FrictionAngle = 20.f;
 
-	/** Weight of undisturbed ground. The default is Caterpillar's figure for loam, 1250 once dug. */
+	/** The same once it is dug into clods. Lumps of dry clay pile at 25 to 40 degrees. */
+	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "5", ClampMax = "50", Units = "deg"))
+	float LooseFrictionAngle = 35.f;
+
+	/** Weight of undisturbed ground. The default is the clay compacted near its best moisture, 24% water. */
 	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "800", ClampMax = "2500"))
-	float BankDensity = 1540.f;
+	float BankDensity = 1910.f;
 
-	/** Volume of dug soil over its volume in the ground. */
+	/** Volume of dug soil over its volume in the ground. Caterpillar's figure for clay in its natural bed. */
 	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "1", ClampMax = "1.6"))
-	float SwellFactor = 1.23f;
+	float SwellFactor = 1.22f;
 
-	/** How well undisturbed soil sticks together, which lets it stand in a steep cut. Moist sandy loam is 5 to 15 kPa. */
-	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "0", ClampMax = "30", ForceUnits = "kPa"))
-	float Cohesion = 8.f;
+	/**
+	 * How well undisturbed soil sticks together, which lets it stand in a steep cut. The clay measures 13 kPa when loaded for days and
+	 * about 96 when loaded fast in fresh, well-packed samples. Real ground is cracked and weathered, so this is in between: 71 kPa squeezed on
+	 * its own, which OSHA calls Type B.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "0", ClampMax = "100", ForceUnits = "kPa"))
+	float Cohesion = 25.f;
 
 	/** Pressure at which freshly dug soil starts to pack down again. About what a heap 80 cm tall puts on its bottom. Estimate. */
 	UPROPERTY(EditAnywhere, Category = "Soil", meta = (ClampMin = "0", ClampMax = "200", ForceUnits = "kPa"))

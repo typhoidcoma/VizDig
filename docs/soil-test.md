@@ -321,6 +321,57 @@ Limits:
 - Every level misses the 80% goal. Most of the miss on the deep pits is dirt left high at the far end of each cut.
 - The script took longer than the target time on levels 2, 4 and 5. On level 2, 32 s of that was the drive in.
 
+## Against real experiments, and Texas clay (2026-12-27)
+
+A new test, `VizDig.Soil.ColumnsCollapseAsMeasured`, lets columns of dry soil collapse in a channel and compares them with published lab experiments. Runout is how far the front slides, in column widths. The soil's settings come from the experiments and were not tuned to fit.
+
+| Column, height to width | Sand runout, measured | Before | Now | Rods runout, measured | Before | Now | Rods height left, measured | Before | Now |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.5 | 0.60 | 0.30 | 0.40 | 1.67 | 0.50 | 0.60 | 1.00 | 0.97 | 0.97 |
+| 1 | 1.20 | 0.70 | 1.00 | 3.25 | 1.20 | 1.50 | 0.70 | 0.88 | 0.77 |
+| 1.5 | 1.80 | 1.10 | 1.70 | 5.11 | 1.90 | 2.50 | 0.54 | 0.66 | 0.56 |
+| 3 | 3.95 | 2.40 | 3.70 | 8.47 | 4.60 | 6.20 | 0.34 | 0.43 | 0.36 |
+| 4 | 4.79 | 3.30 | 5.20 | 10.45 | 6.40 | 8.70 | 0.28 | 0.35 | 0.30 |
+
+Runout is to the last grain still touching the rest. The front that is at least one grain thick is up to 1.9 widths shorter.
+
+**What was wrong.** Friction was the same whichever way soil was squeezed. The formula was fitted to soil squeezed evenly from all sides. Under a wide bucket or in a long bank, soil can't move sideways, and there our 35° dirt held like 55° dirt. It now uses Mohr-Coulomb friction, which gives the right angle in both cases and is what digging textbooks use.
+
+**What is still off.** Short columns and slippery soil stop too early, because their front is thinner than a cell. With 5 cm cells, sand at 0.5, 1 and 3 ran 17% short, 4% far and 19% far. Rods stayed 55%, 40% and 3% short. Turning off sleep or damping, or making the soil ten times stiffer, changed the runout by at most 0.5 widths and mostly by 0.1 or less, so those shortcuts are not the cause.
+
+The dirt is now red Beaumont clay from the Houston area in place of loam. [machine.md](machine.md) has the numbers and sources.
+
+| Check | Result |
+|---|---|
+| Digging force, 25 cm deep, first 25 cm of the cut | 12.3 kN. The textbook wedge gives 10.9 kN |
+| The same at 13 kPa and 50 kPa cohesion, the last with ground twice as stiff | 9.2 against 6.6 kN, and 21.0 against 19.8 kN |
+| Full bucket held for 10 s | Loses nothing |
+| Overfull bucket, lost from second 11 to 25 | 18 kg of 4.3 t held level, 32 kg of 4.5 t tipped toward the lip |
+
+The grip that keeps resting dirt from creeping on steel went from 0.6 to 0.7 of its weight, the tangent of 35°. At 0.6 the overfull bucket leaked just over the test's limit.
+
+### Dirt against steel, and floating pieces
+
+A new test, `VizDig.Soil.DirtSlidesOffSteel`, slides a layer of loose dirt down a tilted steel box and drops single grains through the bucket.
+
+| Tilt | Speeds up by | Expected with friction 0.4 |
+|---|---|---|
+| 10° | 0.0 m/s² | 0.0 |
+| 20° | 0.3 | 0.0 |
+| 30° | 1.2 | 1.5 |
+| 40° | 2.8 | 3.3 |
+| 50° | 4.5 | 5.0 |
+
+So the bucket's friction does what it is set to, within about 0.5 m/s². The setting itself, 0.4, is an estimate for clay on worn steel.
+
+Pieces that seemed to float had three causes, all fixed:
+
+- Single grains slowed down in the air near steel. They now fall freely until they land. Readings where a lone grain wasn't falling freely dropped from 211 of 3,399 to under 2%, all within 7 cm of steel.
+- Each grain is drawn as three chips, spread out to fill a pile. At a loose edge they looked separate. A grain with little around it is now drawn as one clod.
+- The grade colors were painted on dirt in the bucket too. Now only the ground gets them.
+
+Sources: aluminium rods from [Nguyen, Bui and Fukagawa](https://arxiv.org/abs/1512.05180), 48 collapses. Sand from Lube and others (2005), as quoted by [Dunatunga and Kamrin](https://arxiv.org/abs/1411.5447). The idea to run these came from [DigitalTwin Technology's tests of Newton](https://github.com/dtt-github/construction-site-simulation/blob/main/phase2/RESULTS.md).
+
 ## Still to test
 
 - c. Heightfield and hand-off, with exact volume accounting

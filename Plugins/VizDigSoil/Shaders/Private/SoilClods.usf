@@ -97,9 +97,8 @@ float2 LumpOf(uint Id)
 	return float2(Roll < Share ? 0.25 + 0.75 * pow(Random(Seed), 2.5) : 0.0, Random(Seed) < 0.18 ? 1.0 : 0.0);
 }
 
-void BuildClod(FSoilParticle P, uint Slot, uint Seed, float2 Lump)
+void BuildClod(FSoilParticle P, uint Slot, uint Seed, float2 Lump, float Alone)
 {
-
 	// Random rotation from a random unit quaternion.
 	const float U = Random(Seed), A = 6.2831853 * Random(Seed), B = 6.2831853 * Random(Seed);
 	const float4 Q = float4(sqrt(1 - U) * sin(A), sqrt(1 - U) * cos(A), sqrt(U) * sin(B), sqrt(U) * cos(B));
@@ -110,9 +109,11 @@ void BuildClod(FSoilParticle P, uint Slot, uint Seed, float2 Lump)
 	const float Crust = smoothstep(-1.6, -0.6, Top / SpacingCm) * (1.0 - smoothstep(0.3, 1.0, Top / SpacingCm)) * (1.0 - smoothstep(0.05, 0.3, length(P.Velocity)));
 	// Together, a lump's clods make one rough piece up to about 25 cm across. Undug, it is still part of the ground.
 	const float Lumpy = Lump.x * (1.0 - Crust);
-	const float Loose = Lumpy > 0.0 ? lerp(0.8, 1.9, Lumpy) * lerp(0.8, 1.1, Roll) : lerp(0.22, 0.75, Roll * Roll * Roll);
+	float Loose = Lumpy > 0.0 ? lerp(0.8, 1.9, Lumpy) * lerp(0.8, 1.1, Roll) : lerp(0.22, 0.75, Roll * Roll * Roll);
+	// With little soil around it, a grain is one solid clod. Spread out, its pieces would look like they float.
+	Loose = lerp(Loose, max(Loose, 0.42), Alone);
 	const float Size = SpacingCm * lerp(Loose, lerp(0.62, 0.8, Roll), Crust);
-	const float3 Offset = SpacingCm * 0.55 * (2.0 * float3(Random(Seed), Random(Seed), Random(Seed)) - 1.0) * float3(1.0, 1.0, 1.0 - 0.75 * Crust);
+	const float3 Offset = SpacingCm * 0.55 * (2.0 * float3(Random(Seed), Random(Seed), Random(Seed)) - 1.0) * float3(1.0, 1.0, 1.0 - 0.75 * Crust) * (1.0 - 0.7 * Alone);
 
 	const float3 Center = OriginCm + KeepInside(P.Position, P.Position * 100.0 + Offset, 1.3 * Size);
 
@@ -154,13 +155,14 @@ void BuildClodsCS(uint Slot : SV_DispatchThreadID)
 	{
 		return;
 	}
-	const uint Id = ShownList[Slot];
+	const uint Id = ShownList[Slot] & 0xffffff;
+	const float Alone = float(ShownList[Slot] >> 24) / 255.0;
 	const FSoilParticle P = ParticlesIn[Id];
 	const float2 Lump = LumpOf(Id);
 	for (uint Clod = 0; Clod < ClodsPerParticle; ++Clod)
 	{
 		// Shaped by the particle, not the slot, so clods keep their looks as the list changes.
-		BuildClod(P, Slot * ClodsPerParticle + Clod, Id * ClodsPerParticle + Clod, Lump);
+		BuildClod(P, Slot * ClodsPerParticle + Clod, Id * ClodsPerParticle + Clod, Lump, Alone);
 	}
 }
 

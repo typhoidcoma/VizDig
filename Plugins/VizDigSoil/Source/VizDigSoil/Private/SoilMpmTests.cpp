@@ -1,4 +1,5 @@
 #include "SoilMpmSolver.h"
+#include "SoilPit.h"
 #include "SoilStart.h"
 
 #include "Misc/AutomationTest.h"
@@ -16,6 +17,19 @@ namespace VizDigSoilTests
 {
 	using namespace VizDigSoil;
 	constexpr float FrameSeconds = 1.f / 60.f;
+
+	/** The dirt in the scene. */
+	FSoilMpmSettings SiteSoil()
+	{
+		const USoilComponent* Pit = GetDefault<USoilComponent>();
+		FSoilMpmSettings Settings;
+		Settings.FrictionAngleDeg = Pit->FrictionAngle;
+		Settings.LooseFrictionAngleDeg = Pit->LooseFrictionAngle;
+		Settings.DensityKgM3 = Pit->BankDensity;
+		Settings.CohesionPa = 1000.f * Pit->Cohesion;
+		Settings.SwellFactor = Pit->SwellFactor;
+		return Settings;
+	}
 
 	struct FRun
 	{
@@ -647,12 +661,9 @@ bool FVizDigSoilHeapedBucketTest::RunTest(const FString& Parameters)
 {
 	using namespace VizDigSoilTests;
 	// Loose dirt as in the scene, poured into the bucket until it runs over. What stays has to come to rest.
-	FSoilMpmSettings Settings;
+	FSoilMpmSettings Settings = SiteSoil();
 	Settings.CellSizeM = 0.1f;
 	Settings.GridSize = FIntVector(56, 48, 64);
-	Settings.DensityKgM3 = 1540.f;
-	Settings.CohesionPa = 8000.f;
-	Settings.SwellFactor = 1.23f;
 	Settings.CompactPa = 10000.f;
 	const FVector Middle(2.8, 2.4, 3.4);
 	const float Stretch = FMath::Pow(Settings.SwellFactor, 1.f / 3.f);
@@ -910,12 +921,9 @@ bool FVizDigSoilWobbleTest::RunTest(const FString& Parameters)
 	// The bucket cuts for half a second and stops dead. Ground well away from it should hardly move, and settle at once.
 	const auto Jab = [&](float Damping)
 	{
-		FSoilMpmSettings Settings;
+		FSoilMpmSettings Settings = SiteSoil();
 		Settings.CellSizeM = 0.1f;
 		Settings.GridSize = FIntVector(66, 51, 44);
-		Settings.DensityKgM3 = 1540.f;
-		Settings.CohesionPa = 8000.f;
-		Settings.SwellFactor = 1.23f;
 		Settings.GroundDamping = Damping;
 		Settings.bHasPit = true;
 		Settings.GroundM = 2.2f;
@@ -997,12 +1005,9 @@ bool FVizDigSoilTrackTest::RunTest(const FString& Parameters)
 {
 	using namespace VizDigSoilTests;
 	// One track drives across the pit, once over undisturbed ground and once over 30 cm of loose dirt.
-	FSoilMpmSettings Settings;
+	FSoilMpmSettings Settings = SiteSoil();
 	Settings.CellSizeM = 0.1f;
 	Settings.GridSize = FIntVector(66, 51, 44);
-	Settings.DensityKgM3 = 1540.f;
-	Settings.CohesionPa = 8000.f;
-	Settings.SwellFactor = 1.23f;
 	Settings.CompactPa = 10000.f;
 	Settings.bHasPit = true;
 	Settings.GroundM = 2.2f;
@@ -1105,12 +1110,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilTeethTest, "VizDig.Soil.TeethCutTheG
 bool FVizDigSoilTeethTest::RunTest(const FString& Parameters)
 {
 	using namespace VizDigSoilTests;
-	FSoilMpmSettings Settings;
+	FSoilMpmSettings Settings = SiteSoil();
 	Settings.CellSizeM = 0.1f;
 	Settings.GridSize = FIntVector(66, 37, 36);
-	Settings.DensityKgM3 = 1540.f;
-	Settings.CohesionPa = 8000.f;
-	Settings.SwellFactor = 1.23f;
 	Settings.bHasPit = true;
 	Settings.GroundM = 1.1f;
 	Settings.PitMinM = FVector2f(0.8f, 0.4f);
@@ -1231,19 +1233,16 @@ bool FVizDigSoilBankTest::RunTest(const FString& Parameters)
 {
 	using namespace VizDigSoilTests;
 	// The pit's soil, as a freestanding block 1 m tall. Undisturbed it should stand, and broken up it should slump and take up more space.
-	FSoilMpmSettings Settings;
+	FSoilMpmSettings Settings = SiteSoil();
 	Settings.CellSizeM = 0.1f;
 	Settings.GridSize = FIntVector(64, 64, 32);
-	Settings.DensityKgM3 = 1540.f;
-	Settings.CohesionPa = 8000.f;
-	Settings.SwellFactor = 1.23f;
 	TArray<FSoilParticle> Block = MakeBlock(Settings, FVector3f(1.6f, 1.6f, 1.f));
 	SettleUnderWeight(Settings, FSoilMpmSolver::Border * Settings.CellSizeM + 1.f, Block);
 	double Highest[4] = {}, Swell[4] = {}, Angle[4] = {}, Packing[4] = {};
 	for (int32 Case = 0; Case < 4; ++Case)
 	{
 		// Undisturbed, the same soil already broken, broken soil dropped from 0.8 m, which pulls it apart, and the same drop without swell.
-		Settings.SwellFactor = Case == 3 ? 1.f : 1.23f;
+		Settings.SwellFactor = Case == 3 ? 1.f : SiteSoil().SwellFactor;
 		TArray<FSoilParticle> Start = Block;
 		for (FSoilParticle& P : Start)
 		{
@@ -1267,6 +1266,158 @@ bool FVizDigSoilBankTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Broken soil slumps to a natural slope"), Angle[1] > 15.0 && Angle[1] < 38.0);
 	TestTrue(TEXT("Tumbled soil takes up more space, up to the swell factor"), Swell[2] > 1.1 && Swell[2] < 1.24);
 	TestTrue(TEXT("Swollen soil really takes up the extra space"), Packing[3] / Packing[2] > 1.1 && Packing[3] / Packing[2] < 1.35);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilSlideTest, "VizDig.Soil.DirtSlidesOffSteel", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilSlideTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	// A 30 cm layer of loose dirt on the floor of a long steel box, tilted with its open end down. A block on a slope speeds up by
+	// g (sin - friction cos), and stays put below the angle where that is zero.
+	FSoilMpmSettings Settings = SiteSoil();
+	Settings.CellSizeM = 0.1f;
+	Settings.GridSize = FIntVector(100, 32, 72);
+	const FVector Middle(4.5, 1.6, 4.2);
+	for (const double Tilt : { 10.0, 20.0, 30.0, 40.0, 50.0 })
+	{
+		FSoilBucketMotion Tray;
+		Tray.Shape = FSoilBucketShape::Box(FVector3f(1.6f, 0.7f, 0.5f));
+		Tray.WallM = 0.125f;
+		Tray.Start = Tray.End = FTransform(FQuat(FVector::YAxisVector, FMath::DegreesToRadians(Tilt)), Middle);
+		TArray<FSoilParticle> Slab;
+		TArray<double> From;
+		for (FSoilParticle P : MakeBlock(Settings, FVector3f(-1.5f, -0.7f, -0.5f), FVector3f(1.4f, 1.4f, 0.3f)))
+		{
+			P.Position = FVector3f(Tray.Start.TransformPosition(FVector(P.Position)));
+			P.Shear.W = 4096.f;
+			Slab.Add(P);
+		}
+		// Where the layer's middle is along the slope, each frame.
+		TArray<double> Along;
+		Simulate(Settings, Slab, 90, 0, [&](int32) { return Tray; }, [&](int32, const FSoilParticle* Now)
+		{
+			double Sum = 0.0;
+			for (int32 I = 0; I < Slab.Num(); ++I) { Sum += Tray.Start.InverseTransformPosition(FVector(Now[I].Position)).X / Slab.Num(); }
+			Along.Add(Sum);
+		});
+		// Speeding up between 0.2 and 0.6 s, before the front reaches the edge.
+		const auto Speed = [&](int32 Frame) { return (Along[Frame + 2] - Along[Frame - 2]) / (4.0 * FrameSeconds); };
+		const double Gains = (Speed(36) - Speed(12)) / (24.0 * FrameSeconds);
+		const double Slope = FMath::DegreesToRadians(Tilt);
+		const double Expected = FMath::Max(0.0, Settings.GravityMS2 * (FMath::Sin(Slope) - Tray.Friction * FMath::Cos(Slope)));
+		AddInfo(FString::Printf(TEXT("SOIL slide tilt=%.0f gains=%.2f expected=%.2f speed_at_0.6s=%.2f moved_1.4s_cm=%.1f"), Tilt, Gains, Expected, Speed(36), 100.0 * (Along[85] - Along[0])));
+		TestTrue(TEXT("Dirt slides on steel as its friction says"), FMath::Abs(Gains - Expected) < 0.6);
+	}
+
+	// Lone grains dropped through the bucket and beside it, too far apart to touch. Each has to fall freely until it lands.
+	FSoilBucketMotion Bucket;
+	Bucket.Shape = FSoilBucketShape::Excavator();
+	Bucket.WallM = 0.125f;
+	Bucket.Start = Bucket.End = FTransform(FRotator(-57.0, 0, 0), FVector(4.5, 1.6, 3.0));
+	TArray<FSoilParticle> Grains;
+	for (double X = 3.0; X < 6.2; X += 0.35)
+	for (double Y = 0.6; Y < 2.8; Y += 0.35)
+	{
+		FSoilParticle& P = Grains.AddDefaulted_GetRef();
+		P.Position = FVector3f(X, Y, 4.6f);
+		P.Shear.W = 4096.f;
+	}
+	TArray<FVector3f> Was;
+	int32 Hung = 0, Seen = 0;
+	double Highest = 0.0;
+	const TArray<FSoilParticle> Landed = Simulate(Settings, Grains, 120, 0, [&](int32) { return Bucket; }, [&](int32 Frame, const FSoilParticle* Now)
+	{
+		for (int32 I = 0; I < Grains.Num(); ++I)
+		{
+			const FVector P(Now[I].Position);
+			const FVector L = Bucket.Start.InverseTransformPosition(P);
+			double Inside = -1e6;
+			for (const FVector4f& W : Bucket.Shape.Walls) { Inside = FMath::Max(Inside, W.X * L.X + W.Y * L.Y + W.Z * L.Z - W.W); }
+			const bool bNear = FMath::Abs(Inside) < 0.02 || (Inside > 0.0 && Inside < 0.16);
+			if (Frame > 0 && !bNear && P.Z > 0.45)
+			{
+				++Seen;
+				if (Now[I].Velocity.Z > Was[I].Z - 0.5 * 9.81 * FrameSeconds)
+				{
+					++Hung;
+					Highest = FMath::Max(Highest, FMath::Abs(Inside));
+					if (Hung % 40 == 1) { AddInfo(FString::Printf(TEXT("SOIL hung frame=%d from_steel_cm=%.1f z=%.2f speed=%.2f was=%.2f"), Frame, 100.0 * Inside, P.Z, Now[I].Velocity.Z, Was[I].Z)); }
+				}
+			}
+		}
+		Was.SetNum(Grains.Num());
+		for (int32 I = 0; I < Grains.Num(); ++I) { Was[I] = Now[I].Velocity; }
+	}).Particles;
+	// Beside the bucket, everything has to lie on the floor.
+	double Hover = 0.0, Outside = 0.0;
+	const float Floor = FSoilMpmSolver::Border * Settings.CellSizeM;
+	for (const FSoilParticle& P : Landed)
+	{
+		if (P.Position.Z < 1.5f) { Outside += 1.0; Hover = FMath::Max(Hover, double(P.Position.Z - Floor)); }
+	}
+	AddInfo(FString::Printf(TEXT("SOIL hover landed=%.0f of %d highest_cm=%.1f"), Outside, Grains.Num(), 100.0 * Hover));
+	AddInfo(FString::Printf(TEXT("SOIL hung total=%d of %d furthest_from_steel_cm=%.1f"), Hung, Seen, 100.0 * Highest));
+	TestTrue(TEXT("Grains in the air fall freely"), Hung < 0.02 * Seen);
+	TestTrue(TEXT("Grains don't hover over the floor"), Hover < 0.01);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilColumnTest, "VizDig.Soil.ColumnsCollapseAsMeasured", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilColumnTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	// Half a column between smooth walls on a rough floor, let go all at once. Dry soil has no size of its own, so lab columns scale up.
+	// Rods: Nguyen, Bui and Fukagawa (arXiv 1512.05180), 48 collapses of aluminium rods with a friction angle of 21.9 degrees.
+	// Sand: Lube et al. 2005 (Phys. Rev. E 72, 041301), as quoted by Dunatunga and Kamrin (arXiv 1411.5447).
+	constexpr float WidthM = 1.f, Cell = 0.1f;
+	constexpr int32 Across = 4, Border = FSoilMpmSolver::Border;
+	for (const bool bRods : { true, false })
+	for (const float Ratio : { 0.5f, 1.f, 1.5f, 3.f, 4.f })
+	{
+		const double Runout = bRods ? (Ratio < 0.65f ? 3.25 * FMath::Pow(Ratio, 0.96) : Ratio < 1.5f ? 3.25 * FMath::Pow(Ratio, 0.96) : 3.8 * FMath::Pow(Ratio, 0.73))
+			: Ratio < 1.8f ? 1.2 * Ratio : 1.9 * FMath::Pow(Ratio, 2.0 / 3.0);
+		// Only the rods have a law for this.
+		const double Height = !bRods ? 0.0 : Ratio <= 0.65f ? 1.0 : 1.0 / (1.42 * FMath::Pow(Ratio, 2.0 / 3.0));
+		FSoilMpmSettings Settings;
+		Settings.CellSizeM = Cell;
+		Settings.GridSize = FIntVector(FMath::CeilToInt((WidthM * (1.0 + 1.5 * Runout)) / Cell) + 2 * Border, Across + 2 * Border + 1, FMath::CeilToInt(Ratio * WidthM / Cell) + 2 * Border + 2);
+		Settings.FrictionAngleDeg = bRods ? 21.9f : 35.f;
+		Settings.DensityKgM3 = bRods ? 2080.f : 1600.f;
+		const float Edge = Border * Cell;
+		TArray<FSoilParticle> Column = MakeBlock(Settings, FVector3f(Edge, Edge, Edge), FVector3f(WidthM, Across * Cell, Ratio * WidthM));
+		SettleUnderWeight(Settings, Edge + Ratio * WidthM, Column);
+		const FRun Run = Simulate(Settings, Column, FMath::CeilToInt((2.0 + 6.0 * FMath::Sqrt(Ratio * WidthM / 9.81)) / FrameSeconds), 0);
+		// How deep the soil lies in each slice, by volume. The front ends where it gets thinner than one grain, and the last grain that still
+		// touches another lies further out.
+		TArray<double> Depth;
+		Depth.SetNumZeroed(Settings.GridSize.X);
+		double Speed = 0.0, Top = 0.0;
+		for (const FSoilParticle& P : Run.Particles)
+		{
+			Depth[FMath::Clamp(FMath::FloorToInt(P.Position.X / Cell), 0, Settings.GridSize.X - 1)] += Cell / (8.0 * Across);
+			Speed += P.Velocity.Size() / Run.Particles.Num();
+			Top = FMath::Max(Top, double(P.Position.Z - Edge));
+		}
+		int32 Front = Border, Last = Border;
+		while (Front < Depth.Num() && Depth[Front] >= 0.5 * Cell) { ++Front; }
+		while (Last < Depth.Num() && Depth[Last] > 0.0) { ++Last; }
+		const double Near = ((Front - Border) * Cell - WidthM) / WidthM, Far = ((Last - Border) * Cell - WidthM) / WidthM;
+		AddInfo(FString::Printf(TEXT("SOIL column soil=%s a=%.1f runout=%.2f..%.2f measured=%.2f height=%.2f rods_measured=%.2f speed=%.3f ms_per_frame=%.2f"),
+			bRods ? TEXT("rods") : TEXT("sand"), Ratio, Near, Far, Runout, Top / (Ratio * WidthM), Height, Speed, Run.MsPerFrame));
+		TestTrue(TEXT("The column has come to rest"), Speed < 0.02);
+		if (bRods)
+		{
+			TestTrue(TEXT("What is left standing is as tall as measured, within 15%"), FMath::Abs(Top / (Ratio * WidthM) / Height - 1.0) < 0.15);
+		}
+		else if (Ratio >= 1.f)
+		{
+			// Lower columns spread into a sheet thinner than a cell, which the grid can't follow. The rods, which slide further, show it most.
+			TestTrue(TEXT("Sand runs out as far as measured, within 20%"), FMath::Abs(Far / Runout - 1.0) < 0.2);
+		}
+	}
 	return true;
 }
 

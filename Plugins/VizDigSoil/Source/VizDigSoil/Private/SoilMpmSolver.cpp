@@ -17,7 +17,8 @@ BEGIN_SHADER_PARAMETER_STRUCT(FSoilMpmParameters, )
 	SHADER_PARAMETER(float, Lambda)
 	SHADER_PARAMETER(float, GroundDamping)
 	SHADER_PARAMETER(float, Density)
-	SHADER_PARAMETER(float, FrictionAlpha)
+	SHADER_PARAMETER(float, SinFriction)
+	SHADER_PARAMETER(float, SinLooseFriction)
 	SHADER_PARAMETER(float, CohesionStrain)
 	SHADER_PARAMETER(float, MaxSwell)
 	SHADER_PARAMETER(float, CompactStrain)
@@ -397,7 +398,8 @@ void FSoilMpmSolver::AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float S
 	Common.Lambda = Settings.YoungsModulusPa * Settings.PoissonRatio / ((1.f + Settings.PoissonRatio) * (1.f - 2.f * Settings.PoissonRatio));
 	Common.Density = Settings.DensityKgM3;
 	Common.GroundDamping = Settings.GroundDamping;
-	Common.FrictionAlpha = FMath::Sqrt(2.f / 3.f) * 2.f * SinPhi / (3.f - SinPhi);
+	Common.SinFriction = SinPhi;
+	Common.SinLooseFriction = Settings.LooseFrictionAngleDeg > 0.f ? FMath::Sin(FMath::DegreesToRadians(Settings.LooseFrictionAngleDeg)) : SinPhi;
 	// Where the friction cone, moved over by the cohesion, comes to a point.
 	Common.CohesionStrain = Settings.CohesionPa / (FMath::Tan(FMath::DegreesToRadians(Settings.FrictionAngleDeg)) * (Common.Lambda + 2.f / 3.f * Common.Mu));
 	Common.MaxSwell = FMath::Loge(Settings.SwellFactor);
