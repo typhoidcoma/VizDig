@@ -45,8 +45,15 @@ The dirt is a real simulation, and it pushes back. Bucket loads, stalled cylinde
 - A script digs whole jobs through the same levers you use
 - The dirt is [compared with published lab experiments](docs/soil-test.md#against-real-experiments-and-texas-clay-2026-12-27)
 
-**Site and sound**
-- A Texas job site built with Unreal PCG and lit with Lumen
+**Scenes and pipeline**
+- One seed number builds the whole job site through Unreal PCG: ground, road, banks, ruts, yard, about 25,000 rocks and plants, soil color and sun angle. The same seed always gives the same site
+- A test generates 400 sites and checks that each has flat ground to dig, a clear swing circle and nothing overlapping
+- Pits and starting spots can be random, or picked by number to set up the same job again
+- Each JSON report holds the seed, soil, target, scores, every load cycle and the final ground, so runs can be compared or scored again without the simulator
+- Most site props are built by [Blender Python scripts](SourceAssets/site) at real-world scale. Every outside asset is [logged with its source and license](docs/provenance.md)
+
+**Light and sound**
+- Lit with Lumen, under a photographed sky
 - Engine, hydraulics, tracks and dirt are real recordings, driven by what the machine is doing
 
 It's real-time and physically based. In the lab comparison, columns of dry sand spread about as far as measured, except short and very tall ones. Columns of smooth metal rods stopped short, by more than half in the low ones. [The numbers](docs/soil-test.md#against-real-experiments-and-texas-clay-2026-12-27). It hasn't been validated against a real machine or real clay in the ground.
