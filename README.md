@@ -6,6 +6,8 @@
 
 An excavator and dirt simulator in Unreal Engine 5.9. Dig a pit to grade, pile the dirt beside it, and see how close you got.
 
+**[Download and play](https://github.com/typhoidcoma/VizDig/releases/latest)** (Windows, 430 MB). It needs a strong DirectX 12 graphics card, and has only been tested on an RTX 3090.
+
 
 
 https://github.com/user-attachments/assets/a59cc021-f7bc-4bbf-948a-78716a81f3fe
@@ -119,9 +121,9 @@ The boom's cylinders were also resized to use as much oil as Cat's, which sets h
 - The machine can lean, but it can't roll over.
 - Loading a truck works, but it is off for now. `VizDig.Truck 1` in the console brings it back, on a fixed path.
 
-## Run it
+## Build it yourself
 
-You need Windows, Unreal Engine 5.9, Visual Studio 2022 and [Git LFS](https://git-lfs.com). I've only run it on an RTX 3090.
+To just play, use the [download](https://github.com/typhoidcoma/VizDig/releases/latest). To build it, you need Windows, Unreal Engine 5.9, Visual Studio 2022 and [Git LFS](https://git-lfs.com). I've only run it on an RTX 3090.
 
 1. Clone the repo with Git LFS installed.
 2. Open `VizDig.uproject` and let it build.
