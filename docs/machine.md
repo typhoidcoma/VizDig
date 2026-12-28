@@ -161,7 +161,7 @@ Clay is much stronger when it is loaded fast than when it is loaded slowly. The 
 - How well the tracks grip: 0.7 times the weight on them. The sheet's strongest pull, 295 kN, is 0.82 times the weight, so real grip on good ground is at least that
 - How far firm ground gives under the tracks (about 1 mm at rest)
 - How strong the clay is in the ground, between two measured values
-- Bekker's numbers for how the tracks sink, which are for loose sandy loam and not clay. They are the usual textbook ones, entered from memory and not checked against the book
+- Bekker's numbers for how the tracks sink, which are for wet sandy loam and not clay. They are Wong's figures for upland sandy loam at 51% moisture, checked against table 1 of [a NASA report](https://ntrs.nasa.gov/citations/20250006958) that quotes his book
 - The pressure where a cylinder gives way (38 MPa), and how fast it slips. It can't be less than heavy lift, which is 38 MPa on Caterpillar's sheet. A search extract gives 38 MPa for the bucket's valve on the smaller 320 GC. No figure for the 336 turned up
 - When loose dirt starts to pack (10 kPa) and how much
 - The steepest ground and tallest bank the tracks take
@@ -184,5 +184,6 @@ Clay is much stronger when it is loaded fast than when it is loaded slowly. The 
 - [Caterpillar 336 specifications](https://www.hawthornecat.com/wp-content/uploads/2021/03/336-Specs.pdf)
 - [Caterpillar 336E operation and maintenance manual, SEBU8559](https://www.gawest.com/assets/uploads/CAT-336E.pdf)
 - [Caterpillar earthwork reference tables](https://www.cat.com/en_US/articles/ci-articles/earthwork-volumes-reference-tables.html)
+- [NASA/TM-20250006958](https://ntrs.nasa.gov/citations/20250006958), table 1, for the track sinkage numbers, quoting J. Y. Wong's *Theory of Ground Vehicles*
 - [Komatsu PC300/350-7 testing and adjusting](https://www.scribd.com/document/545957290/PC300-Testing-Adjustments) and [PC350-8](https://www.scribd.com/document/575357900/PM-Clinic-350-8), via search extracts
 - [Guidelines for soil values in earthmoving](https://www.scribd.com/doc/283911219/Guidelines-for-Spreadsheets), via a search extract

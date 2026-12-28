@@ -62,8 +62,8 @@ namespace MachineSpec
 	/** The 3D model's shoes. Caterpillar's are 0.6 to 0.85 m, so these press on the ground a little less. */
 	constexpr double TrackWidthM = 1.037;
 	/**
-	 * Bekker's numbers for how far loose sandy loam gives: pressure in kPa = (cohesion / track width + friction) x depth ^ power.
-	 * Usual textbook figures (Wong, upland sandy loam), entered from memory and not checked against the book.
+	 * Bekker's numbers for how far wet sandy loam gives: pressure in kPa = (cohesion / track width + friction) x depth ^ power.
+	 * Wong's figures for upland sandy loam at 51% moisture, as quoted in NASA/TM-20250006958, table 1. VizDig's dirt is clay, so they are a stand-in.
 	 */
 	constexpr double SinkCohesion = 74.6;
 	constexpr double SinkFriction = 2080.0;

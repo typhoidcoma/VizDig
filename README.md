@@ -120,6 +120,8 @@ Use an Xbox controller if you have one. Esc or Menu pauses and shows the [contro
 
 **Created by:** Tyler Esselstrom.
 
+Built with [Claude Code](https://claude.com/claude-code) as a coding assistant. Direction, design decisions and testing by Tyler Esselstrom.
+
 **Models**
 - [Excavator (CAT)](https://sketchfab.com/3d-models/excavator-cat-5f195244108c46e495a1e78040f02f7e) by sarvesh903, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), repainted
 - [Pete- Driving Articulated Dump Truck](https://sketchfab.com/3d-models/79edce3312424b5995d6a674f9bbd7b6) by TG13730, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), repainted, rescaled, driver and badges removed
