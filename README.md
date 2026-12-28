@@ -7,7 +7,9 @@
 An excavator and dirt simulator in Unreal Engine 5.9. Dig a pit to grade, pile the dirt beside it, and see how close you got.
 
 
-https://github.com/user-attachments/assets/e5eda4d4-0bfe-485f-946d-0610e8db507f
+
+https://github.com/user-attachments/assets/a59cc021-f7bc-4bbf-948a-78716a81f3fe
+
 
 
 ![In the game: piling dirt beside the cut, with the grade map and cycle times on screen](docs/images/digging.jpg)
