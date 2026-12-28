@@ -120,6 +120,8 @@ public:
 	void AddSteps(FRDGBuilder& GraphBuilder, int32 NumSteps, float StepSeconds, TConstArrayView<FSoilBucketMotion> Shells = {}, bool bScanSurface = false, TConstArrayView<FSoilSolidMotion> Solids = {});
 
 	/** Lists the particles next to open space, which are the only ones that can be seen. OutArgs holds a dispatch size and their count. */
+	/** The most particles worth drawing at once in a pit this size. */
+	static int32 GetMaxShown(const FSoilMpmSettings& Settings, int32 NumParticles);
 	FRDGBufferRef ListShown(FRDGBuilder& GraphBuilder, int32 MaxShown, FRDGBufferRef& OutArgs) const;
 
 	const TRefCountPtr<FRDGPooledBuffer>& GetParticles() const { return Particles; }

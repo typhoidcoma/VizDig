@@ -690,10 +690,22 @@ void CountCellsCS(uint Id : SV_DispatchThreadID)
 	}
 }
 
+// Grains in the 27 cells around one, at 216 when full. A flat surface has about 100, a grain in the air a few.
+uint CountNear(int3 Cell)
+{
+	uint Near = 0;
+	for (int I = 0; I < 27; ++I)
+	{
+		Near += CellCountIn[NodeIndex(Cell + int3(I % 3, (I / 3) % 3, I / 9) - 1)];
+	}
+	return Near;
+}
+
+// Loose dirt is full of small gaps, with about 177 grains around each. Air beside a wall has 72, and in a corner between three walls 152.
 bool IsOpen(int3 Cell)
 {
 	float3 Unused;
-	return CellCountIn[NodeIndex(Cell)] < 4 && Cell.z >= Border && (HasPit == 0 || GroundDistance((float3(Cell) + 0.5) * CellSize, Unused) > 0.0);
+	return CellCountIn[NodeIndex(Cell)] < 4 && Cell.z >= Border && (HasPit == 0 || GroundDistance((float3(Cell) + 0.5) * CellSize, Unused) > 0.0) && CountNear(Cell) < 153;
 }
 
 [numthreads(64, 1, 1)]
@@ -705,25 +717,52 @@ void ListShownCS(uint Id : SV_DispatchThreadID)
 	}
 	// The border keeps all of these inside the grid.
 	const int3 Cell = int3(ParticlesIn[Id].Position / CellSize);
+	// Two cells deep from above and three from the side, or the lit wall of the pit shows between the grains of a trench wall.
 	bool bShown = IsOpen(Cell + int3(0, 0, 2));
+	for (int J = 0; J < 8 && !bShown; ++J)
+	{
+		const int Far = (J & 1 ? -1 : 1) * (2 + J / 4);
+		bShown = IsOpen(Cell + (J & 2 ? int3(0, Far, 0) : int3(Far, 0, 0)));
+	}
 	for (int I = 0; I < 27 && !bShown; ++I)
 	{
 		bShown = IsOpen(Cell + int3(I % 3, (I / 3) % 3, I / 9) - 1);
 	}
 	if (bShown)
 	{
-		// How much soil is around it, at 216 grains when full. A flat surface has about 100, a grain in the air a few.
-		uint Near = 0;
-		for (int J = 0; J < 27; ++J)
-		{
-			Near += CellCountIn[NodeIndex(Cell + int3(J % 3, (J / 3) % 3, J / 9) - 1)];
-		}
+		uint Slot;
+		InterlockedAdd(ShownArgs[3], 1, Slot);
+		// The top byte says how alone it is.
+		ShownList[Slot] = Id | (uint(255.0 * (1.0 - smoothstep(15.0, 70.0, float(CountNear(Cell))))) << 24);
+	}
+}
+
+StructuredBuffer<uint> AllShownIn;
+Buffer<uint> AllShownArgsIn;
+
+// With more to draw than there is room for, leaves out an even share from everywhere, and the same grains every frame.
+// Dropping whatever comes last instead opens holes in the ground that flicker.
+[numthreads(64, 1, 1)]
+void ThinShownCS(uint Index : SV_DispatchThreadID)
+{
+	const uint Total = AllShownArgsIn[3];
+	if (Index >= Total)
+	{
+		return;
+	}
+	const uint Grain = AllShownIn[Index];
+	// lowbias32 by Chris Wellons (public domain): https://github.com/skeeto/hash-prospector
+	uint Roll = Grain & 0xffffff;
+	Roll ^= Roll >> 16; Roll *= 0x7feb352du;
+	Roll ^= Roll >> 15; Roll *= 0x846ca68bu;
+	Roll ^= Roll >> 16;
+	if (Total <= MaxShown || float(Roll >> 8) / 16777216.0 < 0.98 * float(MaxShown) / float(Total))
+	{
 		uint Slot;
 		InterlockedAdd(ShownArgs[3], 1, Slot);
 		if (Slot < MaxShown)
 		{
-			// The top byte says how alone it is.
-			ShownList[Slot] = Id | (uint(255.0 * (1.0 - smoothstep(15.0, 70.0, float(Near)))) << 24);
+			ShownList[Slot] = Grain;
 		}
 	}
 }

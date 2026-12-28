@@ -438,7 +438,7 @@ What is left sits within a cell of the lip, which is as close as the grid can pl
 
 Undug dirt at the edge of the simulated box is now joined to the ground around it, and the script keeps the whole bucket inside the lines. See [decisions](decisions.md).
 
-A new test works the bucket for 8 s in an open trench without touching the sides. The first 15 cm of wall moves 1.1 mm with the bucket hovering, 1.4 mm with it jabbing the floor and 2.3 mm with it stirring loose dirt. The limit is 10 mm. All 39 tests pass, 19 for the soil and 20 for the rest of the game, last run on 2026-12-28.
+A new test works the bucket for 8 s in an open trench without touching the sides. The first 15 cm of wall moves 1.1 mm with the bucket hovering, 1.4 mm with it jabbing the floor and 2.3 mm with it stirring loose dirt. The limit is 10 mm. All 40 tests pass, 20 for the soil and 20 for the rest of the game, last run on 2026-12-28.
 
 The scripted dig on level 1, four runs of the same version:
 

@@ -1567,6 +1567,109 @@ bool FVizDigSoilColumnTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilShownTest, "VizDig.Soil.AllVisibleDirtIsDrawn", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilShownTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	// The trench's ground after a lot of digging: broken up and lying loose and rough, with the dirt from it spread out beside the pit.
+	FSoilMpmSettings Settings = SiteSoil();
+	Settings.CellSizeM = SiteCell();
+	Settings.GridSize = GridFor(6.4, 8.2, 4.4);
+	SetPit(Settings, FVector2f(0.4f, 0.4f), FVector2f(6.f, 4.8f), 2.0);
+	// Meters of broken ground, and meters of dirt in the pile. The third pile is about 15 t and the last 30 t.
+	const FVector2f Cases[] = { { 0.f, 0.f }, { 0.8f, 0.f }, { 0.8f, 0.6f }, { 1.6f, 1.2f } };
+	for (const FVector2f& Case : Cases)
+	{
+		const float LooseM = Case.X;
+		TArray<FSoilParticle> Ground = FillPit(Settings, Settings.GroundM - (LooseM > 0.f ? WholeCells(0.4) : 0.f));
+		const float From = Settings.GroundM - WholeCells(0.4) - LooseM;
+		for (FSoilParticle& P : Ground)
+		{
+			if (LooseM > 0.f && P.Position.Z > From)
+			{
+				P.Shear.W = 4096.f;
+				P.Position.Z = From + 1.4f * (P.Position.Z - From) + 0.1f;
+			}
+		}
+		if (Case.Y > 0.f)
+		{
+			for (FSoilParticle& P : MakeBlock(Settings, FVector3f(WholeCells(0.45), WholeCells(5.2), Settings.GroundM), FVector3f(WholeCells(5.5), WholeCells(2.4), WholeCells(Case.Y))))
+			{
+				P.Shear.W = 4096.f;
+				P.Position.Z = Settings.GroundM + 1.4f * (P.Position.Z - Settings.GroundM) + 0.1f;
+				Ground.Add(P);
+			}
+		}
+		const FRun Run = Simulate(Settings, Ground, LooseM > 0.f ? 150 : 1, 0);
+		const int32 Most = FSoilMpmSolver::GetMaxShown(Settings, Run.Particles.Num());
+
+		// The most room it could want, what it gets in the game, and what it does when there is far too little.
+		TArray<uint32> Lists[4];
+		int32 Counts[4] = {};
+		const int32 Rooms[4] = { Run.Particles.Num(), Most, 60000, 60000 };
+		for (int32 I = 0; I < 4; ++I)
+		{
+			ENQUEUE_RENDER_COMMAND(VizDigSoilShown)([&, I](FRHICommandListImmediate& RHICmdList)
+			{
+				FSoilMpmSolver Solver;
+				FRHIGPUBufferReadback ListBack(TEXT("VizDig.SoilShownBack")), ArgsBack(TEXT("VizDig.SoilShownArgsBack"));
+				FRDGBuilder GraphBuilder(RHICmdList);
+				Solver.Initialize(GraphBuilder, Settings, Run.Particles);
+				FRDGBufferRef Args = nullptr;
+				FRDGBufferRef List = Solver.ListShown(GraphBuilder, Rooms[I], Args);
+				AddEnqueueCopyPass(GraphBuilder, &ListBack, List, Rooms[I] * sizeof(uint32));
+				AddEnqueueCopyPass(GraphBuilder, &ArgsBack, Args, 4 * sizeof(uint32));
+				GraphBuilder.Execute();
+				RHICmdList.SubmitAndBlockUntilGPUIdle();
+				Counts[I] = static_cast<const uint32*>(ArgsBack.Lock(4 * sizeof(uint32)))[3];
+				ArgsBack.Unlock();
+				const uint32* Ids = static_cast<const uint32*>(ListBack.Lock(Rooms[I] * sizeof(uint32)));
+				for (int32 J = 0; J < Counts[I]; ++J)
+				{
+					Lists[I].Add(Ids[J] & 0xffffff);
+				}
+				ListBack.Unlock();
+			});
+			FlushRenderingCommands();
+			Lists[I].Sort();
+		}
+
+		// The highest grain above each cell can always be seen from above.
+		const FIntVector N = Settings.GridSize;
+		TArray<int32> Top;
+		Top.Init(INDEX_NONE, N.X * N.Y);
+		for (int32 I = 0; I < Run.Particles.Num(); ++I)
+		{
+			const FVector3f& P = Run.Particles[I].Position;
+			int32& Best = Top[FMath::FloorToInt(P.X / Settings.CellSizeM) + N.X * FMath::FloorToInt(P.Y / Settings.CellSizeM)];
+			Best = Best == INDEX_NONE || Run.Particles[Best].Position.Z < P.Z ? I : Best;
+		}
+		const TSet<uint32> Drawn(Lists[1]);
+		int32 Seen = 0, Missing = 0;
+		for (const int32 I : Top)
+		{
+			Seen += I != INDEX_NONE;
+			Missing += I != INDEX_NONE && !Drawn.Contains(I);
+		}
+		// Short of room, each end of the pit should lose the same share.
+		const auto LowEnd = [&](const TArray<uint32>& List)
+		{
+			int32 Count = 0;
+			for (const uint32 I : List) { Count += Run.Particles[I].Position.Y < 0.5f * (Settings.PitMinM.Y + Settings.PitMaxM.Y); }
+			return double(Count) / FMath::Max(List.Num(), 1);
+		};
+		AddInfo(FString::Printf(TEXT("SOIL shown loose_m=%.1f pile_m=%.1f particles=%d wanted=%d room=%d drawn=%d top_missing=%d of %d, with room for %d: drawn=%d same_twice=%d low_end=%.3f of %.3f"),
+			LooseM, Case.Y, Run.Particles.Num(), Counts[0], Most, Counts[1], Missing, Seen, Rooms[2], Counts[2], Lists[2] == Lists[3], LowEnd(Lists[2]), LowEnd(Lists[0])));
+		TestTrue(TEXT("There is room for all the dirt that can be seen"), Counts[0] < 0.9 * Most);
+		TestEqual(TEXT("Grains on top that aren't drawn"), Missing, 0);
+		TestTrue(TEXT("Short of room, it uses most of it"), Counts[0] <= Rooms[2] || Counts[2] > 0.9 * Rooms[2]);
+		TestTrue(TEXT("Short of room, it leaves out the same grains every frame, or they flicker"), Lists[2] == Lists[3]);
+		TestTrue(TEXT("Short of room, no part of the pit goes missing"), FMath::Abs(LowEnd(Lists[2]) - LowEnd(Lists[0])) < 0.02);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilWallsTest, "VizDig.Soil.WallsReadSharp", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
 
 bool FVizDigSoilWallsTest::RunTest(const FString& Parameters)

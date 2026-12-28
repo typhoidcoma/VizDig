@@ -193,11 +193,24 @@ class FSoilListShownCS : public FSoilMpmShader
 	SHADER_USE_PARAMETER_STRUCT(FSoilListShownCS, FSoilMpmShader);
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER_STRUCT_INCLUDE(FSoilMpmParameters, Common)
-		SHADER_PARAMETER(uint32, MaxShown)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FSoilParticle>, ParticlesIn)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, CellCountIn)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, ShownList)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<uint>, ShownArgs)
+	END_SHADER_PARAMETER_STRUCT()
+};
+
+class FSoilThinShownCS : public FSoilMpmShader
+{
+	DECLARE_GLOBAL_SHADER(FSoilThinShownCS);
+	SHADER_USE_PARAMETER_STRUCT(FSoilThinShownCS, FSoilMpmShader);
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER(uint32, MaxShown)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, AllShownIn)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, AllShownArgsIn)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, ShownList)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<uint>, ShownArgs)
+		RDG_BUFFER_ACCESS(Args, ERHIAccess::IndirectArgs)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
@@ -300,6 +313,7 @@ IMPLEMENT_GLOBAL_SHADER(FSoilReturnAwakeCS, "/VizDigSoil/Private/SoilMpm.usf", "
 IMPLEMENT_GLOBAL_SHADER(FSoilFinishListsCS, "/VizDigSoil/Private/SoilMpm.usf", "FinishListsCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilCountCellsCS, "/VizDigSoil/Private/SoilMpm.usf", "CountCellsCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilListShownCS, "/VizDigSoil/Private/SoilMpm.usf", "ListShownCS", SF_Compute);
+IMPLEMENT_GLOBAL_SHADER(FSoilThinShownCS, "/VizDigSoil/Private/SoilMpm.usf", "ThinShownCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilFinishShownCS, "/VizDigSoil/Private/SoilMpm.usf", "FinishShownCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilScanSurfaceCS, "/VizDigSoil/Private/SoilMpm.usf", "ScanSurfaceCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FSoilParticlesToGridCS, "/VizDigSoil/Private/SoilMpm.usf", "ParticlesToGridCS", SF_Compute);
@@ -438,6 +452,13 @@ void FSoilMpmSolver::Initialize(FRDGBuilder& GraphBuilder, const FSoilMpmSetting
 	BlockWake = GraphBuilder.ConvertToExternalBuffer(Wake);
 }
 
+int32 FSoilMpmSolver::GetMaxShown(const FSoilMpmSettings& Settings, int32 NumParticles)
+{
+	// Untouched ground shows 16 for each column. The rest is for dug dirt, which shows most of its grains once it is spread out.
+	// The small pit needs as much room for that as the big one: a 30 t pile beside it takes about 320,000 in all.
+	return FMath::Min(NumParticles, FMath::Max(380000, 40 * Settings.SurfaceSize().X * Settings.SurfaceSize().Y));
+}
+
 FRDGBufferRef FSoilMpmSolver::ListShown(FRDGBuilder& GraphBuilder, int32 MaxShown, FRDGBufferRef& OutArgs) const
 {
 	FSoilMpmParameters Common;
@@ -454,8 +475,11 @@ FRDGBufferRef FSoilMpmSolver::ListShown(FRDGBuilder& GraphBuilder, int32 MaxShow
 	FRDGBufferRef ParticleBuffer = GraphBuilder.RegisterExternalBuffer(Particles);
 	FRDGBufferRef Counts = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), Settings.GridSize.X * Settings.GridSize.Y * Settings.GridSize.Z), TEXT("VizDig.SoilCellCount"));
 	AddClearUAVPass(GraphBuilder, GraphBuilder.CreateUAV(Counts), 0u);
+	FRDGBufferRef All = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), NumParticles), TEXT("VizDig.SoilAllShown"));
+	FRDGBufferRef AllArgs = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateIndirectDesc(4), TEXT("VizDig.SoilAllShownArgs"));
 	FRDGBufferRef List = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), MaxShown), TEXT("VizDig.SoilShown"));
 	OutArgs = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateIndirectDesc(4), TEXT("VizDig.SoilShownArgs"));
+	AddClearUAVPass(GraphBuilder, GraphBuilder.CreateUAV(AllArgs, PF_R32_UINT), 0u);
 	AddClearUAVPass(GraphBuilder, GraphBuilder.CreateUAV(OutArgs, PF_R32_UINT), 0u);
 	{
 		auto* Parameters = GraphBuilder.AllocParameters<FSoilCountCellsCS::FParameters>();
@@ -467,19 +491,31 @@ FRDGBufferRef FSoilMpmSolver::ListShown(FRDGBuilder& GraphBuilder, int32 MaxShow
 	{
 		auto* Parameters = GraphBuilder.AllocParameters<FSoilListShownCS::FParameters>();
 		Parameters->Common = Common;
-		Parameters->MaxShown = MaxShown;
 		Parameters->ParticlesIn = GraphBuilder.CreateSRV(ParticleBuffer);
 		Parameters->CellCountIn = GraphBuilder.CreateSRV(Counts);
-		Parameters->ShownList = GraphBuilder.CreateUAV(List);
-		Parameters->ShownArgs = GraphBuilder.CreateUAV(OutArgs, PF_R32_UINT);
+		Parameters->ShownList = GraphBuilder.CreateUAV(All);
+		Parameters->ShownArgs = GraphBuilder.CreateUAV(AllArgs, PF_R32_UINT);
 		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("ListShown"), TShaderMapRef<FSoilListShownCS>(ShaderMap), Parameters, ParticleGroups);
 	}
+	const auto Finish = [&](FRDGBufferRef Args, int32 Most)
 	{
 		auto* Parameters = GraphBuilder.AllocParameters<FSoilFinishShownCS::FParameters>();
-		Parameters->MaxShown = MaxShown;
-		Parameters->ShownArgs = GraphBuilder.CreateUAV(OutArgs, PF_R32_UINT);
+		Parameters->MaxShown = Most;
+		Parameters->ShownArgs = GraphBuilder.CreateUAV(Args, PF_R32_UINT);
 		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("FinishShown"), TShaderMapRef<FSoilFinishShownCS>(ShaderMap), Parameters, FIntVector(1, 1, 1));
+	};
+	Finish(AllArgs, NumParticles);
+	{
+		auto* Parameters = GraphBuilder.AllocParameters<FSoilThinShownCS::FParameters>();
+		Parameters->MaxShown = MaxShown;
+		Parameters->AllShownIn = GraphBuilder.CreateSRV(All);
+		Parameters->AllShownArgsIn = GraphBuilder.CreateSRV(AllArgs, PF_R32_UINT);
+		Parameters->ShownList = GraphBuilder.CreateUAV(List);
+		Parameters->ShownArgs = GraphBuilder.CreateUAV(OutArgs, PF_R32_UINT);
+		Parameters->Args = AllArgs;
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("ThinShown"), TShaderMapRef<FSoilThinShownCS>(ShaderMap), Parameters, AllArgs, 0);
 	}
+	Finish(OutArgs, MaxShown);
 	return List;
 }
 

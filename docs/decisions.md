@@ -2,6 +2,19 @@
 
 Newest first. Each entry says what was decided and why. Older ones are kept as written, so some describe things a newer entry has replaced.
 
+## 2026-12-28: Dug dirt no longer vanishes after a long dig
+
+After a long dig by hand, a corner of the pit went missing and flickered. The dirt was still there. It just wasn't drawn.
+
+- **The cause was a limit on how many grains are drawn.** On level 1 it was 177,000. Dirt spread out in a pile shows nearly all its grains, and 15 t of it wants about 250,000. The grains that didn't fit were dropped in whatever order the graphics card finished, so whole areas opened up, different ones each frame.
+- **Gaps inside loose dirt no longer count as open air**, so buried grains aren't drawn.
+- **Level 1 now has room for 380,000 grains.** A 30 t pile takes about 320,000. The big pits already had 461,000.
+- **Trench walls are drawn three cells deep instead of one.** The lit wall of the pit showed through the gaps between the grains, before this fix too.
+- **If it ever runs out again, it leaves out an even share from everywhere**, and the same grains every frame.
+- Only the picture was wrong. Scores, loads and forces come from the solver.
+
+`VizDig.Soil.AllVisibleDirtIsDrawn` checks all of it.
+
 ## 2026-12-27: Undug ground is joined to the ground around it
 
 The simulated dirt is a box cut out of the site. Its undug clay only rested against the edge of that box, so the whole block could shift as the bucket worked, and its sides fell into the trench. Real clay goes on past the edge.

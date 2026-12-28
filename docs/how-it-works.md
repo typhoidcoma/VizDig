@@ -50,7 +50,7 @@ Sorting and grouping came last and made a big difference. This is 12.8 m³ of mo
 
 Time is per 1/60 s of simulation. The game uses 7.5 cm cells, which take 3.7 ms for the same dirt.
 
-It is still the same dirt. The grid adds in whole numbers, so the order doesn't matter and a run repeats exactly. With rounding fixed the same way in both versions, the old and new solver gave identical results, bit for bit, in 26 out of 26 test runs.
+It is still the same dirt. The grid adds in whole numbers, so the order doesn't matter and a run should repeat exactly. All the soil tests do except one: dirt falling between the bucket teeth differs a little each time, and the cause isn't known yet. With rounding fixed the same way in both versions, the old and new solver gave identical results, bit for bit, in 26 out of 26 test runs.
 
 ## The machine
 

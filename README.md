@@ -43,7 +43,7 @@ The dirt is a real simulation, and it pushes back. Bucket loads, stalled cylinde
 - Five levels with random pits and starts, from a trench one bucket wide to sloped pits where you have to move the machine
 
 **Testing**
-- 39 automated tests cover the soil, the machine and the scoring
+- 40 automated tests cover the soil, the machine and the scoring
 - A script digs whole jobs through the same levers you use
 - The dirt is [compared with published lab experiments](docs/soil-test.md#against-real-experiments-and-texas-clay-2026-12-27)
 
