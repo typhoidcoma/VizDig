@@ -4,7 +4,7 @@
 
 /**
  * The machine's numbers. Unless marked as an estimate, they are from Caterpillar's sheet for the 336 with a reach boom and
- * 2.27 m3 bucket, the class ours is modeled on. Sources are in docs/machine.md.
+ * 2.27 m3 bucket, the class this one is modeled on. Sources are in docs/machine.md.
  */
 namespace MachineSpec
 {
@@ -59,7 +59,7 @@ namespace MachineSpec
 	constexpr double GroundStiffness = 3.5e8;
 	/** Rollers that carry each track. */
 	constexpr int32 RollersPerTrack = 7;
-	/** The 3D model's shoes. Caterpillar's are 0.6 to 0.85 m, so ours press on the ground a little less. */
+	/** The 3D model's shoes. Caterpillar's are 0.6 to 0.85 m, so these press on the ground a little less. */
 	constexpr double TrackWidthM = 1.037;
 	/**
 	 * Bekker's numbers for how far loose sandy loam gives: pressure in kPa = (cohesion / track width + friction) x depth ^ power.

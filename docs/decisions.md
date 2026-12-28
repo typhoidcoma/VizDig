@@ -1,10 +1,10 @@
 # Decisions
 
-Newest first. Each entry says what was decided, why, and what would change it.
+Newest first. Each entry says what was decided and why. Older ones are kept as written, so some describe things a newer entry has replaced.
 
 ## 2026-12-27: Undug ground is joined to the ground around it
 
-The dirt we simulate is a box cut out of the site. Its undug clay only rested against the edge of that box, so the whole block could shift as the bucket worked, and its sides fell into the trench. Real clay goes on past the edge.
+The simulated dirt is a box cut out of the site. Its undug clay only rested against the edge of that box, so the whole block could shift as the bucket worked, and its sides fell into the trench. Real clay goes on past the edge.
 
 - **Undug dirt within a cell of the box's edge is now held in place** until it is strained enough to break. Dug dirt still moves freely there.
 - **It helps in full digs.** The same script on level 1 scored 84.9, 85.1 and 84.4 with this rule, in about 305 s each time. Without it, one run took 391 s and scored 68.0, and another wasn't done after 330 s.
@@ -39,14 +39,14 @@ Dirt still rests on the teeth themselves and on the last cell in front of the li
 
 The faster solver left room for it. The big pit went from 933,120 to 2,211,840 particles, and the trench from 394,240 to 955,800.
 
-- **All 17 soil tests pass at 7.5 cm with the same limits.** They are now laid out in whole cells of whatever size the game uses, so they always test the dirt we ship.
+- **All 17 soil tests pass at 7.5 cm with the same limits.** They are now laid out in whole cells of whatever size the game uses, so they always test the dirt the game uses.
 - **One test changed when it measures.** Dirt sliding off steel was timed while the layer was still letting go. It is now timed from 0.4 to 0.7 s. By then 5, 7.5 and 10 cm cells all slide at nearly the same rate.
 - **Undug ground stays asleep unless it moves faster than 0.4 m/s.** Loose dirt still wakes at 0.1. A push used to wake a third of the pit just by shaking it. Ground that gives way breaks, and then it counts as loose. The tests' loads and forces changed by less than 1%.
 - **The number of particles drawn follows the size of the pit.** The old limit of 240,000 was too low for the big pit.
 - **The trench is 5.63 x 4.43 x 2.03 m**, the nearest whole cells.
 - **It costs speed in the worst case.** A deep dig in the big pit runs at 42 to 61 fps in the editor on an RTX 3090.
 
-The scripted jobs haven't been scored again yet, so the published scores are from 10 cm.
+Levels 1 to 5 have since been scored again at 7.5 cm, see [soil-test.md](soil-test.md#trench-walls-and-the-scripted-level-1-2026-12-27). The standard job hasn't, so its scores, and the saved script run in `ScriptRun.json`, are from 10 cm.
 
 ## 2026-12-27: The dirt solver sorts first, and runs 2 to 3 times faster
 
@@ -83,18 +83,18 @@ Level 1 was a shallow box about 3.6 x 2.7 m. It took two lanes side by side, whi
 - **The ground that can be dug follows the job.** The trench sits in 5.6 x 4.4 x 2 m of simulated dirt, which is 394,000 particles instead of 933,000. `FDigPlan::Pit` sets it.
 - The later levels are still wide pits. Moving the machine is part of those.
 
-The script ran pit 1 three times while this was being set up. One run was stopped early because of a bug. The other two peaked at about 60% and 64% green, then lost some of it on the last loads and ended at 57 and 58%. That is why the script now stops when it passes. In the last run it would have stopped after about 3 minutes 15 seconds, with 61%.
+The script ran pit 1 three times while this was being set up. One run was stopped early because of a bug. The other two peaked at about 60% and 64% green, then lost some of it on the last loads and ended at 57 and 58%. That is why the script was made to stop when it passes, which has since been undone. In the last run it would have stopped after about 3 minutes 15 seconds, with 61%.
 
 ## 2026-12-27: One rule to pass
 
-The goal was 80% within tolerance on every level. Nobody had reached it since the script stopped digging outside the box, and the screen never said what it took to win.
+The goal was 80% within tolerance on every level. Nobody had reached it since the script stopped digging outside the box, and the screen never said what it took to win. So this lowered the bar as well as making it clearer.
 
 - **Turn 60% of the box green.** The mark is the same on all five levels. They get harder because green gets tighter, from 5 cm on level 1 to 2.5 cm on level 5. At 5 cm the script gets about 80%, and at 3 cm it gets 55 to 63%. Levels 4 and 5 haven't been run with today's script, so the mark may change there.
 - **Digging outside the box can lose the pass.** The limit is a quarter of the box's volume, which is also where the Care points run out. Dirt pushed back in counts.
 - **A run ends as PASSED, NOT PASSED or FAILED.** Not passing says what was missing. Failing is for breaking something, hitting something, leaning too far or running out of time, and gives no score.
 - **Time doesn't decide a pass**, short of the time limit. It is 20 of the 100 points.
 - The task and its rules show until the clock starts. Once the box is green enough, A or Enter finishes.
-- The script stops as soon as it passes. Its older runs went on toward 80%, so their times don't compare.
+- The script stops as soon as it passes (undone later the same day). Its older runs went on toward 80%, so their times don't compare.
 
 ## 2026-12-27: Stay inside the lines
 
@@ -120,13 +120,13 @@ With a truck there is no room to move over, so the sides are still cut on an arc
 
 ## 2026-12-27: Newton's tests, not its solver
 
-NVIDIA's Newton has an implicit soil solver in the same family as ours. It takes bigger steps. We looked again at switching and stayed with our own.
+NVIDIA's Newton has an implicit soil solver in the same family as this one. It takes bigger steps. Switching was looked at again and turned down.
 
 - Another team ran Newton's solver against lab experiments at several step sizes. At the big steps it needs to run live, fast-moving soil stopped short, and digging forces needed about ten times the work to settle.
 - It runs in Python, outside Unreal.
-- Our small steps already land close to the same experiments, at about 10 ms a frame or less.
+- The small steps here already land close to the same experiments, at about 10 ms a frame or less.
 
-What we took is the experiments. They run as an automation test, and they showed that our friction was too strong wherever soil can't move sideways. That is fixed. Results are in [soil-test.md](soil-test.md).
+What was taken is the experiments. They run as an automation test, and they showed that the friction here was too strong wherever soil can't move sideways. That is fixed. Results are in [soil-test.md](soil-test.md).
 
 ## 2026-12-27: The dirt is red Beaumont clay
 
@@ -216,7 +216,7 @@ Results are in [soil-test.md](soil-test.md). Level 5 still misses its goal by a 
 
 Only touching something used to end a job. Now rough handling wears out parts, and a broken part ends it. So do running out of time, leaning past 35° and swinging a load over the truck's cab. The list is in [machine.md](machine.md#breaking-it).
 
-- **The rules come from Caterpillar's operator's manual**, not from us. How much each mistake costs is our estimate, because the manual gives no amounts.
+- **The rules come from Caterpillar's operator's manual**. How much each mistake costs is an estimate, because the manual gives no amounts.
 - **Wear adds up**, because the manual describes damage that builds. A cylinder far past its relief pressure goes in about a second, with a warning first.
 - **Lifting the tracks is allowed.** The manual lists it as normal use. Dropping them is what does harm.
 - **The time limit is three times the target.** That is loose on purpose, for people who have never driven one. `TimeLimit` on the job sets it, and 0 turns it off.
@@ -231,7 +231,7 @@ The machine used to stand on a flat floor and was kept away from anything dug. N
 - A cylinder now slips when its load passes 38 MPa. Before, the arm was rigid however hard the tracks pushed.
 - Loose dirt packs down when squeezed, up to its volume in the ground.
 - Tracks still stop before the machine would lean past 14 degrees. Tipping over is not simulated.
-- The scripted standard job still finishes in 9 trips, in 488 s. It scored 72.9 with 58% in tolerance, against 77.5 and 66% before. That is one run each, so we do not know how much is this change and how much is chance.
+- The scripted standard job still finishes in 9 trips, in 488 s. It scored 72.9 with 58% in tolerance, against 77.5 and 66% before. That is one run each, so it isn't known how much is this change and how much is chance.
 - Later the same day the script learned to allow for how the machine stands, about 3 mm high and 0.1 degrees nose-up. Two runs since then both scored 76.5 with 64% in tolerance.
 
 ## 2026-12-26: One layout for the controller, and a pause menu
@@ -275,7 +275,7 @@ The new view faces the shaded side of the machine, so there is more sky and boun
 
 The score uses the simulation's own ground, which no real machine has. The lidar shows what a machine could know instead, and how wrong it would be.
 
-- It sits off the front corner of the cab roof, on the door side, leaning forward. Press photos of a retrofitted machine of this class show one there, with cameras along the roof rail. Ours has the rail and lenses for looks. The cameras do nothing.
+- It sits off the front corner of the cab roof, on the door side, leaning forward. Press photos of a retrofitted machine of this class show one there, with cameras along the roof rail. This one has the rail and lenses for looks. The cameras do nothing.
 - Its figures are those of a common 128-channel scanner: 90 degrees tall, 1,024 steps a turn, 10 turns a second, 2 cm of random error per range. Only the 110 degrees facing the dig are scanned. Fixed errors, such as a mount that is slightly off, are left out.
 - Unreal's scene capture renders the depth, because the dirt exists only on the graphics card and line traces miss it. The bucket, arm and banks hide what is behind them.
 - Points on the machine's own metal, and within 25 cm of the bucket, are left out of the map. What it can't see keeps its last known height.
@@ -314,7 +314,7 @@ This replaces the plain white scheme from 2026-12-25. The boom and stick are ora
 
 One touch of the truck, a parked machine, a fence, a cone or any other prop ends the run with no score. The report names what was touched, and failed runs never count as a best.
 
-- Unreal's collision finds the touch. Props and the truck use their real triangles, and the excavator's parts use convex pieces. Collision never moves anything: the cylinders move the arm, and our solver moves the dirt.
+- Unreal's collision finds the touch. Props and the truck use their real triangles, and the excavator's parts use convex pieces. Collision never moves anything: the cylinders move the arm, and the soil solver moves the dirt.
 - The machine no longer stops itself short of props and the truck. It still stops at ground, dug edges, dirt piles and the edge of the pad.
 - Dirt, rocks and plants don't count as objects.
 - The truck stops and waits if the machine is in its way.
@@ -355,7 +355,7 @@ Getting set up is part of the job, for a person or a future brain. Setup time is
 
 ## 2026-12-26: A yard around the dig, from the same seed
 
-The site has a building's foundation, materials, containers, parked machines and fences, all placed by `FSiteLayout` and spawned by PCG. The yard has its own random stream, so adding to it never moves older pieces. The parked machines are merged from our own models.
+The site has a building's foundation, materials, containers, parked machines and fences, all placed by `FSiteLayout` and spawned by PCG. The yard has its own random stream, so adding to it never moves older pieces. The parked machines are merged from the game's two machines.
 
 ## 2026-12-26: Loading screen
 
@@ -373,7 +373,7 @@ A CC0 partly cloudy sky on the sky sphere replaces Unreal's volumetric clouds. I
 
 ## 2026-12-26: The machine stands on its tracks by weight and friction
 
-The excavator is one rigid body on four track contacts, so pushing too hard lifts or drags it. Its balance is checked against Caterpillar's lift ratings (see `machine.md`). It is our own small solver, not Unreal's physics, because the arm is driven by cylinder lengths and the soil's force arrives a few frames late.
+The excavator is one rigid body on four track contacts, so pushing too hard lifts or drags it. Its balance is checked against Caterpillar's lift ratings (see `machine.md`). It is a small solver written for this project, not Unreal's physics, because the arm is driven by cylinder lengths and the soil's force arrives a few frames late.
 
 ## 2026-12-26: No motion blur
 
@@ -442,7 +442,7 @@ F turns on grade assist. It works the boom so the bucket can't cut below grade, 
 There is no autonomy planner. A person digs the job and is scored against their own best run and a scripted run. This replaces section 2.9 of the original plan.
 
 - The score is out of 100: 70 for accuracy, 10 for not over-digging, 20 for speed. Care and speed scale with how much of the dirt was dug, so finishing early with nothing done scores nothing.
-- A person decides when to stop. The script stops when it passes.
+- A person decides when to stop.
 - Reports record who drove. A run with any scripted time counts as the script's.
 - Best runs are only compared on the same site seed and target. `Content/VizDig/Data/ScriptRun.json` is a real saved run of the script, so there is always something to beat. Replace it if the soil, target or score changes.
 - Shift slows the keyboard levers to 30%. On the first, smaller job, with the script's moves played through simulated key presses, one run each scored 53 with little Shift and 69 with Shift held near grade. With smooth levers the script scored 89.
@@ -483,13 +483,13 @@ The demo always runs on site 1001: red clay, one cut bank, a spoil pile and a jo
 - Only the seed is saved with the level. The ground and about 25,000 dressing instances are rebuilt from it on load, in about two seconds.
 - One soil color drives the ground, the pit walls and the live dirt, so dug dirt matches the site.
 - Height fog is off. It drew a dark blue strip along the horizon, and the sky atmosphere already adds haze.
-- Trailer, toilet, silt fence, cones, stakes, pipes, tank and light tower are our own Blender models with no branding (`SourceAssets/site/build_site_props.py`).
+- Trailer, toilet, silt fence, cones, stakes, pipes, tank and light tower are Blender models made for this project with no branding (`SourceAssets/site/build_site_props.py`).
 
 ## 2026-12-25: Dump truck is a real-class hauler with no branding
 
 The truck is TG13730's articulated hauler from Sketchfab (CC Attribution). It replaces the blocky CC0 stand-in. Machines keep real proportions and real class figures, but carry no logos, badges or model numbers.
 
-- It is scaled to the 25-tonne class, and the readout shows load against 25 t, pass by pass. Volvo lists 25,000 kg for the A25G. Our bed holds about 10.5 m³ level, against about 12.1 m³ struck for the A25G in a third-party guide.
+- It is scaled to the 25-tonne class, and the readout shows load against 25 t, pass by pass. Volvo lists 25,000 kg for the A25G. The model's bed holds about 10.5 m³ level, against about 12.1 m³ struck for the A25G in a third-party guide.
 - At about 1.8 t a bucket, a full load would take about 14 passes. In a job, the truck leaves when it has no room for another bucket, by weight or by the bed's level volume. The short dig-and-dump demo sends it after two, and says so on screen.
 - The bed tips to 55 degrees. Past about 56 the model's rear crossbar cuts through the bed.
 - The truck backs away, tips, pulls clear and returns on a fixed straight path.
@@ -512,14 +512,14 @@ Each joint moves at lever speed times the strength it has left, so it stalls whe
 
 Levers set cylinder speed, and each joint angle is worked out from the cylinder's length and pin positions. Rods can't come off their pins, and joints speed up and slow down through their travel as the pin geometry dictates.
 
-- The bucket rod pins straight to the bucket's orange plates, as modeled. Real Cat machines use a four-bar linkage here, which gives more bucket travel than our 102 degrees.
+- The bucket rod pins straight to the bucket's orange plates, as modeled. Real Cat machines use a four-bar linkage here, which gives more bucket travel than the 102 degrees here.
 - Speeds and ramp times are estimates for a machine this size, not taken from a spec sheet.
 - Keyboard and gamepad follow the ISO lever layout, except that Up on the keyboard raises the boom.
 - The arm eases to a stop at the ground, the pit's sides and the edge of the simulated area, and a message says so.
 
 ## 2026-12-25: Excavator is the free "Excavator (CAT)" model from Sketchfab
 
-The Cat 336 class is common on earthwork sites, so a Cat-style machine fits the story. We keep the model at its original size and add no sensor kit. This replaces the 3dassets.dev 22t model, whose stick is fused to the boom and whose cylinders don't move.
+The Cat 336 class is common on earthwork sites, so a Cat-style machine fits the story. The model keeps its original size, with no sensor kit. This replaces the 3dassets.dev 22t model, whose stick is fused to the boom and whose cylinders don't move.
 
 The file has separate cab, boom, stick and bucket groups, nested in order with pivots set, and separate cylinder barrels and rods.
 
@@ -527,9 +527,9 @@ The file has separate cab, boom, stick and bucket groups, nested in order with p
 
 A clean NASA-style scheme from simple material instances. The original yellow textures, and the CAT logos in them, are not imported. One model unit is one meter.
 
-## 2026-12-25: Dirt runs on our own GPU solver inside Unreal
+## 2026-12-25: Dirt runs on a custom GPU solver inside Unreal
 
-The soil is a UE 5.9 plugin: a heightfield for resting ground and MPM particles (MLS-MPM with Drucker-Prager friction) for disturbed soil.
+The plan was a UE 5.9 plugin: a heightfield for resting ground and MPM particles (MLS-MPM with Drucker-Prager friction) for disturbed soil. What got built is particles for all of it, with resting ones put to sleep. The height map is only read back from them, for scoring and for the tracks.
 
 - AGX Dynamics for Unreal 2.4.0 lists UE 5.6-5.8 only, and its trial terms are not published.
 - NVIDIA Newton was considered and rejected because it runs as a separate process. The soil must run inside Unreal, and WSL is not used.
@@ -539,7 +539,7 @@ Revisit if the dirt test in `soil-test.md` misses its speed, leak or volume targ
 
 ## 2026-12-25: Soil sits behind one C++ interface
 
-Machine, grade and planner code never talk to a specific solver. This lets us swap to a backup without rewriting them.
+The plan was that machine and grade code would never talk to a specific solver, so a backup could be swapped in. That didn't last. The game now uses the solver's component (`USoilComponent`) directly, and only the height map type is left from the interface. Swapping solvers would take real work.
 
 ## 2026-12-25: Target hardware is an RTX 3090
 
@@ -547,4 +547,4 @@ Building, measuring and capture all happen on one PC: RTX 3090 24GB, i9-10900K, 
 
 ## 2026-12-25: Unreal Engine 5.9 with Visual Studio 2022
 
-UE 5.9 prefers MSVC 14.44.35211 or later in the 14.44 family, or 14.50.35723 or later in the 14.50 family. It bans MSVC 14.51 for memory corruption. We use 14.44.
+UE 5.9 prefers MSVC 14.44.35211 or later in the 14.44 family, or 14.50.35723 or later in the 14.50 family. It bans MSVC 14.51 for memory corruption. This project uses 14.44.

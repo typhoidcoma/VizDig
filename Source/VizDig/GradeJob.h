@@ -64,7 +64,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", Units = "s"))
 	double ParTime = 550.0;
 
-	/** This much of the area has to be within tolerance to pass. A script stops there, and a person decides when to stop. The same on every level, because the tolerance gets tighter. */
+	/** This much of the area has to be within tolerance to pass. The same on every level, because the tolerance gets tighter. */
 	UPROPERTY(EditAnywhere, Category = "Job", meta = (ClampMin = "1", ClampMax = "100", Units = "percent"))
 	double PassMark = 60.0;
 

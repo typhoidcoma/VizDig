@@ -15,7 +15,7 @@ enum class ECyclePhase : uint8
 	Count
 };
 
-/** What the timer watches. All of it is measured, so it times a person, a script or a planner the same way. */
+/** What the timer watches. All of it is measured, so it times a person and a script the same way. */
 struct FCycleSample
 {
 	double PayloadKg = 0.0;

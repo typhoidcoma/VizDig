@@ -1,5 +1,7 @@
 # In-engine dirt test
 
+Oldest first. Each section was true on its date, and later ones replace earlier figures. The latest results are at the [bottom](#trench-walls-and-the-scripted-level-1-2026-12-27).
+
 Hardware: RTX 3090, i9-10900K, 32GB RAM. UE 5.9.0, Development editor build, offscreen, no scene rendering.
 
 ## Step a: particles and grid only (2026-12-25)
@@ -335,7 +337,7 @@ A new test, `VizDig.Soil.ColumnsCollapseAsMeasured`, lets columns of dry soil co
 
 Runout is to the last grain still touching the rest. The front that is at least one grain thick is up to 1.9 widths shorter.
 
-**What was wrong.** Friction was the same whichever way soil was squeezed. The formula was fitted to soil squeezed evenly from all sides. Under a wide bucket or in a long bank, soil can't move sideways, and there our 35° dirt held like 55° dirt. It now uses Mohr-Coulomb friction, which gives the right angle in both cases and is what digging textbooks use.
+**What was wrong.** Friction was the same whichever way soil was squeezed. The formula was fitted to soil squeezed evenly from all sides. Under a wide bucket or in a long bank, soil can't move sideways, and there the 35° dirt held like 55° dirt. It now uses Mohr-Coulomb friction, which gives the right angle in both cases and is what digging textbooks use.
 
 **What is still off.** Short columns and slippery soil stop too early, because their front is thinner than a cell. With 5 cm cells, sand at 0.5, 1 and 3 ran 17% short, 4% far and 19% far. Rods stayed 55%, 40% and 3% short. Turning off sleep or damping, or making the soil ten times stiffer, changed the runout by at most 0.5 widths and mostly by 0.1 or less, so those shortcuts are not the cause.
 
@@ -420,14 +422,6 @@ Frame rates in the editor on an RTX 3090:
 
 The 7.5 cm numbers include letting undug ground sleep while it only shakes. The 10 cm ones don't.
 
-## Still to test
-
-- c. Heightfield and hand-off, with exact volume accounting
-
-## Rerun
-
-Close the editor, then run the `VizDig.Soil` automation tests with `UnrealEditor-Cmd.exe`. Lines starting with `SOIL` in the log hold the results.
-
 ## Dirt between the teeth (2026-12-27)
 
 Loose dirt is poured over the lip and teeth of a bucket held still for five seconds. This is what is left hanging between the teeth, where there is no steel:
@@ -444,7 +438,7 @@ What is left sits within a cell of the lip, which is as close as the grid can pl
 
 Undug dirt at the edge of the simulated box is now joined to the ground around it, and the script keeps the whole bucket inside the lines. See [decisions](decisions.md).
 
-A new test works the bucket for 8 s in an open trench without touching the sides. The first 15 cm of wall moves 1.1 mm with the bucket hovering, 1.4 mm with it jabbing the floor and 2.3 mm with it stirring loose dirt. The limit is 10 mm. All 19 soil tests and 19 game tests pass.
+A new test works the bucket for 8 s in an open trench without touching the sides. The first 15 cm of wall moves 1.1 mm with the bucket hovering, 1.4 mm with it jabbing the floor and 2.3 mm with it stirring loose dirt. The limit is 10 mm. All 39 tests pass, 19 for the soil and 20 for the rest of the game, last run on 2026-12-28.
 
 The scripted dig on level 1, four runs of the same version:
 
@@ -457,6 +451,9 @@ The scripted dig on level 1, four runs of the same version:
 
 - The version before scored 75.3 in one run, with 62% within 5 cm.
 - What it misses is mostly the last 45 cm at the near end, the last 20 cm at the far end and one side edge.
+- A fifth run, with the changes made for levels 2 to 5, scored 85.9: 79% within 5 cm, 5.2 cm RMS, 0.23 m³ outside the lines, 312 s.
+- Its buckets were 24% full on average. The script makes many light trips.
+- The cab lidar judged that same trench badly: 42% within 5 cm, and 44 cm RMS from the true ground. Half its cells were within 4.9 cm, so some are very wrong.
 - Levels 2 to 5 are below.
 
 ### Levels 2 to 5
@@ -475,3 +472,7 @@ One run each, on random pit 3. "First" is the script that scored 85 on level 1. 
 - The first 45 cm at the near end stays 5 to 15 cm high on every level.
 - Near the far wall the bucket has to tilt, so it rakes and leaves a few centimeters of loose dirt. On level 5 that is more than the tolerance.
 - Levels 2 and 4 scored 79 to 80 and 74 with the older script and 10 cm cells. Finer dirt and staying inside the lines both changed since, so the cause isn't separated.
+
+## Rerun
+
+Close the editor, then run the `VizDig.Soil`, `VizDig.Machine`, `VizDig.Grade`, `VizDig.Lidar` and `VizDig.Site` automation tests with `UnrealEditor-Cmd.exe`. Lines starting with `SOIL` in the log hold the soil results.

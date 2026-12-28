@@ -14,7 +14,7 @@ enum class EMachinePart : uint8
 
 /**
  * Wear from abusing the machine. What counts as abuse is Caterpillar's "Restricted Operation" list in the 336E operator's manual,
- * SEBU8559. The manual gives no amounts, so how much each one costs is our estimate, and wear that takes months is squeezed into one job.
+ * SEBU8559. The manual gives no amounts, so how much each one costs is an estimate, and wear that takes months is squeezed into one job.
  * A part breaks when its wear reaches 1.
  */
 class VIZDIG_API FMachineDamage

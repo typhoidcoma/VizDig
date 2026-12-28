@@ -4,15 +4,14 @@
 
 | Path | Holds |
 |---|---|
-| `Source/VizDig/` | Game code: machine, grade, planner, UI data |
-| `Plugins/VizDigSoil/` | Soil solver, shaders and the soil interface |
-| `Content/VizDig/Core` | Game mode, input, cameras |
+| `Source/VizDig/` | Game code: machine, grade, script, lidar, site, display |
+| `Plugins/VizDigSoil/` | Soil solver and its shaders |
+| `Content/VizDig/Audio` | Sounds |
 | `Content/VizDig/Machine` | Excavator and truck |
 | `Content/VizDig/Site` | Terrain, props, PCG graphs |
 | `Content/VizDig/Soil` | Soil materials and effects |
 | `Content/VizDig/UI` | Widgets |
-| `Content/VizDig/Cinematics` | Sequences and capture settings |
-| `Content/VizDig/Data` | Soil, site and machine presets |
+| `Content/VizDig/Data` | The script's saved run |
 | `docs/` | Decisions, provenance, test results |
 
 ## Asset names
@@ -45,5 +44,5 @@ Texture suffixes: `_BC` base color, `_N` normal, `_ORM` occlusion/roughness/meta
 
 ## Code
 
-- C++ for the solver, IK, planner, evaluation and the job display. Blueprint for scene wiring and UI style.
+- C++ for the solver, arm kinematics, script, scoring and the job display. Blueprint for scene wiring and UI style.
 - Commit before any agent edit to `.uasset` or `.umap` files, since they can't be reverted line by line.

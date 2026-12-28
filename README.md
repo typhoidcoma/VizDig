@@ -37,10 +37,10 @@ The dirt is a real simulation, and it pushes back. Every bucket load, stalled cy
 - The ground is scanned as you dig, for a live cut and fill map, RMS error and volumes
 - A 128-beam cab lidar with range noise and blind spots
 - Every bucket weighed and every cycle timed, with a JSON report for each job
-- Five levels with random pits and starts, from a one-bucket trench to sloped pits where you have to move the machine
+- Five levels with random pits and starts, from a trench one bucket wide to sloped pits where you have to move the machine
 
 **Testing**
-- 38 automated tests cover the soil, the machine and the scoring
+- 39 automated tests cover the soil, the machine and the scoring
 - A script digs whole jobs through the same levers you use
 - The dirt is [compared with published lab experiments](docs/soil-test.md#against-real-experiments-and-texas-clay-2026-12-27)
 
@@ -48,14 +48,14 @@ The dirt is a real simulation, and it pushes back. Every bucket load, stalled cy
 - A Texas job site built with Unreal PCG and lit with Lumen
 - Engine, hydraulics, tracks and dirt are real recordings, driven by what the machine is doing
 
-It's real-time and physically based. In the lab comparison, columns of dry sand spread about as far as measured, except short and very tall ones. It hasn't been validated against a real machine or real clay in the ground.
+It's real-time and physically based. In the lab comparison, columns of dry sand spread about as far as measured, except short and very tall ones. Columns of smooth metal rods stopped short, by more than half in the low ones. [The numbers](docs/soil-test.md#against-real-experiments-and-texas-clay-2026-12-27). It hasn't been validated against a real machine or real clay in the ground.
 
 ## How it's built
 
 | | |
 |---|---|
 | Engine | Unreal Engine 5.9, C++ |
-| Dirt | Our own GPU solver plugin in HLSL compute shaders, using the material point method |
+| Dirt | A GPU solver plugin written for this project in HLSL compute shaders, using the material point method |
 | Machine | Cylinders and pumps in C++, checked against published specs |
 | Site | Unreal PCG, lit with Lumen |
 | Lidar | 128 simulated beams, made from Unreal scene captures |
@@ -71,18 +71,20 @@ That made room for finer dirt: the game went from 10 cm cells to 7.5 cm. [How th
 
 ## How well does it dig?
 
-A script digs level 1 through the same levers you use: a trench 3 x 1.5 m and 1.15 m deep. It scored 84.4 to 85.1 in four runs. This is one of them:
+A script digs level 1 through the same levers you use: a trench 3 x 1.5 m and 1.15 m deep. Five runs scored 84.4 to 85.9. The table is the one run with the current script. The other four used the version just before it.
 
 | | |
 |---|---|
-| Score | 84.7 out of 100 |
-| Area within 5 cm | 77%. Passing takes 60% |
-| RMS grade error | 5.7 cm |
-| Dug outside the lines | 0.21 m³. The limit is 1.2 m³ |
-| Dirt moved | 11.1 t in 16 buckets |
-| Time | 5 min 7 s |
+| Score | 85.9 out of 100 |
+| Area within 5 cm | 79%. Passing takes 60% |
+| RMS grade error | 5.2 cm |
+| Dug outside the lines | 0.23 m³. The limit is 1.2 m³ |
+| Dirt moved | 10.7 t in 17 buckets |
+| Time | 5 min 12 s |
 
-It also passes levels 2 and 3, with 75.5 and 76.1. It misses levels 4 and 5, where the pits are deeper and the tolerance is tighter: 55% and 45% on grade. [All the runs](docs/soil-test.md#levels-2-to-5)
+Earlier versions of this table showed a different job, a wide, shallow pit scored at 3 cm, where the script got 55%. Level 1 has used 5 cm since the levels were added, and it tightens to 2.5 cm by level 5. The pass mark was 80% until the script kept missing it. It is now 60% on every level.
+
+In one run each, it also passes levels 2 and 3, with 75.5 and 76.1. It misses levels 4 and 5, where the pits are deeper and the tolerance is tighter: 55% and 45% on grade. [All the runs](docs/soil-test.md#levels-2-to-5)
 
 ## How close is the machine?
 
@@ -91,7 +93,7 @@ It also passes levels 2 and 3, with 75.5 and 76.1. It misses levels 4 and 5, whe
 | Bucket breakout force (tuned to match) | 209 kN | 210 kN, Cat 336 |
 | Stick digging force | 165 kN | 144 to 185 kN, Cat 336 |
 | Boom, ground to full height | 3.5 s | 3.3 to 4.1 s, Komatsu PC350-7 |
-| Rated lift over the front, 7.5 m out | 10,750 kg | 10,750 to 10,950 kg, Cat 336 |
+| Rated lift over the front, 7.5 m out (balance set to match) | 10,750 kg | 10,750 to 10,950 kg, Cat 336 |
 
 [All the numbers, where they came from, and which are estimates](docs/machine.md)
 
@@ -99,6 +101,7 @@ It also passes levels 2 and 3, with 75.5 and 76.1. It misses levels 4 and 5, whe
 
 - Soil cells are 7.5 cm, so the teeth don't leave separate grooves.
 - The soil squashes more than real ground does. That's what lets it run live.
+- The cab lidar can't judge a deep trench yet. On that level 1 run it saw 42% on grade, where the true ground had 79%.
 - Only dirt in the pit gives way under the tracks.
 - The machine can lean, but it can't roll over.
 - Loading a truck works, but it is off for now. `VizDig.Truck 1` in the console brings it back, on a fixed path.

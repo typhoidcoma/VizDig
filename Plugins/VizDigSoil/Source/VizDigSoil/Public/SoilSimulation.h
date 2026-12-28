@@ -37,7 +37,7 @@ struct FSoilHeightfield
 };
 
 /**
- * The only way machine, grade and planner code sees soil, so solvers can be swapped.
+ * An early plan for swapping solvers. Nothing implements it: the game uses USoilComponent directly, and shares only FSoilHeightfield.
  * Call from the game thread.
  */
 class VIZDIGSOIL_API ISoilSimulation

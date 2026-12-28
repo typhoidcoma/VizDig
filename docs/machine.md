@@ -1,6 +1,6 @@
 # The machine's numbers
 
-Our excavator is modeled on the 36 t class, using Caterpillar's sheet for the 336 with a 6.5 m reach boom. This page says where each number comes from. The values live in `Source/VizDig/MachineSpec.h` and on the excavator itself.
+The excavator is modeled on the 36 t class, using Caterpillar's sheet for the 336 with a 6.5 m reach boom. This page says where each number comes from. The values live in `Source/VizDig/MachineSpec.h` and on the excavator itself.
 
 ## From Caterpillar's 336 sheet
 
@@ -20,7 +20,7 @@ Our excavator is modeled on the 36 t class, using Caterpillar's sheet for the 33
 | Reach boom with stick cylinder; 2.8 m stick with bucket cylinder; 2.27 m³ bucket | 3,220; 1,800; 1,590 kg |
 | Counterweight | 7,560 kg |
 
-Our 3D model isn't an exact 336. Its cylinder strokes are shorter, its stick is 2.35 m, and its bucket has no four-bar linkage. So two bores are adjusted: the boom's to 166 mm, so a full stroke takes the same oil and lifts as much, and the bucket's to 142 mm, to match the digging force.
+The 3D model isn't an exact 336. Its cylinder strokes are shorter, its stick is 2.35 m, and its bucket has no four-bar linkage. So two bores are adjusted: the boom's to 166 mm, so a full stroke takes the same oil and lifts as much, and the bucket's to 142 mm, to match the digging force.
 
 ## How speed is worked out
 
@@ -41,16 +41,16 @@ Every move costs oil: cylinder area times speed. The pumps have a fixed amount t
 - **The motors shift themselves to low gear** above 45% of the strongest pull, and back up below 30%. Low is 64% of high, or 3.0 km/h, from the 3.2 and 5.0 km/h on [Hitachi's ZX350LC-7 sheet](https://l-lynch.com/uploads/Product%20Specification%20Sheets/Lynch-ChameleonExcavators-Hitachi-ZX350LC7.pdf). Caterpillar only gives the top speed. The shift points are estimates.
 - At full lever the machine pivots at about 15°/s and turns on the spot at about 22 to 29°/s.
 
-## Checks against figures we didn't set
+## Checks against published figures
 
-| Figure | Ours | Published |
+| Figure | VizDig | Published |
 |---|---|---|
 | Boom from ground to full height | 3.5 s | 3.3 to 4.1 s, Komatsu PC350-7 shop manual |
 | Bucket curl, full stroke | 3.3 s | 2.9 to 3.5 s, Komatsu PC350-8 shop manual |
 | Stick digging force | 165 kN | 144 to 185 kN by stick length, Cat 336 (ISO) |
 | Bucket digging force (bore adjusted to match) | 209 kN | 210 kN, Cat 336 (ISO) |
 
-The two shop manual times came from search extracts. We have not seen the full manuals, and the extracts did not say exactly which copy each came from.
+The two shop manual times came from search extracts. The full manuals have not been checked, and the extracts did not say exactly which copy each came from.
 
 `VizDig.Machine.MatchesPublishedFigures` checks these on every test run.
 
@@ -77,9 +77,9 @@ You can drive with the bucket in the ground, to push or drag dirt. The tracks pu
 
 Its footprint is Caterpillar's: 4.04 m between end rollers and 2.59 m between tracks. The 3D model's tracks are slightly bigger.
 
-The sheet rates lifting at 75% of the load that would tip the machine. We hang a weight in the simulation until it tips and compare, without the bucket:
+The sheet rates lifting at 75% of the load that would tip the machine. The test hangs a weight in the simulation until it tips and compares, without the bucket:
 
-| Rated lift | Ours | Caterpillar 336, 3.9 m stick |
+| Rated lift | VizDig | Caterpillar 336, 3.9 m stick |
 |---|---|---|
 | Over the side, 6 m out | 8,880 kg | 9,150 to 9,850 kg |
 | Over the side, 7.5 m out | 6,740 kg | 6,750 to 7,850 kg |
@@ -103,7 +103,7 @@ The 3D model's tracks are wider apart and longer than Caterpillar's. The ground 
 
 ## Breaking it
 
-A real 336 can be wrecked by bad driving, so ours can too. What does harm comes from "Restricted Operation" in [Caterpillar's 336E operator's manual](https://www.gawest.com/assets/uploads/CAT-336E.pdf) (SEBU8559), pages 193 to 195.
+A real 336 can be wrecked by bad driving, so this one can too. What does harm comes from "Restricted Operation" in [Caterpillar's 336E operator's manual](https://www.gawest.com/assets/uploads/CAT-336E.pdf) (SEBU8559), pages 193 to 195.
 
 | What you do | What wears | The manual says |
 |---|---|---|
@@ -122,9 +122,9 @@ A part that reaches 100% ends the job. So does any of these:
 - Touching the truck or anything on the site
 - Running out of time, at three times the target time for the pit
 
-When a cylinder bursts, oil sprays from its seal and the arm sags on its own weight. Real oil at that pressure leaves as a fine jet that can cut skin. Ours is slower, so that you can see it.
+When a cylinder bursts, oil sprays from its seal and the arm sags on its own weight. Real oil at that pressure leaves as a fine jet that can cut skin. Here it is slower, so that you can see it.
 
-The manual gives no amounts. How much wear each mistake costs is our estimate, and it is far faster than real wear, which takes months. `VizDig.Machine.AbuseBreaksIt` checks it. Wear follows a load averaged over about 0.1 s, because a valve sheds a shorter jolt. In the game, `VizDig.Machine.Demo` 7 to 11 ram the pit's wall, slam the bucket, swing into the pit's sides, swing a load over the cab and jack the machine up. The 35° lean is the one we have not reached by driving.
+The manual gives no amounts. How much wear each mistake costs is an estimate, and it is far faster than real wear, which takes months. `VizDig.Machine.AbuseBreaksIt` checks it. Wear follows a load averaged over about 0.1 s, because a valve sheds a shorter jolt. In the game, `VizDig.Machine.Demo` 7 to 11 ram the pit's wall, slam the bucket, swing into the pit's sides, swing a load over the cab and jack the machine up. The 35° lean is the one that hasn't been reached by driving.
 
 ### Feeling it coming
 
@@ -149,7 +149,7 @@ Red Beaumont clay, the stiff, sticky clay under much of Houston. Texas builds hi
 | Cohesion in the ground | 25 kPa | In between, see below |
 | Cohesion once broken up | None | Simplified. Wet clay sticks to itself and to the bucket |
 
-Clay is much stronger when it is loaded fast than when it is loaded slowly. The same clay measures about 13 kPa over days and about 96 kPa in a quick test on fresh samples. Real ground near the surface is cracked and weathered, so we use 25 kPa. Squeezed on its own, that holds 71 kPa, in the lower half of what OSHA calls Type B soil (48 to 144 kPa). Our clay is at the easy end of what this ground can be.
+Clay is much stronger when it is loaded fast than when it is loaded slowly. The same clay measures about 13 kPa over days and about 96 kPa in a quick test on fresh samples. Real ground near the surface is cracked and weathered, so VizDig uses 25 kPa. Squeezed on its own, that holds 71 kPa, in the lower half of what OSHA calls Type B soil (48 to 144 kPa). The simulated clay is at the easy end of what this ground can be.
 
 ## Still estimates
 
@@ -162,7 +162,7 @@ Clay is much stronger when it is loaded fast than when it is loaded slowly. The 
 - How far firm ground gives under the tracks (about 1 mm at rest)
 - How strong the clay is in the ground, between two measured values
 - Bekker's numbers for how the tracks sink, which are for loose sandy loam and not clay. They are the usual textbook ones, entered from memory and not checked against the book
-- The pressure where a cylinder gives way (38 MPa), and how fast it slips. It can't be less than heavy lift, which is 38 MPa on Caterpillar's sheet. A search extract gives 38 MPa for the bucket's valve on the smaller 320 GC. We found no figure for the 336
+- The pressure where a cylinder gives way (38 MPa), and how fast it slips. It can't be less than heavy lift, which is 38 MPa on Caterpillar's sheet. A search extract gives 38 MPa for the bucket's valve on the smaller 320 GC. No figure for the 336 turned up
 - When loose dirt starts to pack (10 kPa) and how much
 - The steepest ground and tallest bank the tracks take
 - The pressure where a cylinder bursts, and all the wear figures
@@ -172,7 +172,7 @@ Clay is much stronger when it is loaded fast than when it is loaded slowly. The 
 
 - The machine can't roll over. Leaning past 35° ends the job instead.
 - Only dirt inside the pit gives way under the tracks. Dirt spilled around it is simulated, but the tracks don't feel it.
-- Packed dirt springs back more than it should, because our soil is so soft. In the test, a track that sinks 4 cm leaves a rut of 1.3 cm.
+- Packed dirt springs back more than it should, because the simulated soil is so soft. In the test, a track that sinks 4 cm leaves a rut of 1.3 cm.
 - The marks on hard ground are painted on, not pressed in.
 - Soil is much softer than real ground when squeezed, so that it can run live.
 

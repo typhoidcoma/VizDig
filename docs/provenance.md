@@ -62,7 +62,7 @@ The code for these was written for this project. None of it comes from the autho
 | Moving the soil particles | Hu, Fang, Ge, Qu, Zhu, Pradhana, Jiang. [A moving least squares material point method with displacement discontinuity and two-way rigid body coupling](https://doi.org/10.1145/3197517.3201293). ACM Transactions on Graphics 37(4), 2018 |
 | Soil friction | Klár, Gast, Pradhana, Fu, Schroeder, Jiang, Teran. [Drucker-Prager elastoplasticity for sand animation](https://doi.org/10.1145/2897824.2925906). ACM Transactions on Graphics 35(4), 2016 |
 | Ground that remembers being pressed | Krenn, Hirzinger. [SCM: A Soil Contact Model for Multi-Body System Simulations](https://elib.dlr.de/60535/). ISTVS European conference, Bremen, 2009. Also described in the [Project Chrono manual](https://api.projectchrono.org/vehicle_terrain.html) |
-| How far tracks sink | M. G. Bekker. *Introduction to Terrain-Vehicle Systems*. University of Michigan Press, 1969. Our soil values were entered from memory and still need checking against a book |
+| How far tracks sink | M. G. Bekker. *Introduction to Terrain-Vehicle Systems*. University of Michigan Press, 1969. The soil values were entered from memory and still need checking against a book |
 | Turning resistance of tracks, digging force check | Standard textbook formulas. J. Y. Wong's *Theory of Ground Vehicles* (Wiley) covers tracked vehicles |
 
 ## Borrowed code

@@ -6,7 +6,7 @@ The tech behind VizDig, in plain words. The full reasoning is in [decisions.md](
 
 | Part | Built with |
 |---|---|
-| Dirt | Our own GPU solver, a UE 5.9 plugin in [`Plugins/VizDigSoil`](../Plugins/VizDigSoil): HLSL compute shaders, scheduled by Unreal's Render Dependency Graph |
+| Dirt | A GPU solver written for this project, as a UE 5.9 plugin in [`Plugins/VizDigSoil`](../Plugins/VizDigSoil): HLSL compute shaders, scheduled by Unreal's Render Dependency Graph |
 | Machine | C++: cylinders, pumps, linkages, balance and wear |
 | Tracks on soft ground | The Soil Contact Model, on the CPU |
 | Grade and score | C++, from a scan of the simulated dirt |
@@ -54,7 +54,7 @@ It is still the same dirt. The grid adds in whole numbers, so the order doesn't 
 
 ## The machine
 
-You move oil, not joints. Each lever opens a valve, the pumps share a limited flow, and cylinder length sets the angle of each joint. Force comes from pressure and cylinder size, checked against published specs in [machine.md](machine.md).
+You move oil, not joints. Each lever opens a valve, the pumps share a limited flow, and cylinder length sets the angle of each joint. Force comes from pressure and cylinder size, checked against published specs in [machine.md](machine.md). Two cylinder bores and the balance point were set to match them.
 
 The body is one solid mass on its tracks. It leans, slides and lifts when you push too hard. Joints wear when they are overloaded, and cylinders burst when they are forced.
 
