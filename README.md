@@ -14,12 +14,13 @@ https://github.com/user-attachments/assets/a59cc021-f7bc-4bbf-948a-78716a81f3fe
 
 ![In the game: piling dirt beside the cut, with the grade map and cycle times on screen](docs/images/digging.jpg)
 
-The dirt is a real simulation, and it pushes back. Every bucket load, stalled cylinder and lifted track comes out of the physics.
+The dirt is a real simulation, and it pushes back. Bucket loads, stalled cylinders and lifted tracks are driven by the physics, and the machine is calibrated to published specs.
 
 ## Technical features
 
 **Dirt**
-- A GPU soil solver written for this project: MLS-MPM in HLSL compute shaders, up to 2.2 million particles live
+- A GPU soil solver written for this project: MLS-MPM in HLSL compute shaders
+- About 950,000 particles on level 1, and 2.2 million on levels 2 to 5. Most are at rest. Typically 100,000 to 200,000 are being simulated at once while digging
 - Red Beaumont clay, the stiff clay under Houston, with weight and friction from [Texas highway lab tests](docs/machine.md#the-dirt)
 - Undug clay stands in a bank. Digging breaks it for good, it swells to 1.22 times the size, and packs down again under a load
 - Forces go both ways: the bucket moves the dirt, and the dirt can stall the arm
@@ -71,16 +72,19 @@ That made room for finer dirt: the game went from 10 cm cells to 7.5 cm. [How th
 
 ## How well does it dig?
 
-A script digs level 1 through the same levers you use: a trench 3 x 1.5 m and 1.15 m deep. Five runs scored 84.4 to 85.9. The table is the one run with the current script. The other four used the version just before it.
+A script digs level 1 through the same levers you use: a trench 3 x 1.5 m and 1.15 m deep. Over five runs:
 
-| | |
-|---|---|
-| Score | 85.9 out of 100 |
-| Area within 5 cm | 79%. Passing takes 60% |
-| RMS grade error | 5.2 cm |
-| Dug outside the lines | 0.23 m³. The limit is 1.2 m³ |
-| Dirt moved | 10.7 t in 17 buckets |
-| Time | 5 min 12 s |
+| | Median | Range |
+|---|---|---|
+| Score, out of 100 | 84.9 | 84.4 to 85.9 |
+| Area within 5 cm (passing takes 60%) | 77% | 77 to 79% |
+| RMS grade error | 5.6 cm | 5.2 to 5.7 cm |
+| Dug outside the lines (the limit is 1.2 m³) | 0.22 m³ | 0.21 to 0.23 m³ |
+| Dirt moved | 10.8 t | 10.7 to 11.2 t |
+| Buckets | 17 | 16 to 18 |
+| Time | 5 min 7 s | 5 min 4 s to 5 min 12 s |
+
+Four runs used the script just before its last change. The one with the current script scored 85.9.
 
 Earlier versions of this table showed a different job, a wide, shallow pit scored at 3 cm, where the script got 55%. Level 1 has used 5 cm since the levels were added, and it tightens to 2.5 cm by level 5. The pass mark was 80% until the script kept missing it. It is now 60% on every level.
 
@@ -95,13 +99,15 @@ In one run each, it also passes levels 2 and 3, with 75.5 and 76.1. It misses le
 | Boom, ground to full height | 3.5 s | 3.3 to 4.1 s, Komatsu PC350-7 |
 | Rated lift over the front, 7.5 m out (balance set to match) | 10,750 kg | 10,750 to 10,950 kg, Cat 336 |
 
+The boom's cylinders were also resized to use as much oil as Cat's, which sets how fast it moves.
+
 [All the numbers, where they came from, and which are estimates](docs/machine.md)
 
 ## What it can't do yet
 
 - Soil cells are 7.5 cm, so the teeth don't leave separate grooves.
 - The soil squashes more than real ground does. That's what lets it run live.
-- The cab lidar can't judge a deep trench yet. On that level 1 run it saw 42% on grade, where the true ground had 79%.
+- The cab lidar can't judge a deep trench yet. On one level 1 run it saw 42% on grade, where the true ground had 79%.
 - Only dirt in the pit gives way under the tracks.
 - The machine can lean, but it can't roll over.
 - Loading a truck works, but it is off for now. `VizDig.Truck 1` in the console brings it back, on a fixed path.

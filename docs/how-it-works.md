@@ -17,7 +17,7 @@ The tech behind VizDig, in plain words. The full reasoning is in [decisions.md](
 
 ## The dirt
 
-The dirt is up to 2.2 million particles. Each stands for a small block of clay, 3.75 cm on a side. The method is MLS-MPM, the material point method. Every step does three things:
+The dirt is about 950,000 particles on level 1 and 2.2 million on levels 2 to 5. Most of them are at rest, and typically 100,000 to 200,000 are being simulated at once while digging. The most logged so far is 575,000. Each stands for a small block of clay, 3.75 cm on a side. The method is MLS-MPM, the material point method. Every step does three things:
 
 1. **Particles to grid.** Each particle adds its mass, motion and stress to the 27 grid points around it.
 2. **Grid.** Gravity, the bucket, the tracks and the pit walls change how each grid point moves.

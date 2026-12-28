@@ -7,7 +7,7 @@ Newest first. Each entry says what was decided and why. Older ones are kept as w
 The simulated dirt is a box cut out of the site. Its undug clay only rested against the edge of that box, so the whole block could shift as the bucket worked, and its sides fell into the trench. Real clay goes on past the edge.
 
 - **Undug dirt within a cell of the box's edge is now held in place** until it is strained enough to break. Dug dirt still moves freely there.
-- **It helps in full digs.** The same script on level 1 scored 84.9, 85.1 and 84.4 with this rule, in about 305 s each time. Without it, one run took 391 s and scored 68.0, and another wasn't done after 330 s.
+- **It seems to help in full digs, but the evidence is thin.** The same script on level 1 scored 84.9, 85.1 and 84.4 with this rule, in about 305 s each time. Without it, one run took 391 s and scored 68.0, and another took 326 s and scored 84.2.
 - **It doesn't stop every cave-in.** A script with more finishing passes still lost a side in one of two runs with the rule in, and scored 72.4 and 81.6.
 - A replay of the bucket's path alone showed no difference, so this rests on a handful of full runs.
 
