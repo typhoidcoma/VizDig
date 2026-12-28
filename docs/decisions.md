@@ -2,6 +2,22 @@
 
 Newest first. Each entry says what was decided and why. Older ones are kept as written, so some describe things a newer entry has replaced.
 
+## 2026-12-28: The script can dig by its sensors
+
+The scripted dig used to read the exact ground, which no real machine can. Now it can go by a lidar map, the bucket's own path and a measured position instead. Exact ground stays the default, and the score always uses it.
+
+- A lidar on the roof can't see the near part of a trench's floor, because the rim is in the way. A second one at the same height can't either. The bucket has been there, so its path fills in what no lidar sees.
+- The path is the lip's, not the tips of the teeth. Dirt is left standing between the teeth, and going by the tips read 5 to 9 cm too deep.
+- Dirt that falls back after the bucket leaves goes unseen from the roof, so with roof lidars the near end of the map reads 10 to 15 cm too deep.
+- The first map dropped to every low reading at once but needed several matching ones to rise. Steep walls give readings that jump around, so the trench came out too wide. Readings of ground in view are now averaged both ways, and only a jump of more than 25 cm has to be seen for half a second.
+- Arm parts and falling dirt were also taken for ground. Points on any part of the machine are now left out.
+- The cameras on the roof rail now work, but only while recording. Each pixel is labeled by drawing the picture's depth again without the dirt, the machine or the truck, and seeing what changed.
+- On level 1, two lidars add about 0.7 ms a frame and recording 0.4 ms more, on an RTX 3090. The slowest 1% of frames goes from 16 to 19 ms, and to 22 ms while recording.
+- Two lidars are the default: one on the front corner of the cab roof, one under the boom. A [research excavator in Korea](https://dongjaelee95.github.io/files/2024RAM.pdf) pairs a cab lidar with one under the boom for the same reason, and [ETH Zurich's](https://www.vision-systems.com/embedded/article/55017241/autonomous-excavator-builds-retaining-wall) has one on its arm.
+- The boom lidar moves with the boom, so it also takes on the error in the boom's measured angle. The bucket and stick stay at least 1 m clear of it.
+- On level 1, with three sets of sensor errors, the boom spot scored 83.4 to 84.5, the roof's other corner 79.2 to 82.8, and a single roof lidar 55.5 to 77.7. The runs are in [soil-test.md](soil-test.md#digging-by-sensors).
+- The lidar view colors the ground around the dig by which lidar saw it.
+
 ## 2026-12-28: Dug dirt no longer vanishes after a long dig
 
 After a long dig by hand, a corner of the pit went missing and flickered. The dirt was still there. It just wasn't drawn.

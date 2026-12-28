@@ -2,6 +2,7 @@
 #include "MachineFeel.h"
 
 #include "Algo/Sort.h"
+#include "CabCamera.h"
 #include "CabLidar.h"
 
 #include "Camera/CameraTypes.h"
@@ -23,11 +24,15 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "MachineSound.h"
+#include "SensorRecorder.h"
 #include "SiteEffects.h"
 #include "SiteLayout.h"
 #include "SoilPit.h"
 
 static TAutoConsoleVariable<int32> CVarStart(TEXT("VizDig.Machine.Start"), -1, TEXT("Where the machine starts. -1: a new random place on the pad each time. 0: in place to dig. Any other number: that start, the same every time."));
+static TAutoConsoleVariable<int32> CVarSense(TEXT("VizDig.Script.Sense"), 0, TEXT("What the scripted dig goes by. 0: the simulation's own ground and the machine's exact pose. 1: the lidar's map, and the machine's sensors with their errors. 2: the same, and where its bucket has been."));
+static TAutoConsoleVariable<int32> CVarSenseSeed(TEXT("VizDig.Sense.Seed"), 1, TEXT("Picks the errors of the machine's sensors. The same number gives the same errors."));
+static TAutoConsoleVariable<int32> CVarLidarOnBoom(TEXT("VizDig.Lidar.OnBoom"), 1, TEXT("Where the second lidar is. 1: under the boom, looking into the cut. 0: the other front corner of the cab roof. Set it before pressing Play."));
 static TAutoConsoleVariable<int32> CVarView(TEXT("VizDig.Machine.View"), 0, TEXT("The view to start in. 0: around the machine. 1: the operator's. 2: the bucket."));
 static TAutoConsoleVariable<int32> CVarLevel(TEXT("VizDig.Level"), 1, TEXT("How hard the next job is, from 1 to 5. Sets how far off the machine starts, and how big, deep, sloped and exact the dig is."));
 static TAutoConsoleVariable<float> CVarRumble(TEXT("VizDig.Rumble"), 1.f, TEXT("How strongly the controller shakes with the machine. 0 turns it off."));
@@ -246,6 +251,72 @@ namespace
 		for (const FVector2D& P : BucketOutline) { Visit(Carry(About(P, K.Joint, BucketAngle)), BucketHalfWidth); }
 		for (const FVector2D& P : StickOutline) { Visit(Carry(P), StickHalfWidth); }
 	}
+}
+
+AExcavator::ESenseBy AExcavator::GetSenseBy()
+{
+	return ESenseBy(FMath::Clamp(CVarSense.GetValueOnGameThread(), 0, 2));
+}
+
+int32 AExcavator::GetSenseSeed()
+{
+	return CVarSenseSeed.GetValueOnGameThread();
+}
+
+bool AExcavator::IsLidarOnBoom()
+{
+	return CVarLidarOnBoom.GetValueOnGameThread() != 0;
+}
+
+double AExcavator::BoomDegrees(double BoomLength)
+{
+	return FMath::RadiansToDegrees(BoomLinkage.AngleAt(BoomLength));
+}
+
+FTransform AExcavator::AsSensed(const FTransform& Exact, bool bOnBoom) const
+{
+	const USceneComponent* House = FindPart(TEXT("House"));
+	const USceneComponent* Boom = FindPart(TEXT("Boom"));
+	if (!IsSensing() || !House || !Boom)
+	{
+		return Exact;
+	}
+	const FMachinePose True = GetPose(), Sensed = GetMeasuredPose();
+	const FTransform& Turns = House->GetComponentTransform();
+	FTransform OnHouse = Exact.GetRelativeTransform(Turns);
+	if (bOnBoom)
+	{
+		// What rides on the boom is also off by the boom's own error.
+		const double Off = BoomLinkage.AngleAt(Sensed.Lengths.X) - BoomLinkage.AngleAt(True.Lengths.X);
+		OnHouse = Exact.GetRelativeTransform(Boom->GetComponentTransform()) * FTransform(FQuat(FVector::XAxisVector, Off)) * Boom->GetComponentTransform().GetRelativeTransform(Turns);
+	}
+	return OnHouse * FTransform(FRotator(0.0, Sensed.Swing - True.Swing, 0.0)) * Turns.GetRelativeTransform(True.Machine) * Sensed.Machine;
+}
+
+void AExcavator::TraceBucket()
+{
+	if (!IsSensing() || GetSenseBy() == ESenseBy::Lidar || !Pit.IsValid() || !Lidars[0] || GroundMap->SeenAt.IsEmpty())
+	{
+		return;
+	}
+	const FMachinePose Pose = GetMeasuredPose();
+	const FTransform ToPit = Pose.Machine.GetRelativeTransform(Pit->Soil->GetComponentTransform());
+	// The cut itself. The side cutters reach a little further.
+	constexpr double CutHalfWidth = 72.0;
+	TArray<FVector, TInlineAllocator<16>> Left, Right;
+	VisitOutline(Pose.Lengths.X, Pose.Lengths.Y, Pose.Lengths.Z, [&](const FVector2D& P, double HalfWidth)
+	{
+		if (HalfWidth == BucketHalfWidth)
+		{
+			Left.Add(ToPit.TransformPosition(ToMachine(BucketX + CutHalfWidth, P, Pose.Swing)) / 100.0);
+			Right.Add(ToPit.TransformPosition(ToMachine(BucketX - CutHalfWidth, P, Pose.Swing)) / 100.0);
+		}
+	});
+	// The first point is the tips of the teeth and the second the lip. Dirt is left standing between the teeth, so the ground there counts as
+	// cut no deeper than the lip.
+	Left[0].Z = FMath::Max(Left[0].Z, Left[1].Z);
+	Right[0].Z = FMath::Max(Right[0].Z, Right[1].Z);
+	GroundMap->AddBucket(Left, Right, Lidars[0]->GetTime());
 }
 
 bool AExcavator::IsShortDemo()
@@ -1359,10 +1430,10 @@ void AExcavator::BeginPlay()
 	}
 	GradeScript = MakeShared<FGradeScript>();
 	GoToStart(StartsInPlace());
-	AddLidar();
+	AddLidars();
 }
 
-void AExcavator::AddLidar()
+void AExcavator::AddLidars()
 {
 	USceneComponent* House = FindPart(TEXT("House"));
 	if (!House || !Pit.IsValid())
@@ -1371,37 +1442,78 @@ void AExcavator::AddLidar()
 	}
 	// On a bracket off the front corner of the cab roof, on the door side, leaning out over the dig. Retrofit kits on real machines sit here.
 	const FVector Mount(74, -34, 88);
-	Lidar = NewObject<UCabLidar>(this, TEXT("CabLidar"));
-	Lidar->SetupAttachment(House);
-	// The scanned part of its turn faces the middle of the machine's reach, not straight ahead of the corner.
-	Lidar->SetRelativeLocationAndRotation(Mount - HousePivot, FRotator(-35, 105, 0));
-	Lidar->RegisterComponent();
-	Lidar->Start(*Pit, FindPart(TEXT("Bucket")));
+	// The second one is under the boom, turning about an axis across it, so it looks down into a cut the roof's lidar sees only the far side of.
+	// Research machines carry one there. The bucket and stick never come within a meter of it.
+	const bool bOnBoom = IsLidarOnBoom();
+	USceneComponent* Boom = FindPart(TEXT("Boom"));
+	const FVector Mounts[2] = { Mount, bOnBoom ? FVector(-121, 200, 104) : FVector(-30, -34, 88) };
+	const FRotator Aims[2] = { FRotator(-35, 105, 0), bOnBoom ? FRotator(-50, 90, 90) : FRotator(-35, 90, 0) };
+	USceneComponent* const Parents[2] = { House, bOnBoom ? Boom : House };
+	const FVector Pivots[2] = { HousePivot, bOnBoom ? BoomPivot : HousePivot };
+	GroundMap = MakeShared<FLidarMap>();
+	for (int32 I = 0; I < FMath::Max(1, UCabLidar::Count()); ++I)
+	{
+		Lidars[I] = NewObject<UCabLidar>(this, I == 0 ? TEXT("CabLidar") : TEXT("SecondLidar"));
+		Lidars[I]->SetupAttachment(Parents[I]);
+		// The scanned part of its turn faces the middle of the machine's reach, not straight ahead of the corner.
+		Lidars[I]->SetRelativeLocationAndRotation(Mounts[I] - Pivots[I], Aims[I]);
+		Lidars[I]->RegisterComponent();
+		Lidars[I]->Start(*Pit, FindPart(TEXT("Bucket")), GroundMap.ToSharedRef(), I);
+	}
 
 	UStaticMesh* Round = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	const auto Finish = [&](const TCHAR* Like) { const UStaticMeshComponent* Part = Cast<UStaticMeshComponent>(FindPart(Like)); return Part ? Part->GetMaterial(0) : nullptr; };
 	UMaterialInterface* Steel = Finish(TEXT("SM_polySurface825"));
 	UMaterialInterface* Dark = Finish(TEXT("SM_polySurface821"));
 	// From one end to the other, in model space.
-	const auto Tube = [&](const FVector& From, const FVector& To, double Across, UMaterialInterface* Material)
+	const auto Tube = [&](const FVector& From, const FVector& To, double Across, UMaterialInterface* Material, int32 On = 0)
 	{
 		UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(this);
-		Part->SetupAttachment(House);
+		Part->SetupAttachment(Parents[On]);
 		Part->SetStaticMesh(Round);
-		Part->SetRelativeLocationAndRotation(0.5 * (From + To) - HousePivot, FRotationMatrix::MakeFromZ(To - From).Rotator());
+		Part->SetRelativeLocationAndRotation(0.5 * (From + To) - Pivots[On], FRotationMatrix::MakeFromZ(To - From).Rotator());
 		Part->SetRelativeScale3D(FVector(Across, Across, (To - From).Size()) / 100.0);
 		Part->SetMaterial(0, Material);
 		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Part->RegisterComponent();
-		Lidar->HideComponent(Part);
+		for (UCabLidar* Lidar : Lidars)
+		{
+			if (Lidar) { Lidar->HideComponent(Part); }
+		}
 	};
 	const FVector Lean = FRotator(-35, 90, 0).RotateVector(FVector::UpVector);
-	Tube(Mount - Lean * 4.5, Mount + Lean * 4.5, 9.0, Dark);
-	Tube(Mount - Lean * 8.0, Mount - Lean * 4.5, 11.0, Steel);
+	if (bOnBoom && Lidars[1])
+	{
+		// On its side, held by a bracket on the boom's underside.
+		const FVector Side(1, 0, 0);
+		Tube(Mounts[1] - Side * 4.5, Mounts[1] + Side * 4.5, 9.0, Dark, 1);
+		Tube(Mounts[1] + Side * 4.5, Mounts[1] + Side * 8.0, 11.0, Steel, 1);
+		Tube(Mounts[1] + Side * 6.5, Mounts[1] + Side * 6.5 + FVector(0, 0, 24), 5.0, Steel, 1);
+	}
+	for (int32 I = 0; I < (bOnBoom ? 1 : 2) && Lidars[I]; ++I)
+	{
+		Tube(Mounts[I] - Lean * 4.5, Mounts[I] + Lean * 4.5, 9.0, Dark);
+		Tube(Mounts[I] - Lean * 8.0, Mounts[I] - Lean * 4.5, 11.0, Steel);
+		Tube(FVector(I == 0 ? 68 : -24, -72, 89), Mounts[I] - Lean * 7.0, 4.0, Steel);
+	}
+	if (FSensorRecorder::IsAsked())
+	{
+		Recorder = MakeShared<FSensorRecorder>();
+		// One beside each lidar. On the rail along the roof, the roof would be in the way.
+		for (int32 I = 0; I < 2; ++I)
+		{
+			const FVector At = Mounts[I] + (I == 0 ? FVector(-16, 4, 4) : bOnBoom ? FVector(-16, 0, 0) : FVector(16, 4, 4));
+			UCabCamera* Camera = NewObject<UCabCamera>(this, I == 0 ? TEXT("CabCamera") : TEXT("SecondCamera"));
+			Camera->SetupAttachment(Parents[I]);
+			Camera->SetRelativeLocationAndRotation(At - Pivots[I], I == 1 && bOnBoom ? FRotator(-50, 90, 0) : FRotator(-32, I == 0 ? 105 : 95, 0));
+			Camera->RegisterComponent();
+			Camera->Start(Pit->Soil, this, Truck.Get());
+			Cameras.Add(Camera);
+		}
+	}
 	// The rail along the roof's edge, its feet, and the arm that holds the lidar out in front.
 	const FVector Front(68, -72, 89), Back(68, -226, 89);
 	Tube(Back, Front, 10.0, Steel);
-	Tube(Front, Mount - Lean * 7.0, 4.0, Steel);
 	for (const double Along : { 0.12, 0.88 })
 	{
 		const FVector Foot = FMath::Lerp(Back, Front, Along);
@@ -1430,6 +1542,7 @@ void AExcavator::GoToStart(bool bAtWork)
 		}
 	}
 	SetActorTransform(At);
+	Sense.Reset(GetSenseSeed());
 	Route.Reset();
 	bDroveIn = false;
 	LoadStart();
@@ -1448,6 +1561,7 @@ void AExcavator::GoToStart(bool bAtWork)
 void AExcavator::EndPlay(const EEndPlayReason::Type Reason)
 {
 	WriteLog();
+	Recorder.Reset();
 	Super::EndPlay(Reason);
 }
 
@@ -1696,6 +1810,12 @@ void AExcavator::Do(EOperatorCommand Command)
 	}
 	DemoTime = 0.0;
 	DemoLoads = 0;
+	if (Recorder)
+	{
+		// The last one is closed first.
+		Recorder.Reset();
+		Recorder = MakeShared<FSensorRecorder>();
+	}
 	GradeScript->Reset();
 	if (Pit.IsValid())
 	{
@@ -2060,6 +2180,11 @@ void AExcavator::Tick(float DeltaSeconds)
 			}
 		}
 	}
+	{
+		const FCylinderSpeeds Top = GetSpeeds();
+		Sense.Update(Dt, FMath::Max(FMath::Max(FMath::Abs(BoomAxis.Speed) / Top.At(0, BoomAxis.Speed), FMath::Abs(StickAxis.Speed) / Top.At(1, StickAxis.Speed)),
+			FMath::Max(FMath::Abs(BucketAxis.Speed) / Top.At(2, BucketAxis.Speed), FMath::Abs(SwingAxis.Speed) / SwingSpeed)));
+	}
 	bAssisting = false;
 	double AboveGrade = 0.0;
 	const bool bAssistWorks = bAssist && !bAssistPressed && !IsScripted() && Job.IsValid() && Job->GetBucketAboveTarget(AboveGrade);
@@ -2084,7 +2209,8 @@ void AExcavator::Tick(float DeltaSeconds)
 	}
 	else if ((DemoKind == 3 || DemoKind == 12) && Job.IsValid())
 	{
-		Levers = GradeScript->Update(Dt, *this, *Job, Truck.Get(), FVector(BoomLength, StickLength, BucketLength), Swing);
+		const bool bPerfect = GetSenseBy() == ESenseBy::PerfectGround || !GroundMap;
+		Levers = GradeScript->Update(Dt, *this, *Job, Truck.Get(), bPerfect ? GetPose() : GetMeasuredPose(), bPerfect ? Job->GetGround() : GroundMap->Ground);
 	}
 	else if (DemoKind != 0)
 	{
@@ -2138,6 +2264,13 @@ void AExcavator::Tick(float DeltaSeconds)
 	for (int32 Slice = 0; Slice < Slices && (bFailed || !Job.IsValid() || !Job->HasFailed()); ++Slice)
 	{
 		Work(Dt / Slices, Levers);
+	}
+	TraceBucket();
+	if (Recorder && Job.IsValid() && GroundMap && Lidars[0])
+	{
+		TArray<UCabLidar*, TInlineAllocator<2>> Scanning;
+		for (int32 I = 0; I < UCabLidar::Count() && I < 2 && Lidars[I]; ++I) { Scanning.Add(Lidars[I]); }
+		Recorder->Update(DeltaSeconds, *this, *Job, Scanning, ObjectPtrDecay(Cameras), *GroundMap);
 	}
 	DustFromBucket(Dt);
 	TrickleFromBucket(Dt);

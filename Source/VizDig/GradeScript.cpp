@@ -131,7 +131,7 @@ void FGradeScript::PlanStations(const AExcavator& Machine, const AGradeJob& Job,
 	const FBox2D Area = Job.GetTarget().Area;
 	const FTransform ToWorld = Job.GetPit()->Soil->GetComponentTransform();
 	Ahead = FVector2D(ToWorld.GetUnitAxis(EAxis::X)).GetSafeNormal();
-	Ahead *= (Ahead | FVector2D(Machine.GetActorForwardVector())) < 0.0 ? -1.0 : 1.0;
+	Ahead *= (Ahead | FVector2D(Pose.Machine.GetUnitAxis(EAxis::X))) < 0.0 ? -1.0 : 1.0;
 	FBox2D Box(ForceInit);
 	Box += ToPlan(ToWorld.TransformPosition(FVector(Area.Min * 100.0, 0.0)));
 	Box += ToPlan(ToWorld.TransformPosition(FVector(Area.Max * 100.0, 0.0)));
@@ -145,7 +145,7 @@ void FGradeScript::PlanStations(const AExcavator& Machine, const AGradeJob& Job,
 	constexpr double ToLine = LaneHalfWidth + 5.0;
 	if (Truck)
 	{
-		Columns.Add({ ToPlan(Machine.GetActorLocation()).Y, Box.Min.Y, Box.Max.Y });
+		Columns.Add({ ToPlan(Pose.Machine.GetLocation()).Y, Box.Min.Y, Box.Max.Y });
 	}
 	else if (Job.IsTrench())
 	{
@@ -188,8 +188,8 @@ void FGradeScript::PlanStations(const AExcavator& Machine, const AGradeJob& Job,
 
 bool FGradeScript::Drive(const AExcavator& Machine, const ADumpTruck* Truck, const FVector& Lengths, double Swing, FExcavatorLevers& Out)
 {
-	const FVector2D Here = ToPlan(Machine.GetActorLocation()), To = Stations[Station].Stand;
-	const double Yaw = FMath::RadiansToDegrees(FMath::Atan2(ToPlan(Machine.GetActorForwardVector()).Y, ToPlan(Machine.GetActorForwardVector()).X));
+	const FVector2D Here = ToPlan(Pose.Machine.GetLocation()), To = Stations[Station].Stand;
+	const double Yaw = FMath::RadiansToDegrees(FMath::Atan2(ToPlan(Pose.Machine.GetUnitAxis(EAxis::X)).Y, ToPlan(Pose.Machine.GetUnitAxis(EAxis::X)).X));
 	if (!bSetOff)
 	{
 		bSetOff = true;
@@ -252,9 +252,9 @@ bool FGradeScript::Drive(const AExcavator& Machine, const ADumpTruck* Truck, con
 
 void FGradeScript::PlanLanes(const AExcavator& Machine, const AGradeJob& Job)
 {
-	const FSoilHeightfield& Ground = Job.GetGround();
+	const FSoilHeightfield& Ground = Known;
 	const FGradeTarget Target = Job.GetTarget();
-	const FTransform ToMachine = Job.GetPit()->Soil->GetComponentTransform() * Machine.GetActorTransform().Inverse();
+	const FTransform ToMachine = Job.GetPit()->Soil->GetComponentTransform() * Pose.Machine.Inverse();
 	/** Swing angles at which the bucket passes over a cell, in degrees. */
 	struct FCell { int32 Index; FVector2D P; double Low, High; };
 	TArray<FCell> Open;
@@ -278,7 +278,7 @@ void FGradeScript::PlanLanes(const AExcavator& Machine, const AGradeJob& Job)
 	// A trench is a bucket wide. The bulk comes out down its middle, clear of the sides. To finish, two lanes a little to each side of that
 	// clear both edges.
 	const double ToSide = Here.bRough ? 0.0 : 2.0;
-	const double Lean = Job.IsTrench() ? FMath::RadiansToDegrees(ToSide / (ToPlan(Machine.GetActorLocation()) - FVector2D(Here.Part.GetCenter().X, ToPlan(Machine.GetActorLocation()).Y)).Size()) : 0.0;
+	const double Lean = Job.IsTrench() ? FMath::RadiansToDegrees(ToSide / (ToPlan(Pose.Machine.GetLocation()) - FVector2D(Here.Part.GetCenter().X, ToPlan(Pose.Machine.GetLocation()).Y)).Size()) : 0.0;
 	// Fewest lanes that cover every cell: each goes as far right as it can and still cover the leftmost open cell.
 	while (Open.Num() > 0)
 	{
@@ -305,7 +305,7 @@ void FGradeScript::PlanLanes(const AExcavator& Machine, const AGradeJob& Job)
 			}
 		}
 		// Swung to the side, one corner of the teeth gets to the line first.
-		const FVector2D At = ToPlan(Machine.GetActorLocation());
+		const FVector2D At = ToPlan(Pose.Machine.GetLocation());
 		Lane.bNearWall = Here.bNearWall;
 		Lane.bFarWall = Here.bFarWall;
 		const double Left = (BucketRight - BucketHalfWidth) * Forward.Y, Right = (BucketRight + BucketHalfWidth) * Forward.Y;
@@ -373,7 +373,7 @@ void FGradeScript::StartLoading(const AExcavator& Machine, const ADumpTruck* Tru
 	if (!Truck)
 	{
 		double Step = 0.0;
-		Spot = PileFrom(ToPlan(Machine.GetActorLocation()).Y - PileAcross, DumpSwing, Step);
+		Spot = PileFrom(ToPlan(Pose.Machine.GetLocation()).Y - PileAcross, DumpSwing, Step);
 		DumpSwing += (Buckets % 3) * Step;
 	}
 	else
@@ -481,7 +481,7 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	{
 		PlanLanes(Machine, Job);
 	}
-	const FSoilHeightfield& Ground = Job.GetGround();
+	const FSoilHeightfield& Ground = Known;
 	const FGradeTarget Target = Job.GetTarget();
 	FLane* Lane = nullptr;
 	const int32 MostPasses = MaxFinalPasses + (100.0 * Target.Depth > TallBank ? MoreForTallBanks + (Job.IsTrench() ? 0 : MoreForWidePits) : 0);
@@ -549,7 +549,7 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	UE_LOG(LogTemp, Display, TEXT("Grade script pass: station %d lane %d, %s, %.1f cm and %.2f m3 left, %.0f kg aboard, %.1f%% on grade, %.2f m3 past the lines"), Station + 1, Current + 1, bShave ? TEXT("shave") : bFinal ? TEXT("to grade") : TEXT("layer"), Left, MostCut, LoadKg, 100.0 * Job.GetResult().InTolerance, Job.GetResult().OutsideM3);
 	const double Above = (bFinal ? (bShave ? SpareCm : LeaveCm) : Left - LayerCm) + AExcavator::CutsBelowCm;
 	// The cut runs parallel to the finished surface, which may slope.
-	const FTransform ToPit = Machine.GetActorTransform() * Job.GetPit()->Soil->GetComponentTransform().Inverse();
+	const FTransform ToPit = Pose.Machine * Job.GetPit()->Soil->GetComponentTransform().Inverse();
 	const auto Floor = [&](double Reach)
 	{
 		const FVector2D P(FMath::Cos(FMath::DegreesToRadians(At)) * Reach, FMath::Sin(FMath::DegreesToRadians(At)) * Reach);
@@ -559,7 +559,7 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	// Top speed over average speed.
 	const auto Peak = [](EPace Pace) { return Pace == EPace::Steady ? 1.0 : Pace == EPace::SlowToStop ? 2.0 : Pace == EPace::Brisk ? 1.25 : 1.5; };
 	// Below ground no part of the bucket goes past the lines, whatever the move. Its back reaches much further than its teeth.
-	const FVector2D Stands = ToPlan(Machine.GetActorLocation());
+	const FVector2D Stands = ToPlan(Pose.Machine.GetLocation());
 	const double Along = FMath::Cos(FMath::DegreesToRadians(At)), Skew = FMath::Sin(FMath::DegreesToRadians(At));
 	const double Corners[2] = { (BucketRight - BucketHalfWidth) * Skew, (BucketRight + BucketHalfWidth) * Skew };
 	const double MostOut = Lane->bFarWall ? Far : (Whole.Max.X - Stands.X + PastSquareWall + FMath::Min(Corners[0], Corners[1])) / Along;
@@ -692,8 +692,19 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	return true;
 }
 
-FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGradeJob& Job, ADumpTruck* Truck, const FVector& Lengths, double Swing)
+FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGradeJob& Job, ADumpTruck* Truck, const FMachinePose& InPose, const FSoilHeightfield& InGround)
 {
+	Pose = InPose;
+	const FVector Lengths = Pose.Lengths;
+	const double Swing = Pose.Swing;
+	if (Known.Version != InGround.Version || Known.HeightsM.Num() != InGround.HeightsM.Num())
+	{
+		Known = InGround;
+		for (float& Height : Known.HeightsM)
+		{
+			Height = FMath::IsFinite(Height) ? Height : 0.f;
+		}
+	}
 	const bool bTruckAway = Truck && !Truck->IsParked();
 	const double SwingRate = Dt > 0.0 ? (Swing - SeenSwing) / Dt : 0.0;
 	SeenSwing = Swing;
@@ -703,7 +714,7 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 	}
 	if (Next >= Keys.Num() && !bDone && Job.GetStage() != EJobStage::Done)
 	{
-		if (Job.GetGround().HeightsM.Num() == 0)
+		if (Known.HeightsM.Num() == 0)
 		{
 			// The first scan hasn't come in yet.
 		}
@@ -725,7 +736,7 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 			{
 				return Levers;
 			}
-			const double Left = FVector2D::Distance(ToPlan(Machine.GetActorLocation()), Stations[Station].Stand);
+			const double Left = FVector2D::Distance(ToPlan(Pose.Machine.GetLocation()), Stations[Station].Stand);
 			UE_LOG(LogTemp, Display, TEXT("Grade script reached station %d in %.1f s, off by %.0f cm"), Station + 1, DriveTime, Left);
 			constexpr double CloseEnough = 40.0;
 			if (Left > CloseEnough)
@@ -786,8 +797,8 @@ FExcavatorLevers FGradeScript::Update(double Dt, const AExcavator& Machine, AGra
 	}
 	{
 		const double Blend = 1.0 - FMath::Exp(-Dt / 0.25), Facing = FMath::DegreesToRadians(Swing);
-		StandsUp += Blend * (Machine.GetActorLocation().Z - Job.GetPit()->GetActorLocation().Z - StandsUp);
-		Rises += Blend * (Machine.GetActorTransform().TransformVectorNoScale(FVector(FMath::Cos(Facing), FMath::Sin(Facing), 0.0)).Z - Rises);
+		StandsUp += Blend * (Pose.Machine.GetLocation().Z - Job.GetPit()->GetActorLocation().Z - StandsUp);
+		Rises += Blend * (Pose.Machine.TransformVectorNoScale(FVector(FMath::Cos(Facing), FMath::Sin(Facing), 0.0)).Z - Rises);
 	}
 	const FKey Start = Next > 0 ? Keys[Next - 1] : FKey{ 0.0, LastTarget, LastSwing, false, FVector::ZeroVector };
 	const FKey& Key = Keys[Next];

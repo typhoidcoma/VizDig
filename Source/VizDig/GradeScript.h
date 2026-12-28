@@ -14,13 +14,14 @@ class AGradeJob;
  * Each pass goes to the lane with the most left to cut that still fits in the bucket. Like an operator, it keeps a light
  * bucket in the cut and takes another pass instead of swinging a few shavings away.
  * It only moves the levers, so the machine's speed, strength and limits apply as they do to a person.
- * It is a script, not autonomy: it uses the measured ground to choose a lane and to stop, and nothing else.
+ * It is a script, not autonomy: it uses a map of the ground to choose a lane and to stop, and nothing else.
+ * That map and the machine's pose are either the simulation's own or what the machine's sensors make of them. What is in the bucket is always exact.
  */
 class FGradeScript
 {
 public:
-	/** Lengths are the boom, stick and bucket cylinders. */
-	FExcavatorLevers Update(double Dt, const AExcavator& Machine, AGradeJob& Job, ADumpTruck* Truck, const FVector& Lengths, double Swing);
+	/** InPose and InGround are what the script is allowed to know of the machine and the pit. Ground that isn't a number hasn't been seen, and counts as not dug. */
+	FExcavatorLevers Update(double Dt, const AExcavator& Machine, AGradeJob& Job, ADumpTruck* Truck, const FMachinePose& InPose, const FSoilHeightfield& InGround);
 	void Reset() { *this = FGradeScript(); }
 
 	/** Where a load goes, and the arm's poses on the way there. */
@@ -36,6 +37,8 @@ public:
 	};
 
 private:
+	FMachinePose Pose;
+	FSoilHeightfield Known;
 	/** How a move spreads its speed. Heavy arms need the ends eased, or they run past the turn. */
 	enum class EPace : uint8 { Steady, SpeedUp, SlowToStop, EaseBothEnds, Brisk };
 	struct FKey

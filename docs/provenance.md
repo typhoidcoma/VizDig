@@ -75,6 +75,20 @@ The code for these was written for this project. None of it comes from the autho
 
 The spec sheets and tables are listed under [Sources in machine.md](machine.md#sources).
 
+## Sensor errors
+
+All are one standard deviation. They stand in for a typical machine-control kit, not a particular machine.
+
+| Error | Size | Source |
+|---|---|---|
+| Position, level | 0.8 cm | [CHCNAV TX73 datasheet](https://machine-control.chcnav.com/dam/jcr:22db312b-dc19-4aff-bb75-2e15860b0932/TX73_DS-EN.pdf): 8 mm + 1 ppm RTK |
+| Position, height | 1.5 cm | Same sheet: 15 mm + 1 ppm |
+| Tilt, standing still | 0.05° | Same sheet, IS300 tilt sensor |
+| Tilt, moving | 0.1° | Same sheet |
+| Heading and swing | 0.1° each | Assumption |
+| How fast the errors drift | 60 s for position, 0.3 s for tilt | Assumption |
+| Lidar range | 2 cm | See [decisions](decisions.md) |
+
 ## Tools
 
 Unreal Engine 5.9 by Epic Games, with its PCG, Procedural Mesh and TextureVariation features. The site props built for this project were made in Blender.

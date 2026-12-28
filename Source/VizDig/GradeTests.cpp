@@ -1,6 +1,8 @@
 #include "CabLidar.h"
 #include "CycleTimer.h"
+#include "Excavator.h"
 #include "Grade.h"
+#include "SensorRecorder.h"
 #include "SoilSimulation.h"
 
 #include "Misc/AutomationTest.h"
@@ -259,6 +261,152 @@ bool FLidarMapTest::RunTest(const FString&)
 	Scan(-0.5, 9.0);
 	Check = Map.Check(Truth, Target, 3.0, 9.0);
 	TestTrue(FString::Printf(TEXT("Up to date again: %.2f cm"), Check.RmsCm), Check.RmsCm < 2.0);
+	// Dirt in the air is not ground. Dirt that stays is.
+	Scan(-0.2, 10.0);
+	Scan(-0.5, 10.1);
+	TestTrue(TEXT("One high look is not believed"), Map.Check(Truth, Target, 3.0, 10.1).RmsCm < 2.0);
+	Scan(-0.2, 11.0);
+	Scan(-0.2, 11.3);
+	TestTrue(TEXT("Nor two in a row"), Map.Check(Truth, Target, 3.0, 11.3).RmsCm < 2.0);
+	Scan(-0.2, 11.6);
+	// It starts from the lowest of those looks, so a little low, and the next ones average that out.
+	TestNearlyEqual(TEXT("It is after half a second"), Map.Check(Truth, Target, 3.0, 11.6).BiasCm, 30.0, 2.0);
+	for (int32 I = 1; I <= 10; ++I) { Scan(-0.2, 11.6 + 0.02 * I); }
+	TestNearlyEqual(TEXT("And then it settles"), Map.Check(Truth, Target, 3.0, 11.8).BiasCm, 30.0, 1.0);
+	for (double Now = 12.0; Now < 14.0; Now += 0.1) { Scan(3.0, Now); }
+	TestNearlyEqual(TEXT("Something 3 m up never is"), Map.Check(Truth, Target, 3.0, 14.0).BiasCm, 30.0, 1.0);
+
+	// On a steep wall each look lands higher or lower in the square. The map settles in the middle, not on the lowest look.
+	for (int32 I = 0; I < 50; ++I)
+	{
+		TArray<FLidarPoint> Points;
+		for (int32 Cell = 0; Cell < 200; ++Cell)
+		{
+			Points.Add({ FVector3f(-0.95f + 0.1f * (Cell % 10), -0.95f + 0.1f * (Cell / 10), -0.5f + Random.FRandRange(-0.2f, 0.2f)), ELidarHit::Ground });
+		}
+		Map.Add(Points, 20.0 + 0.1 * I);
+	}
+	Truth.HeightsM.Init(-0.5f, 400);
+	Check = Map.Check(Truth, Target, 3.0, 25.0);
+	TestTrue(FString::Printf(TEXT("A wall doesn't read low: %.2f cm"), Check.BiasCm), FMath::Abs(Check.BiasCm) < 3.0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBucketMapTest, "VizDig.Lidar.BucketLowersTheMap", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FBucketMapTest::RunTest(const FString&)
+{
+	FLidarMap Map;
+	Map.Reset(FIntPoint(20, 20), 0.1, FVector2D(-1, -1));
+	// A floor from X = 0 to 0.5 that drops from 20 to 40 cm down, 1 m wide, and an upright back.
+	const FVector Left[] = { FVector(0, -0.5, -0.2), FVector(0.5, -0.5, -0.4), FVector(0.5, -0.5, 0.3) }, Right[] = { FVector(0, 0.5, -0.2), FVector(0.5, 0.5, -0.4), FVector(0.5, 0.5, 0.3) };
+	const auto At = [&](double X, double Y) { return Map.Ground.HeightsM[FMath::FloorToInt32((X + 1.0) / 0.1) + 20 * FMath::FloorToInt32((Y + 1.0) / 0.1)]; };
+	Map.AddBucket(Left, Right, 0.5);
+	TestFalse(TEXT("It doesn't guess before the first scan"), FMath::IsFinite(At(0.25, 0.05)));
+	TArray<FLidarPoint> Flat;
+	for (int32 I = 0; I < 400; ++I) { Flat.Add({ FVector3f(-0.95f + 0.1f * (I % 20), -0.95f + 0.1f * (I / 20), 0.f) }); }
+	Map.Add(Flat, 1.0);
+	Map.AddBucket(Left, Right, 2.0);
+	int32 Lowered = 0;
+	for (int32 I = 0; I < 400; ++I)
+	{
+		Lowered += Map.Ground.HeightsM[I] < -0.01f;
+		TestEqual(TEXT("Lowered squares are the bucket's"), Map.Source[I] == EGroundSource::Bucket, Map.Ground.HeightsM[I] < -0.01f);
+	}
+	TestEqual(TEXT("Only what it passed over"), Lowered, 50);
+	TestNearlyEqual(TEXT("At the floor's height"), At(0.25, 0.05), -0.3f, 1.0e-4f);
+	// A higher pass changes nothing, and what the lidar sees later replaces it.
+	const FVector HighLeft[] = { FVector(0, -0.5, 0.2), FVector(0.5, -0.5, 0.2) }, HighRight[] = { FVector(0, 0.5, 0.2), FVector(0.5, 0.5, 0.2) };
+	Map.AddBucket(HighLeft, HighRight, 3.0);
+	TestNearlyEqual(TEXT("A bucket in the air says nothing"), At(0.25, 0.05), -0.3f, 1.0e-4f);
+	for (FLidarPoint& Point : Flat) { Point.At.Z = -0.1f; }
+	Map.Add(Flat, 4.0);
+	Map.Add(Flat, 4.6);
+	TestNearlyEqual(TEXT("Spilled dirt shows up again"), At(0.25, 0.05), -0.1f, 1.0e-4f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRecordingFileTest, "VizDig.Lidar.RecordingReadsBack", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRecordingFileTest::RunTest(const FString&)
+{
+	// NumPy's own rules: a magic word, a header that ends at a multiple of 64 bytes, then the numbers as they are in memory.
+	TArray<float> Data;
+	for (int32 I = 0; I < 12; ++I) { Data.Add(0.25f * I - 1.f); }
+	for (const TArray<int32>& Shape : { TArray<int32>{ 12 }, TArray<int32>{ 3, 4 }, TArray<int32>{ 2, 3, 2 } })
+	{
+		const TArray64<uint8> Bytes = FSensorRecorder::MakeNpy("<f4", Shape, Data.GetData(), Data.Num() * sizeof(float));
+		const int32 Head = 10 + Bytes[8] + 256 * Bytes[9];
+		TestTrue(TEXT("Magic word and version"), FMemory::Memcmp(Bytes.GetData(), "\x93NUMPY\x01\x00", 8) == 0);
+		TestEqual(TEXT("The header is padded"), Head % 64, 0);
+		TestEqual(TEXT("And ends its line"), int32(Bytes[Head - 1]), int32('\n'));
+		TestEqual(TEXT("Size"), Bytes.Num(), int64(Head + 48));
+		TestTrue(TEXT("The numbers are unchanged"), FMemory::Memcmp(Bytes.GetData() + Head, Data.GetData(), 48) == 0);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMachineSenseTest, "VizDig.Machine.SensorsErrAsStated", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FMachineSenseTest::RunTest(const FString&)
+{
+	const FMachinePose True = { FTransform(FRotator(2, 30, -3), FVector(1000, -500, 40)), FVector(290, 330, 280), 25.0 };
+	const auto Same = [](const FMachinePose& A, const FMachinePose& B, double Room) { return A.Machine.Equals(B.Machine, Room) && A.Lengths.Equals(B.Lengths, Room) && FMath::Abs(A.Swing - B.Swing) <= Room; };
+	FMachineSense Sense, Again;
+	Sense.Reset(3, FSenseErrors::None());
+	Sense.Update(0.1, 1.0);
+	TestTrue(TEXT("Perfect sensors give the true pose"), Same(Sense.Measure(True), True, 1.0e-6));
+	Sense.Reset(3);
+	Again.Reset(3);
+	for (int32 I = 0; I < 50; ++I) { Sense.Update(0.02, 0.5); Again.Update(0.02, 0.5); }
+	TestTrue(TEXT("The same seed errs the same"), Same(Sense.Measure(True), Again.Measure(True), 0.0));
+	TestFalse(TEXT("And it does err"), Same(Sense.Measure(True), True, 0.01));
+
+	// Over many machines each error comes out the size it should. Two tilt sensors make a joint, so it is off by more than either.
+	const FSenseErrors Stated;
+	constexpr int32 Num = 4000;
+	double Level = 0.0, Up = 0.0, Turned = 0.0, Joint = 0.0, Moving = 0.0;
+	for (int32 Seed = 0; Seed < Num; ++Seed)
+	{
+		Sense.Reset(Seed);
+		const FMachinePose Still = Sense.Measure(True);
+		const FVector Off = Still.Machine.GetLocation() - True.Machine.GetLocation();
+		Level += Off.X * Off.X / Num;
+		Up += Off.Z * Off.Z / Num;
+		Turned += FMath::Square(Still.Swing - True.Swing) / Num;
+		const auto Stick = [&](const FMachinePose& P) { return FMath::Square(FMath::RadiansToDegrees(AExcavator::StickLinkage.AngleAt(P.Lengths.Y) - AExcavator::StickLinkage.AngleAt(True.Lengths.Y))); };
+		Joint += Stick(Still) / Num;
+		for (int32 I = 0; I < 20; ++I) { Sense.Update(0.1, 1.0); }
+		Moving += Stick(Sense.Measure(True)) / Num;
+	}
+	const auto Check = [&](const TCHAR* What, double Squares, double Size) { TestTrue(FString::Printf(TEXT("%s: %.3f, should be %.3f"), What, FMath::Sqrt(Squares), Size), FMath::Abs(FMath::Sqrt(Squares) / Size - 1.0) < 0.05); };
+	// What that comes to at the teeth, 7 m out on a trench floor, and for the ground the cab's lidar sees there.
+	double Teeth[2] = {}, Seen = 0.0;
+	const FVector Reach(700, 37, 0);
+	FMachinePose Digging = { FTransform::Identity, FVector::ZeroVector, 0.0 };
+	AExcavator::SolveTeeth(700, -115, 10, Digging.Lengths);
+	const double Lowest = AExcavator::LowestPoint(Digging.Lengths.X, Digging.Lengths.Y, Digging.Lengths.Z);
+	for (int32 Seed = 0; Seed < Num; ++Seed)
+	{
+		Sense.Reset(Seed);
+		for (int32 Part = 0; Part < 2; ++Part)
+		{
+			const FMachinePose P = Sense.Measure(Digging);
+			const double High = P.Machine.TransformPosition(FVector(Reach.X, Reach.Y, AExcavator::LowestPoint(P.Lengths.X, P.Lengths.Y, P.Lengths.Z))).Z - Lowest;
+			const double Ground = P.Machine.TransformPosition(Reach).Z;
+			Teeth[Part] += High * High / Num;
+			Seen += Part == 0 ? Ground * Ground / Num : 0.0;
+			if (Seed >= 1 && Seed <= 9)
+			{
+				AddInfo(FString::Printf(TEXT("MACHINE stop sense seed=%d %s teeth_cm=%.1f ground_cm=%.1f"), Seed, Part ? TEXT("moving") : TEXT("still"), High, Ground));
+			}
+			for (int32 I = 0; I < 20; ++I) { Sense.Update(0.1, 1.0); }
+		}
+	}
+	AddInfo(FString::Printf(TEXT("MACHINE stop sense all teeth_still_cm=%.2f teeth_moving_cm=%.2f ground_cm=%.2f"), FMath::Sqrt(Teeth[0]), FMath::Sqrt(Teeth[1]), FMath::Sqrt(Seen)));
+	TestTrue(TEXT("A guided bucket is good to a few centimeters"), FMath::Sqrt(Teeth[0]) > 1.0 && FMath::Sqrt(Teeth[0]) < 3.0);
+	Check(TEXT("Level position in cm"), Level, Stated.LevelCm);
+	Check(TEXT("Height in cm"), Up, Stated.UpCm);
+	Check(TEXT("Swing in degrees"), Turned, Stated.Swing);
+	Check(TEXT("A joint at rest, in degrees"), Joint, UE_DOUBLE_SQRT_2 * Stated.TiltFixed);
+	Check(TEXT("A joint in motion, in degrees"), Moving, UE_DOUBLE_SQRT_2 * FMath::Sqrt(FMath::Square(Stated.TiltFixed) + FMath::Square(Stated.TiltMoving)));
 	return true;
 }
 

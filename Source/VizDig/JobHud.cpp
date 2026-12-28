@@ -27,6 +27,8 @@ namespace
 	const FLinearColor GoodGreen = Hex(TEXT("3DB66B"));
 	const FLinearColor MuchToCut = Hex(TEXT("B98A1F"));
 	const FLinearColor DeepRed = Hex(TEXT("A32A2A"));
+	// Not used for grade, so which lidar saw a spot can't be read as cut or fill.
+	const FLinearColor FirstLidar = Hex(TEXT("D9D2C0")), SecondLidar = Hex(TEXT("4F9BE0"));
 
 	/** The phases come in order, so they are steps from Bone down through Steel. The accent marks the live one. */
 	const FLinearColor PhaseColors[] = { Bone, Hex(TEXT("B4B6B4")), Steel, Hex(TEXT("5C646B")), Hex(TEXT("3A3F43")) };
@@ -148,11 +150,13 @@ void UJobHud::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 void UJobHud::UpdateCloud()
 {
 	const UCabLidar* Lidar = Machine->GetLidar();
-	if (!Lidar || Lidar->GetScanNumber() == CloudScan)
+	const UCabLidar* Second = UCabLidar::Count() > 1 ? Machine->GetLidar(1) : nullptr;
+	const uint32 Scans = Lidar ? Lidar->GetScanNumber() + (Second ? Second->GetScanNumber() : 0) : 0;
+	if (!Lidar || Scans == CloudScan)
 	{
 		return;
 	}
-	CloudScan = Lidar->GetScanNumber();
+	CloudScan = Scans;
 	constexpr int32 Wide = 540, Tall = 675, Dot = 3;
 	if (!Cloud)
 	{
@@ -178,7 +182,8 @@ void UJobHud::UpdateCloud()
 	}
 	TArray<float> Nearest;
 	Nearest.Init(MAX_flt, Wide * Tall);
-	for (const FLidarPoint& Point : Lidar->GetPoints())
+	for (const UCabLidar* Each : { Lidar, Second })
+	for (const FLidarPoint& Point : Each ? Each->GetPoints() : TConstArrayView<FLidarPoint>())
 	{
 		const FVector At = View.InverseTransformPosition(100.0 * FVector(Point.At));
 		if (At.X < 50.0)
@@ -188,9 +193,9 @@ void UJobHud::UpdateCloud()
 		constexpr double Zoom = 2.0;
 		const int32 X = int32(Wide * (0.5 + 0.5 * Zoom * At.Y / At.X)), Y = int32(0.5 * Tall - 0.5 * Wide * Zoom * At.Z / At.X);
 		const FVector2D Flat(Point.At.X, Point.At.Y);
-		const float Relief = FMath::GetMappedRangeValueClamped(FVector2f(-0.6f, 1.2f), FVector2f(0.10f, 0.45f), Point.At.Z);
+		const float Relief = FMath::GetMappedRangeValueClamped(FVector2f(-0.6f, 1.2f), FVector2f(0.3f, 1.f), Point.At.Z);
 		const FColor Color = (Point.Hit == ELidarHit::Machine ? Accent : Target.Area.IsInside(Flat) ? GradeColor(100.0 * (Point.At.Z - Target.HeightAt(Flat)), Job->Tolerance)
-			: FLinearColor(Relief, Relief * 1.08f, Relief * 1.2f)).ToFColorSRGB();
+			: (Each == Second ? SecondLidar : FirstLidar) * Relief).ToFColorSRGB();
 		for (int32 V = FMath::Max(0, Y); V < FMath::Min(Tall, Y + Dot); ++V)
 		{
 			for (int32 U = FMath::Max(0, X); U < FMath::Min(Wide, X + Dot); ++U)
@@ -418,7 +423,7 @@ void UJobHud::PaintMapPanel(FHudPainter& P) const
 	P.Panel(A, FVector2f(W, MapPanelHeight()));
 	if ((CVarShowLidar.GetValueOnGameThread() != 0 || bShowLidar) && Cloud)
 	{
-		P.Title(TEXT("CAB LIDAR"), A + FVector2f(Pad, 14), W - 2.f * Pad);
+		P.Title(UCabLidar::Count() > 1 ? TEXT("LIDARS") : TEXT("CAB LIDAR"), A + FVector2f(Pad, 14), W - 2.f * Pad);
 		P.Label(TEXT("Live, 128 channels"), A + FVector2f(W - Pad, 16), EAlign::Right);
 		PaintLidar(P, A + FVector2f(Pad, 46), W - 2.f * Pad);
 		return;
@@ -433,6 +438,18 @@ void UJobHud::PaintLidar(FHudPainter& P, const FVector2f& At, float Width) const
 {
 	const float Tall = MapHeight(Width);
 	FSlateDrawElement::MakeBox(P.Out, P.Layer + 1, P.At(At, FVector2f(Width, Tall)), &CloudBrush, ESlateDrawEffect::None, FLinearColor::White);
+	if (UCabLidar::Count() > 1)
+	{
+		// The ground around the dig takes the color of the lidar that saw it.
+		P.Layer += 2;
+		P.Box(At, FVector2f(Width, 32), Carbon.CopyWithNewOpacity(0.85f));
+		P.Layer += 1;
+		P.Box(At + FVector2f(10, 12), FVector2f(9, 9), FirstLidar, 2.f);
+		P.Label(AExcavator::IsLidarOnBoom() ? TEXT("Cab lidar") : TEXT("Left lidar"), At + FVector2f(25, 9));
+		P.Box(At + FVector2f(Width - 19, 12), FVector2f(9, 9), SecondLidar, 2.f);
+		P.Label(AExcavator::IsLidarOnBoom() ? TEXT("Boom lidar") : TEXT("Right lidar"), At + FVector2f(Width - 25, 9), EAlign::Right);
+		P.Layer -= 3;
+	}
 	const FLidarCheck& Check = Job->GetLidarCheck();
 	const auto Figure = [&](float X, const TCHAR* Name, const FString& Value, const TCHAR* Unit)
 	{

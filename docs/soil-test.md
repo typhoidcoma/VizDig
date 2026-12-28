@@ -438,7 +438,7 @@ What is left sits within a cell of the lip, which is as close as the grid can pl
 
 Undug dirt at the edge of the simulated box is now joined to the ground around it, and the script keeps the whole bucket inside the lines. See [decisions](decisions.md).
 
-A new test works the bucket for 8 s in an open trench without touching the sides. The first 15 cm of wall moves 1.1 mm with the bucket hovering, 1.4 mm with it jabbing the floor and 2.3 mm with it stirring loose dirt. The limit is 10 mm. All 40 tests pass, 20 for the soil and 20 for the rest of the game, last run on 2026-12-28.
+A new test works the bucket for 8 s in an open trench without touching the sides. The first 15 cm of wall moves 1.1 mm with the bucket hovering, 1.4 mm with it jabbing the floor and 2.3 mm with it stirring loose dirt. The limit is 10 mm. All 43 tests pass, 20 for the soil and 23 for the rest of the game, last run on 2026-12-28.
 
 The scripted dig on level 1, four runs of the same version:
 
@@ -472,6 +472,28 @@ One run each, on random pit 3. "First" is the script that scored 85 on level 1. 
 - The first 45 cm at the near end stays 5 to 15 cm high on every level.
 - Near the far wall the bucket has to tilt, so it rakes and leaves a few centimeters of loose dirt. On level 5 that is more than the tolerance.
 - Levels 2 and 4 scored 79 to 80 and 74 with the older script and 10 cm cells. Finer dirt and staying inside the lines both changed since, so the cause isn't separated.
+
+### Digging by sensors
+
+Level 1, one run for each set of sensor errors. The score uses the true ground. "Map" is how far the machine's own map was from it at the end, inside the target.
+
+| Goes by | Errors | Score | Within 5 cm | RMS | Outside the lines | Time | Map, RMS |
+|---|---|---|---|---|---|---|---|
+| Exact ground | none | 87.3 | 82% | 4.6 cm | 0.26 m³ | 325 s | |
+| Cab and boom lidar | 1 | 83.4 | 79% | 4.8 cm | 0.38 m³ | 377 s | 5.1 cm |
+| Cab and boom lidar | 2 | 84.5 | 78% | 4.8 cm | 0.30 m³ | 341 s | 4.8 cm |
+| Cab and boom lidar | 3 | 83.4 | 79% | 5.1 cm | 0.39 m³ | 368 s | 5.7 cm |
+| Two roof lidars | 1 | 79.2 | 69% | 6.4 cm | 0.32 m³ | 359 s | 8.5 cm |
+| Two roof lidars | 2 | 79.2 | 79% | 4.4 cm | 0.63 m³ | 426 s | 8.3 cm |
+| Two roof lidars | 3 | 82.8 | 75% | 5.4 cm | 0.34 m³ | 348 s | 7.5 cm |
+| One roof lidar | 1 | 62.7 | 51% | 7.6 cm | 0.68 m³ | 460 s | 12.6 cm |
+| One roof lidar | 2 | 55.5 | 39% | 8.9 cm | 0.75 m³ | 462 s | 11.7 cm |
+| One roof lidar | 3 | 77.7 | 65% | 6.6 cm | 0.29 m³ | 351 s | 8.1 cm |
+
+- All but the first also use the bucket's path where no lidar sees.
+- With one roof lidar, two of the three runs miss the 60% needed to pass.
+- Three runs a setup is few. The gap to one lidar is large. The gap between the two layouts with two lidars is smaller, but the boom one scored higher with every set of errors.
+- Only level 1 has been tried this way.
 
 ## Rerun
 

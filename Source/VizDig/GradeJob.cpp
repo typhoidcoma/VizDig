@@ -548,7 +548,15 @@ void AGradeJob::WriteReport()
 	Json->WriteValue(TEXT("over_dug_m3"), Round(Result.FillM3, 0.001));
 	Json->WriteValue(TEXT("outside_m3"), Round(Result.OutsideM3, 0.001));
 	Json->WriteObjectEnd();
-	// How well a real sensor would have known that same ground.
+	// What the script went by, and how well it knew the ground. The score above always uses the true ground.
+	const TCHAR* SenseNames[] = { TEXT("perfect"), TEXT("lidar"), TEXT("lidar_and_bucket") };
+	Json->WriteObjectStart(TEXT("sensing"));
+	Json->WriteValue(TEXT("script_goes_by"), SenseNames[int32(AExcavator::GetSenseBy())]);
+	Json->WriteValue(TEXT("lidars"), UCabLidar::Count());
+	Json->WriteValue(TEXT("seed"), AExcavator::GetSenseSeed());
+	Json->WriteValue(TEXT("known_by_bucket_percent"), Round(100.0 * LidarCheck.ByBucket, 0.1));
+	Json->WriteObjectEnd();
+	// How well the machine's map matches that same ground.
 	Json->WriteObjectStart(TEXT("cab_lidar"));
 	Json->WriteValue(TEXT("seen_percent"), Round(100.0 * LidarCheck.Seen, 0.1));
 	Json->WriteValue(TEXT("rms_from_true_cm"), Round(LidarCheck.RmsCm, 0.01));

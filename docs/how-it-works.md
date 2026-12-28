@@ -10,7 +10,7 @@ The tech behind VizDig, in plain words. The full reasoning is in [decisions.md](
 | Machine | C++: cylinders, pumps, linkages, balance and wear |
 | Tracks on soft ground | The Soil Contact Model, on the CPU |
 | Grade and score | C++, from a scan of the simulated dirt |
-| Lidar | Unreal scene captures, turned into beams with noise and blind spots |
+| Lidar and cameras | Unreal scene captures. The lidar's are turned into beams with noise and blind spots |
 | Collision | Unreal's own. It only detects a touch |
 | Job site | Unreal's PCG, from one fixed seed |
 | Light | Lumen |
@@ -57,6 +57,26 @@ It is still the same dirt. The grid adds in whole numbers, so the order doesn't 
 You move oil, not joints. Each lever opens a valve, the pumps share a limited flow, and cylinder length sets the angle of each joint. Force comes from pressure and cylinder size, checked against published specs in [machine.md](machine.md). Two cylinder bores and the balance point were set to match them.
 
 The body is one solid mass on its tracks. It leans, slides and lifts when you push too hard. Joints wear when they are overloaded, and cylinders burst when they are forced.
+
+## The sensors
+
+The score knows the exact ground. A real machine doesn't, so the scripted dig can also run on what its sensors say:
+
+- **Where the machine is.** Position, tilt, heading, swing and cylinder lengths are measured with small errors. Each run has a fixed offset and some drift, both set by a seed, so a run can be repeated.
+- **Where the ground is.** One lidar sits on the cab roof and one under the boom, and both feed one map. Their points are placed using that measured position, so an error in one becomes an error in the other.
+- **Where the bucket has been.** Where neither lidar can see, the map uses the path of the bucket's lip until one of them sees the spot again. With the lidar under the boom, that is only about 2% of the trench.
+
+It is the same fixed script either way. It doesn't learn or plan. The sensors haven't been checked against real ones.
+
+| Console setting | What it does |
+|---|---|
+| `VizDig.Script.Sense` | 0 exact ground (default), 1 lidar, 2 lidar and bucket tracking |
+| `VizDig.Lidar` | 0, 1 or 2 (default) lidars |
+| `VizDig.Lidar.OnBoom` | 1 puts the second lidar under the boom (default), 0 on the cab roof's other corner. Set it before pressing Play |
+| `VizDig.Sense.Seed` | Which set of sensor errors |
+| `VizDig.Record 1` | Saves the run to `Saved/Recordings`. Set it before pressing Play. A full level 1 dig is about 800 MB |
+
+These work in the editor. The download has no console.
 
 ## What is simplified
 

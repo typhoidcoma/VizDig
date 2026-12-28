@@ -38,12 +38,14 @@ The dirt is a real simulation, and it pushes back. Bucket loads, stalled cylinde
 
 **Sensing and scoring**
 - The ground is scanned as you dig, for a live cut and fill map, RMS error and volumes
-- A 128-beam cab lidar with range noise and blind spots
+- Two 128-beam lidars with range noise and blind spots, one on the cab roof and one under the boom. They feed one map, and a live view shows which one saw what
+- The scripted dig can go by its sensors instead of the exact ground: lidar, bucket tracking, and position, tilt and swing sensors that are each a little off. The score always uses the true ground
+- A run can be saved for other tools: lidar points, camera pictures with depth and labels, the machine's true and measured position, and the true and sensed ground. A [short Python script](Tools/read_recording.py) reads it
 - Every bucket weighed and every cycle timed, with a JSON report for each job
 - Five levels with random pits and starts, from a trench one bucket wide to sloped pits where you have to move the machine
 
 **Testing**
-- 40 automated tests cover the soil, the machine and the scoring
+- 43 automated tests cover the soil, the machine, the sensors and the scoring
 - A script digs whole jobs through the same levers you use
 - The dirt is [compared with published lab experiments](docs/soil-test.md#against-real-experiments-and-texas-clay-2026-12-27)
 
@@ -68,7 +70,7 @@ It's real-time and physically based. In the lab comparison, columns of dry sand 
 | Dirt | A GPU solver plugin written for this project in HLSL compute shaders, using the material point method |
 | Machine | Cylinders and pumps in C++, checked against published specs |
 | Site | Unreal PCG, lit with Lumen |
-| Lidar | 128 simulated beams, made from Unreal scene captures |
+| Lidar | Two units with 128 simulated beams each, made from Unreal scene captures |
 
 The solver recently got two to three times faster. The time is for 1/60 s of dirt moving on an RTX 3090:
 
@@ -99,6 +101,19 @@ Earlier versions of this table showed a different job, a wide, shallow pit score
 
 In one run each, it also passes levels 2 and 3, with 75.5 and 76.1. It misses levels 4 and 5, where the pits are deeper and the tolerance is tighter: 55% and 45% on grade. [All the runs](docs/soil-test.md#levels-2-to-5)
 
+### Digging by its sensors
+
+The runs above know the exact ground, which no real machine does. Here the same script goes by lidar, the bucket's path and a measured position. Three runs each, with three different sets of sensor errors, always scored against the true ground:
+
+| What the script goes by | Median score | Range | Area within 5 cm |
+|---|---|---|---|
+| Exact ground (one run) | 87.3 | | 82% |
+| Lidar on the cab roof and under the boom | 83.4 | 83.4 to 84.5 | 78 to 79% |
+| Two lidars on the cab roof | 79.2 | 79.2 to 82.8 | 69 to 79% |
+| One lidar on the cab roof | 62.7 | 55.5 to 77.7 | 39 to 65% |
+
+From the roof, the trench's near edge hides part of the floor. The one under the boom looks down into it. [More on the sensors](docs/how-it-works.md#the-sensors)
+
 ## How close is the machine?
 
 | | VizDig | Published |
@@ -116,7 +131,8 @@ The boom's cylinders were also resized to use as much oil as Cat's, which sets h
 
 - Soil cells are 7.5 cm, so the teeth don't leave separate grooves.
 - The soil squashes more than real ground does. That's what lets it run live.
-- The cab lidar can't judge a deep trench yet. On one level 1 run it saw 42% on grade, where the true ground had 79%.
+- The lidars still judge a trench too harshly. On level 1 their map shows 68 to 70% on grade, where the true ground has 78 to 79%.
+- The sensors haven't been checked against real ones.
 - Only dirt in the pit gives way under the tracks.
 - The machine can lean, but it can't roll over.
 - Loading a truck works, but it is off for now. `VizDig.Truck 1` in the console brings it back, on a fixed path.

@@ -26,6 +26,16 @@ struct FHydraulicLinkage
 		const double RestOpening = FMath::Atan2(FMath::Abs(Signed), FVector2D::DotProduct(A, B));
 		return FMath::Sign(Signed) * (Opening - RestOpening);
 	}
+
+	/** The other way around, within the cylinder's travel. */
+	double LengthAt(double Angle) const
+	{
+		const FVector2D A = BasePin - Joint;
+		const FVector2D B = RodPin - Joint;
+		const double Signed = FVector2D::CrossProduct(A, B);
+		const double Opening = FMath::Atan2(FMath::Abs(Signed), FVector2D::DotProduct(A, B)) + FMath::Sign(Signed) * Angle;
+		return FMath::Clamp(FMath::Sqrt(A.SizeSquared() + B.SizeSquared() - 2.0 * A.Size() * B.Size() * FMath::Cos(Opening)), MinLength, MaxLength);
+	}
 };
 
 /** Full-lever speeds of the boom, stick and bucket cylinders, in cm/s. */

@@ -4,6 +4,7 @@
 #include "HydraulicLinkage.h"
 #include "MachineBalance.h"
 #include "MachineDamage.h"
+#include "MachineSense.h"
 #include "SoilSimulation.h"
 #include "Excavator.generated.h"
 
@@ -151,7 +152,24 @@ public:
 	double GetPayloadKg() const;
 	const class ADumpTruck* GetTruck() const { return Truck.Get(); }
 	/** The scanner on the cab roof. Null until play begins. */
-	class UCabLidar* GetLidar() const { return Lidar; }
+	class UCabLidar* GetLidar(int32 Number = 0) const { return Lidars[Number]; }
+	/** What the scripted dig goes by. */
+	enum class ESenseBy : uint8 { PerfectGround, Lidar, LidarAndBucket };
+	static ESenseBy GetSenseBy();
+	static int32 GetSenseSeed();
+	FMachinePose GetPose() const { return { GetActorTransform(), FVector(BoomLength, StickLength, BucketLength), Swing }; }
+	/** The same as the machine's own sensors tell it. */
+	FMachinePose GetMeasuredPose() const { return Sense.Measure(GetPose()); }
+	/** The map is made with the sensors' errors in it. Not when nobody uses it, so the display shows what the lidar alone can do. */
+	bool IsSensing() const { return Recorder.IsValid() || GetSenseBy() != ESenseBy::PerfectGround; }
+	/** Where a place on the house would be if the sensors were right. */
+	FTransform AsSensed(const FTransform& True, bool bOnBoom) const;
+	/** The second lidar rides under the boom. If not, it sits on the cab roof's other corner. */
+	static bool IsLidarOnBoom();
+	/** A part of the model by name, or null. */
+	USceneComponent* FindPart(const TCHAR* PartName) const;
+	/** How far the boom is turned up from the pose it was modeled in, in degrees. */
+	static double BoomDegrees(double BoomLength);
 	/** True while the ground, the pit or the edge of the work area is holding the arm back. */
 	bool IsAtLimit() const { return LimitTime > 0.0; }
 	/** What the machine's meshes are touching that isn't part of the dig: the truck or anything on the site. Unset if nothing. */
@@ -235,9 +253,10 @@ public:
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 
 private:
-	USceneComponent* FindPart(const TCHAR* PartName) const;
 	void LoadStart();
-	void AddLidar();
+	void AddLidars();
+	/** Marks where the bucket is as dug out, going by the machine's own sensors. */
+	void TraceBucket();
 	/** How far the bucket or stick would be past the ground, the pit or the work area, in centimeters. */
 	double Overrun() const { return Overrun(GetActorTransform()); }
 	/** The same, if the machine stood somewhere else. */
@@ -392,8 +411,16 @@ private:
 	TWeakObjectPtr<class ADumpTruck> Truck;
 	TWeakObjectPtr<class AGradeJob> Job;
 
+	/** Left and right. */
 	UPROPERTY(Transient)
-	TObjectPtr<class UCabLidar> Lidar;
+	TObjectPtr<class UCabLidar> Lidars[2];
+	/** What they and the bucket have found. */
+	TSharedPtr<struct FLidarMap> GroundMap;
+	FMachineSense Sense;
+	/** Null unless this run is recorded. */
+	TSharedPtr<class FSensorRecorder> Recorder;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class UCabCamera>> Cameras;
 
 	UPROPERTY()
 	TObjectPtr<class UMachineSound> Sound;
