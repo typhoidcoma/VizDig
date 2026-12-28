@@ -400,11 +400,6 @@ void AGradeJob::Tick(float DeltaSeconds)
 			{
 				StartResult = Result;
 			}
-			// Only between loads, once the last dirt has landed. Every pass knocks a little back in, so going on can lose the pass again.
-			if (Stage == EJobStage::Working && bScripted && Timer.GetCurrent().Seconds[int32(ECyclePhase::Return)] > 1.5 && HasPassed())
-			{
-				Finish();
-			}
 		}
 		UpdateOverlay();
 	}

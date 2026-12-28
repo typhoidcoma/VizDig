@@ -100,7 +100,11 @@ private:
 		FBox2D Part;
 		bool bNearWall = false;
 		bool bFarWall = false;
+		/** Only take the bulk out from here. The finish comes from the next places. */
+		bool bRough = false;
 	};
+	/** The whole area, as in ToPlan. */
+	FBox2D Whole = FBox2D(ForceInit);
 	/** The area's long direction, facing away from the machine. */
 	FVector2D Ahead = FVector2D(1.0, 0.0);
 	/** What is left of the way to the next place, and whether each part is driven backward. */

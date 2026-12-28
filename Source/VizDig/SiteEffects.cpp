@@ -262,7 +262,7 @@ void USiteEffects::DropGrain(const FVector& From, const FVector& Velocity)
 	if (Grains.Num() > 0)
 	{
 		// Mostly fines, and a few crumbs.
-		Grains[NextGrain] = { From, Velocity, FMath::Lerp(0.45, 2.2, FMath::Pow(FMath::FRand(), 6.0)), false };
+		Grains[NextGrain] = { From, Velocity, FMath::Lerp(0.35, 1.1, FMath::Pow(FMath::FRand(), 4.0)), false };
 		NextGrain = (NextGrain + 1) % Grains.Num();
 		bGrainsFalling = true;
 	}
@@ -289,9 +289,9 @@ void USiteEffects::DrawGrains(double Dt)
 			Grain.Size = Grain.Location.Z < Bottom ? 0.0 : Grain.Size;
 			bGrainsFalling |= Grain.Size > 0.0;
 		}
-		// Drawn as long as it moves in 1/30 s, which is how a camera sees it. There is no other motion blur.
+		// Drawn out along its way, as a camera would catch it, but not so far that close up it looks like a stick.
 		const double Width = Grain.Size / 100.0;
-		Poses.Add(Grain.Size > 0.0 ? FTransform(FRotationMatrix::MakeFromX(Grain.Velocity).ToQuat(), Grain.Location, FVector(Width + Grain.Velocity.Size() / 3000.0, Width, Width))
+		Poses.Add(Grain.Size > 0.0 ? FTransform(FRotationMatrix::MakeFromX(Grain.Velocity).ToQuat(), Grain.Location, FVector(Width * (1.0 + FMath::Min(2.5, Grain.Velocity.Size() / 120.0)), Width, Width * 0.8))
 			: FTransform(FQuat::Identity, FVector::ZeroVector, FVector::ZeroVector));
 	}
 	FallingDirt->BatchUpdateInstancesTransforms(0, Poses, true, true, true);

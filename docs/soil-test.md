@@ -427,3 +427,34 @@ The 7.5 cm numbers include letting undug ground sleep while it only shakes. The 
 ## Rerun
 
 Close the editor, then run the `VizDig.Soil` automation tests with `UnrealEditor-Cmd.exe`. Lines starting with `SOIL` in the log hold the results.
+
+## Dirt between the teeth (2026-12-27)
+
+Loose dirt is poured over the lip and teeth of a bucket held still for five seconds. This is what is left hanging between the teeth, where there is no steel:
+
+| Bucket pitch | Before | After |
+|---|---|---|
+| 0° | 14.4 kg | 4.0 kg |
+| -20° | 46.0 kg | 6.6 kg |
+| -43° | 0.3 kg | 0.1 kg |
+
+What is left sits within a cell of the lip, which is as close as the grid can place an edge. From one cell out it is under 1 kg. The new test allows 2 kg there. All soil and game tests pass, see below.
+
+## Trench walls and the scripted level 1 (2026-12-27)
+
+Undug dirt at the edge of the simulated box is now joined to the ground around it, and the script keeps the whole bucket inside the lines. See [decisions](decisions.md).
+
+A new test works the bucket for 8 s in an open trench without touching the sides. The first 15 cm of wall moves 1.1 mm with the bucket hovering, 1.4 mm with it jabbing the floor and 2.3 mm with it stirring loose dirt. The limit is 10 mm. All 19 soil tests and 19 game tests pass.
+
+The scripted dig on level 1, four runs of the same version:
+
+| Run | Score | Within 5 cm | RMS | Outside the lines | Time |
+|---|---|---|---|---|---|
+| 1 | 84.9 | 77% | 5.6 cm | 0.21 m³ | 307 s |
+| 2 | 85.1 | 78% | 5.6 cm | about 0.2 m³ | 304 s |
+| 3 | 84.4 | 77% | 5.5 cm | about 0.2 m³ | 304 s |
+| 4 | 84.7 | 77% | 5.7 cm | 0.21 m³ | 307 s |
+
+- The version before scored 75.3 in one run, with 62% within 5 cm.
+- What it misses is mostly the last 45 cm at the near end, the last 20 cm at the far end and one side edge.
+- Levels 2 to 5 haven't been run with this script.

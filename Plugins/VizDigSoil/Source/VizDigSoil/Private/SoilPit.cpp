@@ -785,14 +785,35 @@ void ASoilPit::UpdateTopsoil()
 		TopsoilInstance->SetVectorParameterValue(TEXT("PitArea"), FLinearColor(float(Corner.X), float(Corner.Y), float(Soil->PitSize.X), float(Soil->PitSize.Y)));
 		Topsoil->SetDecalMaterial(TopsoilInstance);
 	}
-	// Settling and the give under the tracks don't break the crust.
-	constexpr float Moved = 0.012f;
-	for (int32 I = 0; I < Num; ++I)
+	// Ground that settles or leans a little keeps its crust. Spilled dirt covers it sooner.
+	// Averaged with the cells around it, so one clod doesn't count.
+	constexpr float Buried = 0.02f, Sunk = 0.05f;
+	for (int32 Y = 0; Y < Size.Y; ++Y)
 	{
-		if (Untouched[I] && FMath::Abs(Surface.HeightsM[I] - StartHeights[I]) > Moved)
+		for (int32 X = 0; X < Size.X; ++X)
 		{
-			Untouched[I] = 0;
-			bChanged = true;
+			const int32 I = Y * Size.X + X;
+			if (!Untouched[I])
+			{
+				continue;
+			}
+			float Change = 0.0f;
+			int32 Count = 0;
+			for (int32 NearY = FMath::Max(Y - 1, 0); NearY <= FMath::Min(Y + 1, Size.Y - 1); ++NearY)
+			{
+				for (int32 NearX = FMath::Max(X - 1, 0); NearX <= FMath::Min(X + 1, Size.X - 1); ++NearX)
+				{
+					const int32 Near = NearY * Size.X + NearX;
+					Change += Surface.HeightsM[Near] - StartHeights[Near];
+					++Count;
+				}
+			}
+			Change /= Count;
+			if (Change > Buried || Change < -Sunk)
+			{
+				Untouched[I] = 0;
+				bChanged = true;
+			}
 		}
 	}
 	if (bChanged)

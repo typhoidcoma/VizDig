@@ -2,6 +2,39 @@
 
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27: Undug ground is joined to the ground around it
+
+The dirt we simulate is a box cut out of the site. Its undug clay only rested against the edge of that box, so the whole block could shift as the bucket worked, and its sides fell into the trench. Real clay goes on past the edge.
+
+- **Undug dirt within a cell of the box's edge is now held in place** until it is strained enough to break. Dug dirt still moves freely there.
+- **It helps in full digs.** The same script on level 1 scored 84.9, 85.1 and 84.4 with this rule, in about 305 s each time. Without it, one run took 391 s and scored 68.0, and another wasn't done after 330 s.
+- **It doesn't stop every cave-in.** A script with more finishing passes still lost a side in one of two runs with the rule in, and scored 72.4 and 81.6.
+- A replay of the bucket's path alone showed no difference, so this rests on a handful of full runs.
+
+## 2026-12-27: The script keeps the whole bucket inside the lines
+
+The ground around the trench kept caving in. The main cause was the script. It kept the teeth inside the box, but the back of the bucket reached up to 90 cm past it and pushed the bank over.
+
+- **Below ground, no part of the bucket may be planned more than a few centimeters past the lines**, whatever its angle. This replaces separate rules for each move.
+- **It backs up to square the far end.** From close by, the arm can't hang the bucket straight down there. The bulk comes out from close by, where the arm is strong. Then it backs up for the far end and comes forward again for the near one.
+- **It doesn't polish for long.** The bucket has 3 cm to spare on each side, less than a grid cell, so every trip wears the sides. Versions with more finishing passes often brought a side down near the end and lost up to 19 points of the share on grade.
+- **It no longer stops the moment it passes.** It finishes the job like a player who wants the points.
+
+Still open: the last 45 cm at the near end stays 10 to 20 cm high.
+
+## 2026-12-27: Topsoil stays on ground that only shifted
+
+Topsoil was taken off any spot that moved 1.2 cm, so ground that had settled a little suddenly showed as rows of clods. It now takes 2 cm of dirt on top or 5 cm of sinking, averaged over the cells around it.
+
+## 2026-12-27: Loose dirt falls between the bucket teeth
+
+The gaps between the teeth are about two grid cells wide, so dirt in them was held up by steel that isn't under it. Two rules fix that:
+
+- Dirt counts as heaped in the bucket only when the bucket floor is under it. Before, the floor line carried on past the lip.
+- Loose dirt beside the teeth falls freely when there is no steel and no other dirt right below it. Ground nobody has dug keeps its bond.
+
+Dirt still rests on the teeth themselves and on the last cell in front of the lip.
+
 ## 2026-12-27: The dirt is finer, 7.5 cm cells instead of 10
 
 The faster solver left room for it. The big pit went from 933,120 to 2,211,840 particles, and the trench from 394,240 to 955,800.

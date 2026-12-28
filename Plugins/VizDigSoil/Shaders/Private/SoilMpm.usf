@@ -170,7 +170,15 @@ bool IsHeaped(uint S, float3 P)
 		return false;
 	}
 	const float Above = MouthDistance(S, P, N);
-	return Above > 0.0 && Above < 1.2 && N.x * ShellAxisX[S].z + N.y * ShellAxisY[S].z + N.z * ShellAxisZ[S].z > 0.7;
+	const float3 Up = float3(ShellAxisX[S].z, ShellAxisY[S].z, ShellAxisZ[S].z);
+	const float Faces = dot(N, Up);
+	if (Above <= 0.0 || Above >= 1.2 || Faces <= 0.7)
+	{
+		return false;
+	}
+	// Straight below it there has to be an opening with a floor under it. Ahead of the lip, over the teeth, there is only air.
+	float3 Unused;
+	return CavityDistance(S, P - Above / Faces * Up, Unused) <= 0.05 * CellSize;
 }
 
 // Distance to a shell's walls, negative inside the steel. Normal points toward the nearest free side.
@@ -981,6 +989,29 @@ float3x3 FromPrincipal(float3 D, float3x3 V)
 	return mul(Scaled, transpose(V));
 }
 
+// True beside the teeth where nothing is right below: no steel, and no soil on the grid.
+bool HangsByTeeth(float3 Position)
+{
+	float3 Normal;
+	if (NumTeeth == 0 || ToothDistance(Position, Normal) > 1.5 * CellSize)
+	{
+		return false;
+	}
+	for (uint I = 1; I <= 3; ++I)
+	{
+		const float3 Below = Position - float3(0, 0, 0.5 * I * CellSize);
+		float Thin;
+		bool bOuter;
+		if (ToothDistance(Below, Normal) <= 0.0 || ShellDistance(0, Below, Normal, Thin, bOuter) <= 0.0)
+		{
+			return false;
+		}
+	}
+	// Two nodes down is past the reach of this grain, so what is there belongs to others.
+	const int3 N = clamp(int3(round(Position / CellSize)) - int3(0, 0, 2), 0, int3(GridSize) - 1);
+	return GridVelocityIn[NodeIndex(N)].w < 0.05;
+}
+
 [numthreads(64, 1, 1)]
 void GridToParticlesCS(uint3 Group : SV_GroupID, uint Index : SV_GroupIndex)
 {
@@ -1068,9 +1099,22 @@ void GridToParticlesCS(uint3 Group : SV_GroupID, uint Index : SV_GroupIndex)
 	}
 	// In flight it falls freely. Through the grid it would brake a cell away from whatever it falls toward. Once landed it goes back
 	// to the grid, or its weight would count again every step.
-	const float Flying = Alone * smoothstep(0.3, 0.8, length(P.Velocity - Carrier));
+	float Flying = Alone * smoothstep(0.3, 0.8, length(P.Velocity - Carrier));
+	// The gaps between the teeth are two cells wide, so the grid would hold loose soil up in them.
+	if (!bCarried && HangsByTeeth(P.Position))
+	{
+		Flying = max(Flying, Broken(P));
+	}
 	V = lerp(V, P.Velocity - float3(0, 0, Gravity * DeltaTime), Flying);
 	C *= 1.0 - Flying;
+	if (HasPit != 0)
+	{
+		// Undug soil goes on past the edge of the pit, so it is joined to the ground there and not just resting against it. The strain
+		// still builds up as the soil next to it moves, until that breaks the bond.
+		float3 Unused;
+		const float Joined = (1.0 - Broken(P)) * (1.0 - smoothstep(0.5, 1.0, GroundDistance(P.Position, Unused) / CellSize)) * (1.0 - smoothstep(0.3, 0.6, length(V)));
+		V *= 1.0 - Joined;
+	}
 	{
 		// Grains turn as the soil around them does. In flight nothing holds them, so each keeps a tumble of its own.
 		float3 Spin = 0.5 * float3(C[2][1] - C[1][2], C[0][2] - C[2][0], C[1][0] - C[0][1]);
@@ -1242,7 +1286,7 @@ void GridToParticlesCS(uint3 Group : SV_GroupID, uint Index : SV_GroupIndex)
 	// slower for that than ground nobody has dug, so it still falls and slides freely.
 	const float Speed = length(P.Velocity - Carrier);
 	const float Calm = lerp(1.0 - smoothstep(0.05, 0.15, Speed), 1.0 - smoothstep(0.2, 0.5, Speed), Bond);
-	const float Keep = exp(-GroundDamping * DeltaTime * Calm);
+	const float Keep = exp(-GroundDamping * DeltaTime * Calm * (1.0 - Flying));
 	P.Velocity = Carrier + Keep * (P.Velocity - Carrier);
 	const float3x3 A = (bCarried ? 1.0 : Keep) * C - (DeltaTime * InvD / Density) * Stress;
 	P.Affine0 = float4(A[0], NewB[0][0]);

@@ -1232,6 +1232,145 @@ bool FVizDigSoilTeethTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilTeethGapTest, "VizDig.Soil.DirtFallsBetweenTeeth", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilTeethGapTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	// Loose dirt poured over the lip and teeth of a bucket held still. Ahead of the lip there is steel only where the teeth are,
+	// so what lands between them has to fall through.
+	// Counted from one cell past the lip, since the grid can't place an edge closer than that.
+	FSoilMpmSettings Settings = SiteSoil();
+	Settings.CellSizeM = SiteCell();
+	Settings.GridSize = GridFor(5.6, 4.8, 6.4);
+	Settings.CompactPa = 10000.f;
+	const FSoilBucketShape Shape = FSoilBucketShape::Excavator();
+	const FSoilTeeth& Teeth = Shape.Teeth;
+	const float LipX = (411.f - FSoilBucketShape::ExcavatorOriginCm().X) / 100.f;
+	for (const double Pitch : { 0.0, -20.0, -43.0, -57.0 })
+	{
+		FSoilBucketMotion Bucket;
+		Bucket.Shape = Shape;
+		Bucket.WallM = 1.25f * SiteCell();
+		Bucket.Start = Bucket.End = FTransform(FRotator(Pitch, 0, 0), FVector(2.8, 2.4, 3.4));
+		// Above the row of teeth and the front of the floor, 50 cm deep.
+		const FVector Over = Bucket.End.TransformPosition(FVector(LipX - 0.05, 0.0, Teeth.Shoulder.Y));
+		TArray<FSoilParticle> Drop;
+		for (FSoilParticle P : MakeBlock(Settings, FVector3f(float(Over.X) - 0.45f, float(Over.Y) - 0.7f, float(Over.Z) + 0.1f), FVector3f(0.9f, 1.4f, 0.8f)))
+		{
+			const FVector L = Bucket.End.InverseTransformPosition(FVector(P.Position));
+			if (L.Z > Teeth.Shoulder.Y + 0.12 && L.X < LipX + 0.4)
+			{
+				P.Shear = FVector4f(0, 0, 0, 4096.f + float(FMath::Loge(Settings.SwellFactor)));
+				Drop.Add(P);
+			}
+		}
+		const FRun Run = Simulate(Settings, Drop, 300, 0, [&](int32) { return Bucket; });
+		int32 Hanging = 0, OnTeeth = 0, Still = 0, Inside = 0;
+		for (const FSoilParticle& P : Run.Particles)
+		{
+			const FVector L = Bucket.End.InverseTransformPosition(FVector(P.Position));
+			Inside += Shape.Contains(L) ? 1 : 0;
+			if (L.X > LipX - SiteCell() || L.X < Teeth.Tip.X || FMath::Abs(L.Y) > 0.645 || L.Z < Teeth.Tip.Y - 0.05 || L.Z > Teeth.Shoulder.Y + 0.4)
+			{
+				continue;
+			}
+			double Side = 1.0;
+			for (const float Y : Teeth.Y) { Side = FMath::Min(Side, FMath::Abs(L.Y - Y)); }
+			const bool bGap = Side > Teeth.ShoulderHalf.X + 0.02;
+			(bGap ? Hanging : OnTeeth) += 1;
+			Still += bGap && P.Velocity.Size() < 0.1f ? 1 : 0;
+		}
+		AddInfo(FString::Printf(TEXT("SOIL gaps pitch=%.0f dropped_kg=%.0f in_bucket_kg=%.0f between_teeth_kg=%.1f of_it_still_kg=%.1f on_teeth_kg=%.1f"),
+			Pitch, Drop.Num() * Settings.ParticleMassKg(), Inside * Settings.ParticleMassKg(), Hanging * Settings.ParticleMassKg(), Still * Settings.ParticleMassKg(), OnTeeth * Settings.ParticleMassKg()));
+		TestTrue(TEXT("Dirt doesn't hang between the teeth"), Hanging * Settings.ParticleMassKg() < 2.0);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilTrenchTest, "VizDig.Soil.TrenchWallsStand", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
+
+bool FVizDigSoilTrenchTest::RunTest(const FString& Parameters)
+{
+	using namespace VizDigSoilTests;
+	// A trench in clay this strong stands with straight sides, however long the bucket works in it. The bucket never touches a side here.
+	FSoilMpmSettings Settings = SiteSoil();
+	Settings.CellSizeM = SiteCell();
+	Settings.GridSize = GridFor(7.5, 5.4, 4.8);
+	SetPit(Settings, FVector2f(0.6f, 0.45f), FVector2f(6.9f, 4.95f), 1.95);
+	Settings.bStartAsleep = true;
+	const double Floor = Settings.GroundM - WholeCells(1.15), Middle = WholeCells(2.7);
+	const TArray<FSoilParticle> Whole = FillPit(Settings, Settings.GroundM);
+	const FSoilTeeth Teeth = FSoilBucketShape::Excavator().Teeth;
+	const TCHAR* Names[] = { TEXT("hovering"), TEXT("jabbing the floor"), TEXT("stirring loose dirt") };
+	for (int32 Case = 0; Case < 3; ++Case)
+	{
+		constexpr double Half = 1.05;
+		const FBox2D Trench(FVector2D(WholeCells(1.8), Middle - Half), FVector2D(WholeCells(5.7), Middle + Half));
+		TArray<FSoilParticle> Ground = Whole;
+		Ground.RemoveAll([&](const FSoilParticle& P) { return Trench.IsInside(FVector2D(P.Position.X, P.Position.Y)) && P.Position.Z > Floor; });
+		const int32 NumWhole = Ground.Num();
+		if (Case == 2)
+		{
+			// 45 cm of dirt already dug.
+			for (const FSoilParticle& P : Whole)
+			{
+				if (Trench.IsInside(FVector2D(P.Position.X, P.Position.Y)) && P.Position.Z > Floor && P.Position.Z < Floor + 0.45)
+				{
+					Ground.Add(P);
+					Ground.Last().Shear = FVector4f(0, 0, 0, 4096.f + float(FMath::Loge(Settings.SwellFactor)));
+				}
+			}
+		}
+		const FQuat Turn(FVector::YAxisVector, -FMath::DegreesToRadians(15.0));
+		const FVector Tip = Turn.RotateVector(FVector(Teeth.Tip.X, 0.0, Teeth.Tip.Y - Teeth.TipHalf.Y));
+		// Up and down once a second at up to 0.8 m/s, or back and forth along the floor every three.
+		const auto Pose = [&](double T)
+		{
+			if (Case == 2) { return FTransform(Turn, FVector(2.75 + 0.55 * FMath::Cos(UE_DOUBLE_TWO_PI * T / 3.0), Middle, Floor + 0.1) - Tip); }
+			return FTransform(Turn, FVector(2.8, Middle, Floor + (Case == 0 ? 0.45 : 0.12) + 0.13 * FMath::Cos(UE_DOUBLE_TWO_PI * T) + (Case == 1 ? -0.09 : 0.0)) - Tip);
+		};
+		constexpr int32 Frames = 481, Every = 480;
+		FString Text;
+		double Sunk = 0.0;
+		Simulate(Settings, Ground, Frames, 0, [&](int32 Frame)
+		{
+			FSoilBucketMotion Bucket;
+			Bucket.Shape = FSoilBucketShape::Excavator();
+			Bucket.WallM = 1.25f * SiteCell();
+			Bucket.Start = Pose(Frame * FrameSeconds);
+			Bucket.End = Pose((Frame + 1) * FrameSeconds);
+			return Bucket;
+		}, [&](int32 Frame, const FSoilParticle* Now)
+		{
+			// Ground beside the trench, by distance from it: how far it moved, how much of its bond it lost, and how fast it moves.
+			double Moved[4] = {}, Lost[4] = {}, Fast[4] = {};
+			int32 Num[4] = {};
+			for (int32 I = 0; I < NumWhole; ++I)
+			{
+				const double Away = FMath::Sqrt(Trench.ComputeSquaredDistanceToPoint(FVector2D(Ground[I].Position.X, Ground[I].Position.Y)));
+				if (Away > 0.0 && Away < 0.6 && Ground[I].Position.Z > Floor)
+				{
+					const int32 Bin = int32(Away / 0.15);
+					Moved[Bin] += (Now[I].Position - Ground[I].Position).Size();
+					Lost[Bin] += FMath::FloorToDouble(Now[I].Shear.W) / 4096.0;
+					Fast[Bin] += Now[I].Velocity.Size();
+					++Num[Bin];
+				}
+			}
+			Text += FString::Printf(TEXT(" | %ds moved_mm"), int32(Frame / 60.0 + 0.5));
+			for (int32 B = 0; B < 4; ++B) { Text += FString::Printf(TEXT(" %.1f"), 1000.0 * Moved[B] / Num[B]); }
+			Text += TEXT(" broken%");
+			for (int32 B = 0; B < 4; ++B) { Text += FString::Printf(TEXT(" %.1f"), 100.0 * Lost[B] / Num[B]); }
+			Text += FString::Printf(TEXT(" mm/s %.1f"), 1000.0 * Fast[0] / Num[0]);
+			Sunk = 1000.0 * Moved[0] / Num[0];
+		}, Every);
+		AddInfo(FString::Printf(TEXT("SOIL trench %s%s"), Names[Case], *Text));
+		TestTrue(FString::Printf(TEXT("The sides stand with the bucket %s, moving less than 10 mm"), Names[Case]), Sunk < 10.0);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVizDigSoilBankTest, "VizDig.Soil.BankStandsLooseSlumps", EAutomationTestFlags::EditorContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::ProductFilter)
 
 bool FVizDigSoilBankTest::RunTest(const FString& Parameters)
