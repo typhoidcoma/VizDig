@@ -16,7 +16,7 @@ The dirt we simulate is a box cut out of the site. Its undug clay only rested ag
 The ground around the trench kept caving in. The main cause was the script. It kept the teeth inside the box, but the back of the bucket reached up to 90 cm past it and pushed the bank over.
 
 - **Below ground, no part of the bucket may be planned more than a few centimeters past the lines**, whatever its angle. This replaces separate rules for each move.
-- **It backs up to square the far end.** From close by, the arm can't hang the bucket straight down there. The bulk comes out from close by, where the arm is strong. Then it backs up for the far end and comes forward again for the near one.
+- **It backs up to square the far end**, on the trench and on the wide pits. From close by, the arm can't hang the bucket straight down there. The bulk comes out from close by, where the arm is strong. Then it backs up for the far end and comes forward again for the near one.
 - **It doesn't polish for long.** The bucket has 3 cm to spare on each side, less than a grid cell, so every trip wears the sides. Versions with more finishing passes often brought a side down near the end and lost up to 19 points of the share on grade.
 - **It no longer stops the moment it passes.** It finishes the job like a player who wants the points.
 

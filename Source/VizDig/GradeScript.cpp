@@ -23,6 +23,8 @@ namespace
 	constexpr double LeaveCm = 4.5;
 	constexpr int32 MaxFinalPasses = 3;
 	constexpr int32 MoreForTallBanks = 2;
+	/** A wide pit has room to spare at the sides, so another pass doesn't bring them down as it can in a trench. */
+	constexpr int32 MoreForWidePits = 1;
 	/** A lane with this much still in it after its last pass gets one more, in case something spilled there. */
 	constexpr double SpilledM3 = 0.07;
 	constexpr int32 MaxBuckets = 60;
@@ -50,6 +52,8 @@ namespace
 	constexpr double PastSquareWall = 2.0;
 	/** While the bulk comes out, the bucket's back stays this far off that wall. */
 	constexpr double ShortOfWall = 8.0;
+	/** This far out the arm can hang the bucket straight down along a wall. Any closer it has to tilt, and its back keeps the teeth off the wall. */
+	constexpr double FarWallAt = 915.0;
 	constexpr int32 MaxLoadedPasses = 2;
 	/** Upright, a loaded bucket would pour out. With dirt in it, it stays flat and goes in this far from the far wall, where its back clears it. */
 	constexpr double LoadedOff = 95.0;
@@ -157,7 +161,7 @@ void FGradeScript::PlanStations(const AExcavator& Machine, const AGradeJob& Job,
 	{
 		// The bulk comes out from close by, where the arm is strong. To square the far end it backs up until the bucket can hang straight down
 		// along that wall. Then it comes forward again for the near end.
-		constexpr double FarWallAt = 915.0, FarPart = 200.0, Overlap = 20.0;
+		constexpr double FarPart = 200.0, Overlap = 20.0;
 		const double Close = Near - DigFrom - AExcavator::BackForTrench, Across = Columns[0].Stand;
 		const auto Part = [&](double From, double To) { return FBox2D(FVector2D(From, Box.Min.Y), FVector2D(To, Box.Max.Y)); };
 		Stations.Add({ FVector2D(Close, Across), Part(Near, Far), true, true, true });
@@ -175,7 +179,7 @@ void FGradeScript::PlanStations(const AExcavator& Machine, const AGradeJob& Job,
 		{
 			// Back along the side it is on, then over to the other.
 			const FColumn& C = Columns[I % 2 ? Columns.Num() - 1 - J : J];
-			const double Stand = From - DigFrom - (Job.IsTrench() ? AExcavator::BackForTrench : I == 0 && Count > 1 ? AExcavator::BackForWall : 0.0);
+			const double Stand = I == 0 && Count > 1 ? Far - FarWallAt : From - DigFrom;
 			Stations.Add({ FVector2D(Stand, C.Stand), FBox2D(FVector2D(From, C.Low), FVector2D(To, C.High)), I == Count - 1, I == 0 });
 			UE_LOG(LogTemp, Display, TEXT("Grade script station %d: stand at %.0f,%.0f, dig %.0f to %.0f by %.0f to %.0f"), Stations.Num(), Stand, C.Stand, From, To, C.Low, C.High);
 		}
@@ -480,7 +484,7 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	const FSoilHeightfield& Ground = Job.GetGround();
 	const FGradeTarget Target = Job.GetTarget();
 	FLane* Lane = nullptr;
-	const int32 MostPasses = MaxFinalPasses + (100.0 * Target.Depth > TallBank ? MoreForTallBanks : 0);
+	const int32 MostPasses = MaxFinalPasses + (100.0 * Target.Depth > TallBank ? MoreForTallBanks + (Job.IsTrench() ? 0 : MoreForWidePits) : 0);
 	double MostCut = 0.0, Left = 0.0;
 	const bool bLoaded = LoadKg > LeastLoadKg;
 	const double RoomM3 = bLoaded ? (MostFull / Job.FillFactor(1.0) - LoadKg) / Job.GetPit()->Soil->GetDensity() : UE_BIG_NUMBER;
@@ -625,10 +629,10 @@ bool FGradeScript::PlanPass(const AExcavator& Machine, const AGradeJob& Job, con
 	{
 		// Straight down along the line with the bucket upright, as upright as the arm can hold it. Coming away, it flattens only as fast as its back clears the wall.
 		// Tilted, the teeth rake and leave loose dirt behind, the more so the steeper they are. So they finish lower than a flat bucket does.
-		const auto Lower = [&](double Pitch) { return bShave ? FMath::Min(0.2 * Pitch, 6.0) : 0.0; };
+		const auto Lower = [&](double Pitch) { return bShave || (bFinal && !Job.IsTrench()) ? FMath::Min(0.2 * Pitch, 6.0) : 0.0; };
 		const auto Teeth = [&](double Pitch) { return Far - AExcavator::BucketBehindTeeth(Pitch, Bank); };
 		double Upright = 92.0;
-		for (FVector Unused; Upright > 40.0 && !(SolveLowest(FVector(Teeth(Upright), 30.0, Upright), Unused) && SolveLowest(FVector(Teeth(Upright), Floor(Teeth(Upright)), Upright), Unused)); Upright -= 2.0) {}
+		for (FVector Unused; Upright > 40.0 && !(SolveLowest(FVector(Teeth(Upright), 30.0, Upright), Unused) && SolveLowest(FVector(Teeth(Upright), Floor(Teeth(Upright)) - Lower(Upright), Upright), Unused)); Upright -= 2.0) {}
 		double Reach = Teeth(Upright);
 		Bucket(FMath::Max(1.5, SwingTime(Swing - At)), Reach, 30, Upright, false, EPace::EaseBothEnds);
 		Bucket(0.7, Reach, Floor(Reach) - Lower(Upright), Upright);

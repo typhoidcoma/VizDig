@@ -80,7 +80,7 @@ A script digs level 1 through the same levers you use: a trench 3 x 1.5 m and 1.
 | Dirt moved | 11.1 t in 16 buckets |
 | Time | 5 min 7 s |
 
-Levels 2 to 5 are being run again with the finer dirt.
+It also passes levels 2 and 3, with 75.5 and 76.1. It misses levels 4 and 5, where the pits are deeper and the tolerance is tighter: 55% and 45% on grade. [All the runs](docs/soil-test.md#levels-2-to-5)
 
 ## How close is the machine?
 

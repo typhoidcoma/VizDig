@@ -457,4 +457,21 @@ The scripted dig on level 1, four runs of the same version:
 
 - The version before scored 75.3 in one run, with 62% within 5 cm.
 - What it misses is mostly the last 45 cm at the near end, the last 20 cm at the far end and one side edge.
-- Levels 2 to 5 haven't been run with this script.
+- Levels 2 to 5 are below.
+
+### Levels 2 to 5
+
+One run each, on random pit 3. "First" is the script that scored 85 on level 1. "Now" also backs up on the wide pits, so the bucket can hang straight down along the far wall.
+
+| Level | Score, first | Score now | Within tolerance | RMS, first | RMS now | Time |
+|---|---|---|---|---|---|---|
+| 2, 25 cm deep | 73.7 | 75.5 | 73% within 4 cm | 5.7 cm | 4.9 cm | 320 s |
+| 3, 35 cm deep, 1% slope | 75.4 | 76.1 | 67% within 3 cm | 4.7 cm | 4.2 cm | 552 s |
+| 4, 50 cm deep, 2% slope | 65.8 | 67.3 | 55% within 3 cm | 6.5 cm | 4.3 cm | 912 s |
+| 5, 50 cm deep, 6% slope | 61.1 | 62.9 | 45% within 2.5 cm | 7.6 cm | 4.8 cm | 1,151 s |
+
+- Passing takes 60% within tolerance, so the script passes levels 1 to 3 and misses 4 and 5.
+- The score gains are small enough to be partly luck. The drop in RMS error is the same on every level.
+- The first 45 cm at the near end stays 5 to 15 cm high on every level.
+- Near the far wall the bucket has to tilt, so it rakes and leaves a few centimeters of loose dirt. On level 5 that is more than the tolerance.
+- Levels 2 and 4 scored 79 to 80 and 74 with the older script and 10 cm cells. Finer dirt and staying inside the lines both changed since, so the cause isn't separated.

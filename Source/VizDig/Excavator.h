@@ -223,8 +223,7 @@ public:
 	void GoToStart(bool bAtWork);
 	/** What the arm can dig level without moving starts this far in front of the machine. Centimeters. */
 	static constexpr double DigFrom = 430.0;
-	/** Reaching further out holds the bucket more upright, so for a far wall it stands this much further back. A trench is deeper, and needs more. */
-	static constexpr double BackForWall = 50.0;
+	/** It stands this much further back to dig a trench. Reaching further out holds the bucket more upright against the far end. */
 	static constexpr double BackForTrench = 70.0;
 	/** The bucket hangs this far to the right of the machine's swing center. */
 	static constexpr double BucketRight = 37.0;
