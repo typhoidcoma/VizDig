@@ -12,17 +12,41 @@ https://github.com/user-attachments/assets/e5eda4d4-0bfe-485f-946d-0610e8db507f
 
 ![In the game: piling dirt beside the cut, with the grade map and cycle times on screen](docs/images/digging.jpg)
 
-- The dirt is red Beaumont clay, the stiff clay under Houston, Texas. Its weight and friction come from [Texas highway lab tests](docs/machine.md#the-dirt).
-- It is about 950,000 particles in the trench and 2.2 million in the bigger pits, simulated live on the GPU by a solver written for this project.
-- The excavator is a 36-tonne machine driven by its cylinders and pumps. Dig too hard and the arm stalls or the tracks lift.
-- The tracks sink into loose dirt and pack it down.
-- Grade is scanned as you dig. The standard job allows 3 cm, about a tenth of a foot.
-- There are five levels. Level 1 is a trench one bucket wide. The rest are wider pits, where you have to move the machine.
-- You can fail: burst a cylinder, crack the frame, hit something or run out of time. The rules come from Caterpillar's operator's manual.
-- The engine, hydraulics, tracks and dirt are real recordings, driven by what the machine is doing.
-- A simulated lidar on the cab maps the ground, noise and blind spots included.
+The dirt is a real simulation, and it pushes back. Every bucket load, stalled cylinder and lifted track comes out of the physics.
 
-It's real-time and physically based. The dirt has been [compared with published lab experiments](docs/soil-test.md#against-real-experiments-and-texas-clay-2026-12-27): columns of dry sand spread about as far as measured, except short ones. It hasn't been validated against a real machine or real clay in the ground.
+## Technical features
+
+**Dirt**
+- A GPU soil solver written for this project: MLS-MPM in HLSL compute shaders, up to 2.2 million particles live
+- Red Beaumont clay, the stiff clay under Houston, with weight and friction from [Texas highway lab tests](docs/machine.md#the-dirt)
+- Undug clay stands in a bank. Digging breaks it for good, it swells to 1.22 times the size, and packs down again under a load
+- Forces go both ways: the bucket moves the dirt, and the dirt can stall the arm
+- Loose dirt runs out between the bucket teeth, spills off a full bucket and piles up
+- Resting dirt sleeps and empty space is skipped, which is what lets it run live
+
+**Machine**
+- A 36-tonne excavator driven by oil: shared pump flow, valves, relief pressure, and force from cylinder size
+- It leans, slides and lifts its own tracks when you push too hard
+- Tracks sink into loose dirt and pack it down, using the Soil Contact Model
+- Joints wear, cylinders burst and the frame cracks. The rules for failing come from Caterpillar's operator's manual
+- Optional grade assist that holds the bucket to the target surface, off by default
+
+**Sensing and scoring**
+- The ground is scanned as you dig, for a live cut and fill map, RMS error and volumes
+- A 128-beam cab lidar with range noise and blind spots
+- Every bucket weighed and every cycle timed, with a JSON report for each job
+- Five levels with random pits and starts, from a one-bucket trench to sloped pits where you have to move the machine
+
+**Testing**
+- 38 automated tests cover the soil, the machine and the scoring
+- A script digs whole jobs through the same levers you use
+- The dirt is [compared with published lab experiments](docs/soil-test.md#against-real-experiments-and-texas-clay-2026-12-27)
+
+**Site and sound**
+- A Texas job site built with Unreal PCG and lit with Lumen
+- Engine, hydraulics, tracks and dirt are real recordings, driven by what the machine is doing
+
+It's real-time and physically based. In the lab comparison, columns of dry sand spread about as far as measured, except short and very tall ones. It hasn't been validated against a real machine or real clay in the ground.
 
 ## How it's built
 
@@ -45,16 +69,18 @@ That made room for finer dirt: the game went from 10 cm cells to 7.5 cm. [How th
 
 ## How well does it dig?
 
-A script runs the standard job through the same levers you use. The pit is 5.6 x 4 m and 30 cm deep. This is one run, from before the dirt got finer:
+A script digs level 1 through the same levers you use: a trench 3 x 1.5 m and 1.15 m deep. It scored 84.4 to 85.1 in four runs. This is one of them:
 
 | | |
 |---|---|
-| Score | 69.7 out of 100 |
-| Area within 3 cm | 55%. Passing takes 60%, so it just misses |
-| RMS grade error | 5.4 cm |
-| Dug more than 15 cm past the lines | 0.11 m³, out of a 6.7 m³ pit |
-| Dirt moved | 12.8 t in 28 buckets |
-| Time | 9 min 0 s |
+| Score | 84.7 out of 100 |
+| Area within 5 cm | 77%. Passing takes 60% |
+| RMS grade error | 5.7 cm |
+| Dug outside the lines | 0.21 m³. The limit is 1.2 m³ |
+| Dirt moved | 11.1 t in 16 buckets |
+| Time | 5 min 7 s |
+
+Levels 2 to 5 are being run again with the finer dirt.
 
 ## How close is the machine?
 
