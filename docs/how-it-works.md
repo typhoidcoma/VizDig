@@ -35,7 +35,7 @@ The bucket, truck bed, teeth and tracks are solid shapes in the solver. What the
 
 ## How it runs live
 
-- **Resting dirt sleeps.** Only dirt that is moving, or near moving steel, is simulated. Solid ground that only trembles as a push passes through stays asleep too.
+- **Resting dirt sleeps.** Only dirt that is moving, or near moving steel, is simulated. Solid ground that only trembles as a push passes through stays asleep too. `VizDig.Soil.View 1` shows it live.
 - **Empty space is skipped.** Only blocks of the grid with dirt in them are updated.
 - **Particles are sorted, then added up in groups.** Hundreds of particles add to the same grid points, and on a GPU they wait in line to do it. Now neighbors are sorted next to each other once a frame. Groups of up to 64 add up their shares in fast local memory, then write each total once.
 - **Only dirt you can see is drawn.** The lumps are built on the GPU, from particles next to open space.
@@ -73,6 +73,7 @@ It is the same fixed script either way. It doesn't learn or plan. The sensors ha
 | `VizDig.Script.Sense` | 0 exact ground (default), 1 lidar, 2 lidar and bucket tracking |
 | `VizDig.Lidar` | 0, 1 or 2 (default) lidars |
 | `VizDig.Lidar.OnBoom` | 1 puts the second lidar under the boom (default), 0 on the cab roof's other corner. Set it before pressing Play |
+| `VizDig.Soil.View` | 1 colors the dirt by what the solver is doing. Gray: asleep. Blue to yellow: awake, from still to 3 m/s |
 | `VizDig.Sense.Seed` | Which set of sensor errors |
 | `VizDig.Record 1` | Saves the run to `Saved/Recordings`. Set it before pressing Play. A full level 1 dig is about 800 MB |
 

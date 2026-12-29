@@ -25,6 +25,11 @@ StructuredBuffer<float4> TurnsIn;
 // The particles to draw, and how many.
 StructuredBuffer<uint> ShownList;
 Buffer<uint> ShownArgsIn;
+// 1 colors the dirt by what the solver is doing with it.
+uint SolverView;
+uint3 WakeBlocks;
+float BlockSizeM;
+StructuredBuffer<uint> BlockWakeIn;
 RWBuffer<uint> OutDrawArgs;
 RWBuffer<float> OutPositions;
 // The same shapes for casting shadows, with undug ground a little lower.
@@ -106,6 +111,36 @@ float3 Rotate(float3 V, float4 Q)
 	return V + 2.0 * cross(Q.xyz, cross(Q.xyz, V) + Q.w * V);
 }
 
+// As SortBlocksCS in the solver: a block is awake if it or a neighbor was woken.
+bool IsAwake(float3 PositionM)
+{
+	const int3 B = min(int3(max(PositionM / BlockSizeM, 0.0)), int3(WakeBlocks) - 1);
+	for (int Z = max(B.z - 1, 0); Z <= min(B.z + 1, int(WakeBlocks.z) - 1); ++Z)
+	for (int Y = max(B.y - 1, 0); Y <= min(B.y + 1, int(WakeBlocks.y) - 1); ++Y)
+	for (int X = max(B.x - 1, 0); X <= min(B.x + 1, int(WakeBlocks.x) - 1); ++X)
+	{
+		if (BlockWakeIn[X + WakeBlocks.x * (Y + WakeBlocks.y * Z)] != 0)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// Gray is asleep and costs nothing. Awake runs from blue, still, through green to yellow at 3 m/s.
+float3 SolverColor(FSoilParticle P)
+{
+	if (!IsAwake(P.Position))
+	{
+		return float3(0.08, 0.085, 0.095);
+	}
+	const float Fast = sqrt(saturate(length(P.Velocity) / 3.0));
+	const float3 Still = float3(0.02, 0.06, 0.42);
+	const float3 Middle = float3(0.01, 0.34, 0.26);
+	const float3 Top = float3(0.75, 0.56, 0.02);
+	return Fast < 0.5 ? lerp(Still, Middle, Fast * 2.0) : lerp(Middle, Top, Fast * 2.0 - 1.0);
+}
+
 void BuildClod(FSoilParticle P, float4 Turn, uint Slot, uint Seed, float2 Lump, float Alone)
 {
 	// Random rotation from a random unit quaternion.
@@ -132,6 +167,7 @@ void BuildClod(FSoilParticle P, float4 Turn, uint Slot, uint Seed, float2 Lump, 
 	const uint Piece = uint(Random(Seed) * 255.0);
 
 	const float3 Back = -100.0 * MovedSeconds * P.Velocity;
+	const float3 Solver = SolverView ? SolverColor(P) : 0.0;
 	const uint2 Motion = uint2(f32tof16(Back.x) | (f32tof16(Back.y) << 16), f32tof16(Back.z) | (f32tof16(Random(Seed)) << 16));
 
 	for (uint V = 0; V < 6; ++V)
@@ -156,6 +192,12 @@ void BuildClod(FSoilParticle P, float4 Turn, uint Slot, uint Seed, float2 Lump, 
 		OutTangents[Index * 2 + 0] = PackSigned(float4(T, 0));
 		OutTangents[Index * 2 + 1] = PackSigned(float4(N, 1));
 		OutColors[Index] = On.y | (On.x << 8) | (Tone << 16) | (Piece << 24);
+		if (SolverView)
+		{
+			// Shaded here, because the material it is drawn with is not lit.
+			const uint3 C = uint3(saturate(Solver * (0.45 + 0.55 * saturate(dot(D, normalize(float3(-0.4, 0.3, 0.85))))) * lerp(0.8, 1.1, Roll)) * 255.0);
+			OutColors[Index] = C.b | (C.g << 8) | (C.r << 16) | 0xff000000;
+		}
 		OutMotion[Index * 2 + 0] = Motion.x;
 		OutMotion[Index * 2 + 1] = Motion.y;
 	}

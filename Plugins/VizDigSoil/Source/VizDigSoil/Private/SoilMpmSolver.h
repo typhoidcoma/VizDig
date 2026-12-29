@@ -131,6 +131,8 @@ public:
 	const TRefCountPtr<FRDGPooledBuffer>& GetBucketTotals() const { return BucketTotals; }
 	/** Result of the latest AddSteps call that asked for a surface scan. Turn it into heights with ReadSurface. */
 	const TRefCountPtr<FRDGPooledBuffer>& GetSurface() const { return Surface; }
+	/** For each block of 4 x 4 x 4 cells, how long it stays awake. */
+	const TRefCountPtr<FRDGPooledBuffer>& GetBlockWake() const { return BlockWake; }
 	/**
 	 * The ground's height in each column of the pit, from how much soil is stacked up from the floor without a gap.
 	 * Counting soil keeps volumes exact, where the highest grain in a column reads rough ground too high.

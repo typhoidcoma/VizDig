@@ -14,7 +14,7 @@ https://github.com/user-attachments/assets/a59cc021-f7bc-4bbf-948a-78716a81f3fe
 
 
 
-![In the game: piling dirt beside the cut, with the grade map and cycle times on screen](docs/images/digging.jpg)
+![In the game: the last passes of a trench dug by lidar, 82% on grade, with the lidar view and cycle times on screen](docs/images/digging.jpg)
 
 The dirt is a real simulation, and it pushes back. Bucket loads, stalled cylinders and lifted tracks are driven by the physics, and the machine is calibrated to published specs.
 
@@ -28,6 +28,12 @@ The dirt is a real simulation, and it pushes back. Bucket loads, stalled cylinde
 - Forces go both ways: the bucket moves the dirt, and the dirt can stall the arm
 - Loose dirt runs out between the bucket teeth, spills off a full bucket and piles up
 - Resting dirt sleeps and empty space is skipped, which is what lets it run live
+
+![Solver view: 2.2 million particles, nearly all gray and asleep. The dirt around the bucket and under the tracks is awake](docs/images/solver-view.jpg)
+
+*What the solver is working on. Gray is asleep and skipped. Blue is awake and still, through green to yellow at 3 m/s.*
+
+![Dug clay heaped in the bucket](docs/images/dirt.jpg)
 
 **Machine**
 - A 36-tonne excavator driven by oil: shared pump flow, valves, relief pressure, and force from cylinder size
@@ -43,6 +49,14 @@ The dirt is a real simulation, and it pushes back. Bucket loads, stalled cylinde
 - A run can be saved for other tools: lidar points, camera pictures with depth and labels, the machine's true and measured position, and the true and sensed ground. A [short Python script](Tools/read_recording.py) reads it
 - Every bucket weighed and every cycle timed, with a JSON report for each job
 - Five levels with random pits and starts, from a trench one bucket wide to sloped pits where you have to move the machine
+
+![One moment of a recording: camera picture, depth, a label for every pixel, and the points from both lidars](docs/images/sensors.jpg)
+
+*One moment of a recorded run.*
+
+![Sensed ground, true ground and the difference between them, near the end of a trench dug by lidar](docs/images/sensed-ground.jpg)
+
+*The ground as the sensors have it, against the true ground, in the same run. It scored 86 out of 100.*
 
 **Testing**
 - 43 automated tests cover the soil, the machine, the sensors and the scoring

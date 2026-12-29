@@ -3,6 +3,7 @@
 #include "Components/DecalComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "DynamicRHI.h"
+#include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "GlobalShader.h"
@@ -28,6 +29,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogVizDigSoil, Log, All);
 
 static TAutoConsoleVariable<int32> CVarSoilSimulate(TEXT("VizDig.Soil.Simulate"), 1, TEXT("Run the soil solver."));
 static TAutoConsoleVariable<int32> CVarSoilShadows(TEXT("VizDig.Soil.Shadows"), 1, TEXT("Let the dirt cast shadows."), ECVF_RenderThreadSafe);
+static TAutoConsoleVariable<int32> CVarSoilView(TEXT("VizDig.Soil.View"), 0, TEXT("1 colors the dirt by what the solver is doing with it. Gray: asleep, not simulated. Blue to yellow: awake, from still to 3 m/s."), ECVF_RenderThreadSafe);
 static TAutoConsoleVariable<int32> CVarSoilDraw(TEXT("VizDig.Soil.Draw"), 1, TEXT("Draw soil."), ECVF_RenderThreadSafe);
 
 class FSoilBuildClodsCS : public FGlobalShader
@@ -39,6 +41,10 @@ class FSoilBuildClodsCS : public FGlobalShader
 		SHADER_PARAMETER(float, SpacingCm)
 		SHADER_PARAMETER(FVector3f, OriginCm)
 		SHADER_PARAMETER(float, MovedSeconds)
+		SHADER_PARAMETER(uint32, SolverView)
+		SHADER_PARAMETER(FUintVector3, WakeBlocks)
+		SHADER_PARAMETER(float, BlockSizeM)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, BlockWakeIn)
 		SHADER_PARAMETER(uint32, NumShells)
 		SHADER_PARAMETER_ARRAY(FVector4f, ShellPlanes, [FSoilMpmSolver::MaxShells * FSoilBucketShape::MaxPlanes])
 		SHADER_PARAMETER_ARRAY(FUintVector4, ShellCounts, [FSoilMpmSolver::MaxShells])
@@ -248,6 +254,11 @@ public:
 			Parameters->SpacingCm = Settings.CellSizeM * 50.f;
 			Parameters->OriginCm = OriginCm;
 			Parameters->MovedSeconds = NumSteps * StepSeconds;
+			Parameters->SolverView = CVarSoilView.GetValueOnRenderThread() != 0;
+			const auto Blocks = [](int32 Nodes) { return uint32(FMath::DivideAndRoundUp(Nodes, 4)); };
+			Parameters->WakeBlocks = FUintVector3(Blocks(Settings.GridSize.X), Blocks(Settings.GridSize.Y), Blocks(Settings.GridSize.Z));
+			Parameters->BlockSizeM = 4.f * Settings.CellSizeM;
+			Parameters->BlockWakeIn = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(Solver.GetBlockWake()));
 			Parameters->NumShells = Shells.Num();
 			for (int32 S = 0; S < Shells.Num(); ++S)
 			{
@@ -459,6 +470,7 @@ public:
 		, Factory(GetScene().GetFeatureLevel(), "FSoilSceneProxy")
 		, CasterFactory(GetScene().GetFeatureLevel(), "FSoilSceneProxyCaster")
 		, Material(Component->SoilMaterial ? Component->SoilMaterial.Get() : UMaterial::GetDefaultMaterial(MD_Surface))
+		, ViewMaterial(GEngine ? GEngine->VertexColorViewModeMaterial_ColorOnly.Get() : nullptr)
 		, Relevance(Material->GetRelevance_Concurrent(GetScene().GetShaderPlatform()))
 	{
 		bVerifyUsedMaterials = false;
@@ -507,7 +519,7 @@ public:
 
 			FMeshBatch& Mesh = Collector.AllocateMesh();
 			Mesh.VertexFactory = &Factory;
-			Mesh.MaterialRenderProxy = Material->GetRenderProxy();
+			Mesh.MaterialRenderProxy = (ViewMaterial && CVarSoilView.GetValueOnAnyThread() != 0 ? ViewMaterial : Material)->GetRenderProxy();
 			Mesh.Type = PT_TriangleList;
 			Mesh.DepthPriorityGroup = SDPG_World;
 			Mesh.ReverseCulling = IsLocalToWorldDeterminantNegative();
@@ -529,7 +541,7 @@ public:
 			{
 				FMeshBatch& Caster = Collector.AllocateMesh();
 				Caster.VertexFactory = &CasterFactory;
-				Caster.MaterialRenderProxy = Mesh.MaterialRenderProxy;
+				Caster.MaterialRenderProxy = Material->GetRenderProxy();
 				Caster.Type = PT_TriangleList;
 				Caster.DepthPriorityGroup = SDPG_World;
 				Caster.ReverseCulling = Mesh.ReverseCulling;
@@ -573,6 +585,7 @@ private:
 	FLocalVertexFactory Factory;
 	FLocalVertexFactory CasterFactory;
 	UMaterialInterface* Material;
+	UMaterialInterface* ViewMaterial;
 	FMaterialRelevance Relevance;
 };
 
