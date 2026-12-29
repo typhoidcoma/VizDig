@@ -27,6 +27,8 @@ StructuredBuffer<uint> ShownList;
 Buffer<uint> ShownArgsIn;
 RWBuffer<uint> OutDrawArgs;
 RWBuffer<float> OutPositions;
+// The same shapes for casting shadows, with undug ground a little lower.
+RWBuffer<float> OutCasters;
 RWBuffer<uint> OutTangents;
 // Red: shade over 1.25. Green and blue: where the vertex lies on the clod, seen along one of its own axes. Alpha: random for each clod.
 RWBuffer<uint> OutColors;
@@ -144,6 +146,10 @@ void BuildClod(FSoilParticle P, float4 Turn, uint Slot, uint Seed, float2 Lump, 
 		OutPositions[Index * 3 + 0] = Corner.x;
 		OutPositions[Index * 3 + 1] = Corner.y;
 		OutPositions[Index * 3 + 2] = Corner.z;
+		OutCasters[Index * 3 + 0] = Corner.x;
+		OutCasters[Index * 3 + 1] = Corner.y;
+		// Flat ground must not be speckled by its own clods, but its edge still has to shade the hole.
+		OutCasters[Index * 3 + 2] = Corner.z - 2.0 * SpacingCm * Crust;
 		// Undug ground catches light like the flat pad beside it, or it looks darker whenever the sun is behind it.
 		const float3 N = normalize(lerp(D, float3(0, 0, 1), 0.75 * Crust));
 		const float3 T = normalize(cross(N, abs(N.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0)));

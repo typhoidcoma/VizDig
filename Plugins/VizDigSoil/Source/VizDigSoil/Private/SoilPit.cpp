@@ -27,6 +27,7 @@
 DEFINE_LOG_CATEGORY_STATIC(LogVizDigSoil, Log, All);
 
 static TAutoConsoleVariable<int32> CVarSoilSimulate(TEXT("VizDig.Soil.Simulate"), 1, TEXT("Run the soil solver."));
+static TAutoConsoleVariable<int32> CVarSoilShadows(TEXT("VizDig.Soil.Shadows"), 1, TEXT("Let the dirt cast shadows."), ECVF_RenderThreadSafe);
 static TAutoConsoleVariable<int32> CVarSoilDraw(TEXT("VizDig.Soil.Draw"), 1, TEXT("Draw soil."), ECVF_RenderThreadSafe);
 
 class FSoilBuildClodsCS : public FGlobalShader
@@ -47,6 +48,7 @@ class FSoilBuildClodsCS : public FGlobalShader
 		SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, ShownArgsIn)
 		RDG_BUFFER_ACCESS(Args, ERHIAccess::IndirectArgs)
 		SHADER_PARAMETER_UAV(RWBuffer<float>, OutPositions)
+		SHADER_PARAMETER_UAV(RWBuffer<float>, OutCasters)
 		SHADER_PARAMETER_UAV(RWBuffer<uint>, OutTangents)
 		SHADER_PARAMETER_UAV(RWBuffer<uint>, OutColors)
 		SHADER_PARAMETER_UAV(RWBuffer<uint>, OutMotion)
@@ -150,6 +152,7 @@ public:
 		, MaxShown(FSoilMpmSolver::GetMaxShown(InSettings, NumParticles))
 		, NumClods(MaxShown * ClodsPerParticle)
 		, Positions(TEXT("VizDig.SoilPositions"), NumClods * 6 * 12, PF_R32_FLOAT, PF_R32_FLOAT)
+		, Casters(TEXT("VizDig.SoilCasters"), NumClods * 6 * 12, PF_R32_FLOAT, PF_R32_FLOAT)
 		, Tangents(TEXT("VizDig.SoilTangents"), NumClods * 6 * 8, PF_R8G8B8A8_SNORM, PF_R32_UINT)
 		, Colors(TEXT("VizDig.SoilColors"), NumClods * 6 * 4, PF_R8G8B8A8, PF_R32_UINT)
 		, Motions(TEXT("VizDig.SoilMotions"), NumClods * 6 * 8, PF_G16R16F, PF_R32_UINT)
@@ -160,6 +163,7 @@ public:
 	void Init(FRHICommandListImmediate& RHICmdList)
 	{
 		Positions.InitResource(RHICmdList);
+		Casters.InitResource(RHICmdList);
 		Tangents.InitResource(RHICmdList);
 		Colors.InitResource(RHICmdList);
 		Motions.InitResource(RHICmdList);
@@ -180,11 +184,13 @@ public:
 	void Release()
 	{
 		SurfaceReadback.Reset();
+		ShownReadback.Reset();
 		for (FPendingTotals& Slot : Pending)
 		{
 			Slot.Readback.Reset();
 		}
 		Positions.ReleaseResource();
+		Casters.ReleaseResource();
 		Tangents.ReleaseResource();
 		Colors.ReleaseResource();
 		Motions.ReleaseResource();
@@ -200,12 +206,14 @@ public:
 		{
 			RHICmdList.Transition({
 				FRHITransitionInfo(Positions.VertexBufferRHI, From, To),
+				FRHITransitionInfo(Casters.VertexBufferRHI, From, To),
 				FRHITransitionInfo(Tangents.VertexBufferRHI, From, To),
 				FRHITransitionInfo(Colors.VertexBufferRHI, From, To),
 				FRHITransitionInfo(Motions.VertexBufferRHI, From, To) });
 		};
 		ReadTotals();
 		ReadSurface();
+		ReadShown();
 		Move(Drawn, ERHIAccess::UAVCompute);
 		RHICmdList.Transition(FRHITransitionInfo(DrawArgs, ERHIAccess::IndirectArgs, ERHIAccess::UAVCompute));
 		{
@@ -224,6 +232,7 @@ public:
 			}
 			FRDGBufferRef ShownArgs = nullptr;
 			FRDGBufferRef Shown = Solver.ListShown(GraphBuilder, MaxShown, ShownArgs);
+			RequestShown(GraphBuilder, ShownArgs);
 			const FGlobalShaderMap* ShaderMap = GetGlobalShaderMap(GMaxRHIFeatureLevel);
 			auto* DrawParameters = GraphBuilder.AllocParameters<FSoilClodDrawArgsCS::FParameters>();
 			DrawParameters->ClodsPerParticle = ClodsPerParticle;
@@ -257,6 +266,7 @@ public:
 			Parameters->ParticlesIn = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(Solver.GetParticles()));
 			Parameters->TurnsIn = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(Solver.GetTurns()));
 			Parameters->OutPositions = Positions.WriteView;
+			Parameters->OutCasters = Casters.WriteView;
 			Parameters->OutTangents = Tangents.WriteView;
 			Parameters->OutColors = Colors.WriteView;
 			Parameters->OutMotion = Motions.WriteView;
@@ -281,6 +291,8 @@ public:
 	/** Most particles drawn at once. Only those next to open space are. */
 	const int32 MaxShown;
 	const int32 NumClods;
+	/** How many clods were drawn a few frames ago. */
+	int32 GetClodsLately() const { return ClodsLately; }
 	FBufferRHIRef DrawArgs;
 	FUnorderedAccessViewRHIRef DrawArgsView;
 	/** Written on the render thread, read on the game thread. Solver directions. */
@@ -301,6 +313,7 @@ public:
 	}
 	FSoilMpmSolver Solver;
 	FSoilVertexBuffer Positions;
+	FSoilVertexBuffer Casters;
 	FSoilVertexBuffer Tangents;
 	FSoilVertexBuffer Colors;
 	FSoilVertexBuffer Motions;
@@ -326,6 +339,35 @@ private:
 	bool bScanPending = false;
 	double SinceScan = ScanSeconds;
 	FSoilHeightfield Surface;
+
+	TUniquePtr<FRHIGPUBufferReadback> ShownReadback;
+	bool bShownPending = false;
+	int32 ClodsLately = 0;
+
+	void RequestShown(FRDGBuilder& GraphBuilder, FRDGBufferRef ShownArgs)
+	{
+		if (bShownPending)
+		{
+			return;
+		}
+		if (!ShownReadback)
+		{
+			ShownReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("VizDig.SoilShownCount"));
+		}
+		AddEnqueueCopyPass(GraphBuilder, ShownReadback.Get(), ShownArgs, 4 * sizeof(uint32));
+		bShownPending = true;
+	}
+
+	void ReadShown()
+	{
+		if (bShownPending && ShownReadback->IsReady())
+		{
+			const uint32* Args = static_cast<const uint32*>(ShownReadback->Lock(4 * sizeof(uint32)));
+			ClodsLately = FMath::Min(int32(Args[3]), MaxShown) * ClodsPerParticle;
+			ShownReadback->Unlock();
+			bShownPending = false;
+		}
+	}
 
 	int32 NumSurfaceCells() const
 	{
@@ -415,6 +457,7 @@ public:
 		: FPrimitiveSceneProxy(Component)
 		, State(InState)
 		, Factory(GetScene().GetFeatureLevel(), "FSoilSceneProxy")
+		, CasterFactory(GetScene().GetFeatureLevel(), "FSoilSceneProxyCaster")
 		, Material(Component->SoilMaterial ? Component->SoilMaterial.Get() : UMaterial::GetDefaultMaterial(MD_Surface))
 		, Relevance(Material->GetRelevance_Concurrent(GetScene().GetShaderPlatform()))
 	{
@@ -437,11 +480,16 @@ public:
 		Data.NumTexCoords = 2;
 		Factory.SetData(RHICmdList, Data);
 		Factory.InitResource(RHICmdList);
+		Data.PositionComponent.VertexBuffer = &State->Casters;
+		Data.PositionComponentSRV = State->Casters.ReadView;
+		CasterFactory.SetData(RHICmdList, Data);
+		CasterFactory.InitResource(RHICmdList);
 	}
 
 	virtual ~FSoilSceneProxy() override
 	{
 		Factory.ReleaseResource();
+		CasterFactory.ReleaseResource();
 	}
 
 	virtual void GetDynamicMeshElements(const TArray<const FSceneView*>& Views, const FSceneViewFamily& ViewFamily, uint32 VisibilityMap, FMeshElementCollector& Collector) const override
@@ -473,7 +521,30 @@ public:
 			Element.IndirectArgsOffset = 0;
 			Element.MinVertexIndex = 0;
 			Element.MaxVertexIndex = State->NumClods * 6 - 1;
+			Mesh.CastShadow = false;
 			Collector.AddMesh(ViewIndex, Mesh);
+
+			// Virtual shadow maps skip a draw whose size only the GPU knows. So the shadows get their own, sized by the count from a few frames ago.
+			if (const int32 NumClods = State->GetClodsLately(); NumClods > 0)
+			{
+				FMeshBatch& Caster = Collector.AllocateMesh();
+				Caster.VertexFactory = &CasterFactory;
+				Caster.MaterialRenderProxy = Mesh.MaterialRenderProxy;
+				Caster.Type = PT_TriangleList;
+				Caster.DepthPriorityGroup = SDPG_World;
+				Caster.ReverseCulling = Mesh.ReverseCulling;
+				Caster.CastShadow = true;
+				Caster.bUseForMaterial = false;
+				Caster.bUseForDepthPass = false;
+				FMeshBatchElement& All = Caster.Elements[0];
+				All.IndexBuffer = &State->Indices;
+				All.PrimitiveUniformBuffer = GetUniformBuffer();
+				All.FirstIndex = 0;
+				All.NumPrimitives = NumClods * 8;
+				All.MinVertexIndex = 0;
+				All.MaxVertexIndex = NumClods * 6 - 1;
+				Collector.AddMesh(ViewIndex, Caster);
+			}
 		}
 	}
 
@@ -481,7 +552,7 @@ public:
 	{
 		FPrimitiveViewRelevance Result;
 		Result.bDrawRelevance = IsShown(View) && CVarSoilDraw.GetValueOnRenderThread() != 0;
-		Result.bShadowRelevance = IsShadowCast(View) && CVarSoilDraw.GetValueOnRenderThread() != 0;
+		Result.bShadowRelevance = IsShadowCast(View) && CVarSoilDraw.GetValueOnRenderThread() != 0 && CVarSoilShadows.GetValueOnRenderThread() != 0;
 		Result.bDynamicRelevance = true;
 		Result.bRenderInMainPass = ShouldRenderInMainPass();
 		Relevance.SetPrimitiveViewRelevance(Result);
@@ -500,6 +571,7 @@ public:
 private:
 	TSharedPtr<FSoilRenderState, ESPMode::ThreadSafe> State;
 	FLocalVertexFactory Factory;
+	FLocalVertexFactory CasterFactory;
 	UMaterialInterface* Material;
 	FMaterialRelevance Relevance;
 };
@@ -509,6 +581,8 @@ USoilComponent::USoilComponent()
 	SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	SetGenerateOverlapEvents(false);
 	Mobility = EComponentMobility::Movable;
+	// Only meshes cast shadows unless told to.
+	CastShadow = true;
 }
 
 FSoilMpmSettings USoilComponent::MakeSettings() const

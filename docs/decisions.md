@@ -2,6 +2,17 @@
 
 Newest first. Each entry says what was decided and why. Older ones are kept as written, so some describe things a newer entry has replaced.
 
+## 2026-12-28: Dug dirt casts shadows
+
+The trench had no shade in it, and the pile had no shadow beside it. There were two causes:
+
+- Unreal turns shadows on for meshes but off for custom components, and the dirt is a custom component.
+- Virtual shadow maps skip a draw whose size only the GPU knows. The dirt is drawn that way, so turning shadows on changed nothing.
+
+The dirt now has a second draw just for shadows, sized by the number of clods counted a few frames earlier. Undug ground casts from about 8 cm lower. Otherwise its clods cover flat ground in specks of shadow. The edge of the cut still shades the hole.
+
+It costs about 1.0 ms a frame on an RTX 3090, at the start of a level 5 dig and late in a level 1 dig. `VizDig.Soil.Shadows 0` turns it off. Only the drawing changed, not how the dirt moves.
+
 ## 2026-12-28: The script can dig by its sensors
 
 The scripted dig used to read the exact ground, which no real machine can. Now it can go by a lidar map, the bucket's own path and a measured position instead. Exact ground stays the default, and the score always uses it.
