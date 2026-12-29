@@ -10,7 +10,11 @@ An excavator and dirt simulator in Unreal Engine 5.9. Dig a pit to grade, pile t
 
 
 
-https://github.com/user-attachments/assets/a59cc021-f7bc-4bbf-948a-78716a81f3fe
+
+
+https://github.com/user-attachments/assets/c2db809d-fd3d-478f-9cd1-4cb24c0fe736
+
+
 
 
 
