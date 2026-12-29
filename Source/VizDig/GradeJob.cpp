@@ -21,7 +21,7 @@
 #include "SoilPit.h"
 #include "TextureResource.h"
 
-static TAutoConsoleVariable<int32> CVarPit(TEXT("VizDig.Job.Pit"), -1, TEXT("What to dig after the next restart. -1: a random pit of the current level, or the standard one for the script. 0: the standard pit. Otherwise the number of a random pit, which is always the same."));
+static TAutoConsoleVariable<int32> CVarPit(TEXT("VizDig.Job.Pit"), -1, TEXT("What to dig after the next restart. -1: a random pit of the current level, or its first one for the script. 0: the standard pit, a wide and shallow box. Otherwise the number of a random pit, which is always the same."));
 
 namespace
 {
@@ -62,8 +62,8 @@ void AGradeJob::ChoosePit()
 {
 	const int32 Asked = CVarPit.GetValueOnGameThread();
 	PitLevel = AExcavator::GetLevel();
-	// The script's own best is for the standard job.
-	PitNumber = Asked >= 0 ? Asked : AExcavator::IsScripted() ? 0 : FMath::RandRange(1, PitsPerLevel);
+	// The script always digs a level's first pit, so its runs can be compared. The short demos were made for the standard one.
+	PitNumber = Asked >= 0 ? Asked : AExcavator::IsScriptOnJob() ? 1 : AExcavator::IsScripted() ? 0 : FMath::RandRange(1, PitsPerLevel);
 	const FDigPlan Plan = PitNumber > 0 ? PlanDig(PitNumber, PitLevel) : Standard;
 	Center = Plan.Center;
 	Size = Plan.Size;

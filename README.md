@@ -112,7 +112,9 @@ The runs above know the exact ground, which no real machine does. Here the same 
 | Two lidars on the cab roof | 79.2 | 79.2 to 82.8 | 69 to 79% |
 | One lidar on the cab roof | 62.7 | 55.5 to 77.7 | 39 to 65% |
 
-From the roof, the trench's near edge hides part of the floor. The one under the boom looks down into it. [More on the sensors](docs/how-it-works.md#the-sensors)
+From the roof, the trench's near edge hides part of the floor. The one under the boom looks down into it.
+
+To see it, pause the game and pick "Watch it dig by lidar". One more run, started that way, scored 82.3. "Watch the script" digs the same trench knowing the exact ground. [More on the sensors](docs/how-it-works.md#the-sensors)
 
 ## How close is the machine?
 

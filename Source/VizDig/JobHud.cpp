@@ -141,6 +141,11 @@ void UJobHud::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 	{
 		bShowLidar = !bShowLidar;
 	}
+	// A dig by lidar opens with what the lidars see. The operator can still switch back.
+	if (const bool bByLidar = AExcavator::IsScriptedBySensors(); bByLidar != bWasByLidar)
+	{
+		bShowLidar = bWasByLidar = bByLidar;
+	}
 	if (CVarShowLidar.GetValueOnGameThread() != 0 || bShowLidar)
 	{
 		UpdateCloud();
@@ -424,7 +429,8 @@ void UJobHud::PaintMapPanel(FHudPainter& P) const
 	if ((CVarShowLidar.GetValueOnGameThread() != 0 || bShowLidar) && Cloud)
 	{
 		P.Title(UCabLidar::Count() > 1 ? TEXT("LIDARS") : TEXT("CAB LIDAR"), A + FVector2f(Pad, 14), W - 2.f * Pad);
-		P.Label(TEXT("Live, 128 channels"), A + FVector2f(W - Pad, 16), EAlign::Right);
+		const bool bByLidar = AExcavator::IsScriptedBySensors();
+		P.Label(bByLidar ? TEXT("The script digs by these") : TEXT("Live, 128 channels"), A + FVector2f(W - Pad, 16), EAlign::Right, bByLidar ? P.Accent : Steel);
 		PaintLidar(P, A + FVector2f(Pad, 46), W - 2.f * Pad);
 		return;
 	}
@@ -522,7 +528,7 @@ void UJobHud::PaintCompare(FHudPainter& P, const FVector2f& At, float Width) con
 	const FJobRun Run = Job->GetRun();
 	struct FRow { const TCHAR* Name; TOptional<FJobRun> Run; bool bThis; };
 	const FRow Rows[] = {
-		{ Job->WasScripted() ? TEXT("This run (script)") : Job->WasAssisted() ? TEXT("You, with assist") : TEXT("You, this run"), Run, true },
+		{ AExcavator::IsScriptedBySensors() ? TEXT("This run (lidar)") : Job->WasScripted() ? TEXT("This run (script)") : Job->WasAssisted() ? TEXT("You, with assist") : TEXT("You, this run"), Run, true },
 		{ TEXT("Your best before"), Job->GetPersonBest(), false },
 		{ TEXT("Best with assist"), Job->GetAssistBest(), false },
 		{ TEXT("Script's best"), Job->GetScriptBest(), false } };

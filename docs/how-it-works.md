@@ -76,7 +76,7 @@ It is the same fixed script either way. It doesn't learn or plan. The sensors ha
 | `VizDig.Sense.Seed` | Which set of sensor errors |
 | `VizDig.Record 1` | Saves the run to `Saved/Recordings`. Set it before pressing Play. A full level 1 dig is about 800 MB |
 
-These work in the editor. The download has no console.
+These work in the editor. The download has no console, but its pause menu has both digs: "Watch the script" uses the exact ground and "Watch it dig by lidar" uses setting 2.
 
 ## What is simplified
 

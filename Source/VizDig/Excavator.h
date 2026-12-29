@@ -25,6 +25,7 @@ enum class EOperatorCommand : uint8
 {
 	Restart,
 	WatchScript,
+	WatchByLidar,
 	Finish,
 	Overlay,
 	Truck,
@@ -133,9 +134,9 @@ public:
 	/** Where the machine's weight sits. Machine space. Doesn't count soil in the bucket. */
 	static void PlaceWeights(double Boom, double Stick, double Bucket, double SwingDegrees, FMachineWeight (&Out)[6]);
 
-	/** The operator pressed this just now, by key or by gamepad. Finish and WatchScript have no button: they are in the pause menu. */
+	/** The operator pressed this just now, by key or by gamepad. Finish and the two that watch the script have no button: they are in the pause menu. */
 	static bool IsAsked(const class APlayerController& Player, EOperatorCommand Command);
-	/** Starts over, finishes, or swaps between the script and the operator. */
+	/** Starts over, finishes, or swaps between the operator and the script, which goes by the exact ground or by the machine's sensors. */
 	void Do(EOperatorCommand Command);
 	/** The operator last used a gamepad, not the keyboard. */
 	bool IsOnGamepad() const { return bOnGamepad; }
@@ -157,6 +158,8 @@ public:
 	enum class ESenseBy : uint8 { PerfectGround, Lidar, LidarAndBucket };
 	static ESenseBy GetSenseBy();
 	static int32 GetSenseSeed();
+	/** The script is digging, and goes by the sensors. */
+	static bool IsScriptedBySensors() { return IsScripted() && GetSenseBy() != ESenseBy::PerfectGround; }
 	FMachinePose GetPose() const { return { GetActorTransform(), FVector(BoomLength, StickLength, BucketLength), Swing }; }
 	/** The same as the machine's own sensors tell it. */
 	FMachinePose GetMeasuredPose() const { return Sense.Measure(GetPose()); }
@@ -235,6 +238,8 @@ public:
 	bool IsAssisting() const { return bAssisting; }
 	/** A script is working the levers. */
 	static bool IsScripted();
+	/** The script is digging the job, not one of the short demos. */
+	static bool IsScriptOnJob();
 	/** Most scripts only show the digging, so they start in place. */
 	static bool StartsInPlace();
 	/** Puts the machine at the dig, or at a random start as VizDig.Machine.Start says. */

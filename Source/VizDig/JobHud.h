@@ -104,6 +104,8 @@ private:
 	uint32 MapVersion = 0;
 	uint32 CloudScan = 0;
 	bool bShowLidar = false;
+	/** The script went by the sensors last frame. */
+	bool bWasByLidar = false;
 
 	UPROPERTY()
 	TObjectPtr<UObject> NumberFace;

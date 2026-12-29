@@ -28,7 +28,7 @@ protected:
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
 
 private:
-	enum ERow : int32 { Resume, Restart, Finish, Level, Script, Quit, NumRows };
+	enum ERow : int32 { Resume, Restart, Finish, Level, Script, ByLidar, Quit, NumRows };
 
 	bool CanUse(int32 Row) const;
 	void Step(int32 Way);

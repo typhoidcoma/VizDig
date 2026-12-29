@@ -13,7 +13,7 @@ The levers follow the ISO layout, as in most excavator cabs. The same list is in
 | Send the truck, on jobs that have one | A | T |
 | Grade assist on or off. Hold to pause it | B | F |
 | Grade colors on the ground | X | G |
-| Cut and fill map, or the cab lidar | View | L |
+| Cut and fill map, or the lidars | View | L |
 | Next view | Y | 1, 2, 3 |
 | Look around | D-pad | Mouse |
 | Zoom | Click the right stick | Mouse wheel |
@@ -22,7 +22,7 @@ The levers follow the ISO layout, as in most excavator cabs. The same list is in
 
 Once enough of the box is green to pass, A or Enter finishes the job (only Enter when there is a truck).
 
-The pause menu also has restart, finish and score, the level of the next pit, watching the script dig, and quit. On the job report, A or Enter digs again, and left and right change the level.
+The pause menu also has restart, finish and score, the level of the next pit, watching the script dig by the exact ground or by lidar, and quit. On the job report, A or Enter digs again, and left and right change the level.
 
 Both triggers drive straight ahead. One trigger alone pivots the machine around its other track. Both triggers with one bumper held turn it on the spot. The arm keeps working while you drive.
 

@@ -39,7 +39,7 @@ namespace
 				{ TEXT("Send the truck"), TEXT("[A]"), TEXT("[T]") },
 				{ TEXT("Grade assist on, off"), TEXT("[B]  hold to pause it"), TEXT("[F]") },
 				{ TEXT("Grade colors on the ground"), TEXT("[X]"), TEXT("[G]") },
-				{ TEXT("Map or cab lidar"), TEXT("[View]"), TEXT("[L]") } } },
+				{ TEXT("Map or lidars"), TEXT("[View]"), TEXT("[L]") } } },
 			{ TEXT("CAMERA"), {
 				{ TEXT("Next view"), TEXT("[Y]"), TEXT("[1] [2] [3]") },
 				{ TEXT("Look around"), TEXT("[D-pad]"), TEXT("Mouse") },
@@ -187,6 +187,7 @@ void UPauseMenu::Use(int32 Row)
 	case Restart: Close(); Machine->Do(EOperatorCommand::Restart); break;
 	case Finish: Close(); Machine->Do(EOperatorCommand::Finish); break;
 	case Script: Close(); Machine->Do(EOperatorCommand::WatchScript); break;
+	case ByLidar: Close(); Machine->Do(EOperatorCommand::WatchByLidar); break;
 	case Level: AExcavator::SetLevel(AExcavator::GetLevel() % 5 + 1); break;
 	case Quit: UKismetSystemLibrary::QuitGame(this, GetOwningPlayer(), EQuitPreference::Quit, false); break;
 	default: break;
@@ -262,13 +263,16 @@ int32 UPauseMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry,
 void UPauseMenu::PaintRows(FHudPainter& P, const FVector2f& Corner) const
 {
 	const int32 Next = AExcavator::GetLevel();
-	const FString Names[] = { TEXT("Resume"), TEXT("Restart"), TEXT("Finish and score"), FString::Printf(TEXT("Level %d"), Next), AExcavator::IsScripted() ? TEXT("Take the levers") : TEXT("Watch the script"), TEXT("Quit") };
+	const bool bByLidar = AExcavator::IsScriptedBySensors(), bExact = AExcavator::IsScripted() && !bByLidar;
+	const FString Names[] = { TEXT("Resume"), TEXT("Restart"), TEXT("Finish and score"), FString::Printf(TEXT("Level %d"), Next), bExact ? TEXT("Take the levers") : TEXT("Watch the script"),
+		bByLidar ? TEXT("Take the levers") : TEXT("Watch it dig by lidar"), TEXT("Quit") };
 	const FString Notes[] = {
 		TEXT("Back to the dig"),
 		FString::Printf(TEXT("A fresh pit at level %d"), Next),
 		!CanUse(Finish) ? FString(TEXT("Dig first")) : Job->HasPassed() ? FString(TEXT("You passed. See the report")) : FString::Printf(TEXT("Not passed yet: %.0f%% green, you need %.0f%%"), FMath::FloorToDouble(100.0 * Job->GetResult().InTolerance), Job->PassMark),
 		TEXT("For the next pit, 1 to 5"),
-		AExcavator::IsScripted() ? TEXT("Starts a fresh pit for you") : TEXT("It digs a fresh pit to grade"),
+		bExact ? TEXT("Starts a fresh pit for you") : TEXT("It knows the exact ground"),
+		bByLidar ? TEXT("Starts a fresh pit for you") : TEXT("It only knows what its sensors tell it"),
 		TEXT("Close the game") };
 	static_assert(UE_ARRAY_COUNT(Names) == NumRows && UE_ARRAY_COUNT(Notes) == NumRows);
 	for (int32 I = 0; I < NumRows; ++I)

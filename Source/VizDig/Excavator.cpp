@@ -339,6 +339,12 @@ bool AExcavator::IsScripted()
 	return CVarMachineDemo.GetValueOnGameThread() != 0;
 }
 
+bool AExcavator::IsScriptOnJob()
+{
+	const int32 Kind = CVarMachineDemo.GetValueOnGameThread();
+	return Kind == 3 || Kind == 12;
+}
+
 bool AExcavator::StartsInPlace()
 {
 	return IsScripted() && CVarMachineDemo.GetValueOnGameThread() != 12;
@@ -1788,12 +1794,15 @@ void AExcavator::Do(EOperatorCommand Command)
 	{
 		Job->Finish();
 	}
-	if (Command == EOperatorCommand::WatchScript)
+	const bool bByLidar = Command == EOperatorCommand::WatchByLidar, bWatch = bByLidar || Command == EOperatorCommand::WatchScript;
+	if (bWatch)
 	{
-		// Watch the script do the job, or take the levers back.
-		CVarMachineDemo->Set(IsScripted() ? 0 : 3, ECVF_SetByConsole);
+		// Watch the script do the job, or take the levers back if it already does it this way.
+		const bool bTakeBack = IsScripted() && IsScriptedBySensors() == bByLidar;
+		CVarMachineDemo->Set(bTakeBack ? 0 : 3, ECVF_SetByConsole);
+		CVarSense->Set(int32(bByLidar && !bTakeBack ? ESenseBy::LidarAndBucket : ESenseBy::PerfectGround), ECVF_SetByConsole);
 	}
-	if (Command != EOperatorCommand::WatchScript && Command != EOperatorCommand::Restart)
+	if (!bWatch && Command != EOperatorCommand::Restart)
 	{
 		return;
 	}
@@ -2207,7 +2216,7 @@ void AExcavator::Tick(float DeltaSeconds)
 	{
 		Levers = DriveIn();
 	}
-	else if ((DemoKind == 3 || DemoKind == 12) && Job.IsValid())
+	else if (DemoKind != 0 && IsScriptOnJob() && Job.IsValid())
 	{
 		const bool bPerfect = GetSenseBy() == ESenseBy::PerfectGround || !GroundMap;
 		Levers = GradeScript->Update(Dt, *this, *Job, Truck.Get(), bPerfect ? GetPose() : GetMeasuredPose(), bPerfect ? Job->GetGround() : GroundMap->Ground);

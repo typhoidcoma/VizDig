@@ -371,7 +371,7 @@ One touch of the truck, a parked machine, a fence, a cone or any other prop ends
 - Each level has 20 pits, so they come round again and there is a best run to beat. `VizDig.Job.Pit` picks one by number. 0 is the standard job.
 - Par time grows with the dirt to move and the exactness asked for.
 - No pit reaches further to the side than the standard job. A script run at level 5 showed that the tail hits the truck otherwise.
-- The script digs the standard job unless a pit is named, because its best run is for that one.
+- The script dug the standard job unless a pit was named. Since 2026-12-28 it digs the first pit of the chosen level, the one its scores in the README are for.
 
 ## 2026-12-26: The machine starts somewhere random
 
